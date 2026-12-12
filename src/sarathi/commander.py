@@ -18,6 +18,7 @@ from pathlib import Path
 from . import checklint, discover, explore, impact, protect, refine, relevance
 from . import council as council_mod
 from .backends import Backend, Hooks
+from .config import lag_text, workspace_lag
 from .context import gather
 from .contract import AUTO_KINDS, ContractError, Criterion, GoalContract
 from .delivery import Delivery, deliver
@@ -148,10 +149,20 @@ class Commander:
 
         n_ctx = self.store.add_node(run_id, "context", "Gather repo context")
         ctx = gather(repo, crossdep_db=self.cfg.crossdep_db)
+        lag, fetched_at = workspace_lag(repo)
+        if lag:
+            # The map and the worker see the local checkout; say so rather than pull for him.
+            self.echo(f"warning: {lag_text(lag, fetched_at)}. This run works on your local code; pull first to include them")
         self.store.set_node(
             n_ctx,
             "done",
-            {"files": len(ctx.files), "tests": ctx.test_commands, "crossdep": ctx.crossdep_db, "graphify": ctx.graphify_graph},
+            {
+                "files": len(ctx.files),
+                "tests": ctx.test_commands,
+                "crossdep": ctx.crossdep_db,
+                "graphify": ctx.graphify_graph,
+                **({"behind_upstream": lag} if lag else {}),
+            },
         )
 
         graph = self.graph or impact.graph_for(repo, ctx.crossdep_db, ctx.crossdep_bin)

@@ -35,7 +35,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .config import Config, Workspace, git_head, home, workspace_dir
+from .config import Config, Workspace, behind_upstream, fetch, home, lag_text, repo_state, workspace_dir
 
 # The crossdep release this Sarathi version is tested with. `--crossdep-version latest` asks GitHub.
 CROSSDEP_VERSION = "0.2.2"
@@ -495,7 +495,7 @@ def _scan_workspace(cfg: Config, ws: Workspace, report: Report, echo: Callable[[
     summ = scan(cfg.crossdep_bin or "crossdep", roots, Path(ws.crossdep_db), docs)
     s = summ.get("summary", {})
     ws.summary = s
-    ws.heads = {r: git_head(r) for r in ws.repos}
+    ws.heads = {r: repo_state(r) for r in ws.repos}
     ws.scanned_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     report.add(
         Step(
@@ -603,6 +603,7 @@ def init(
     except SetupError as exc:
         report.add(Step("crossdep scan", "failed", str(exc)), echo)
         return report
+    _note_behind(ws, report, echo)
 
     # 4. Claude Code + model access
     for st in check_claude():
@@ -643,12 +644,69 @@ def _next_steps(root: Path, repos: list[Path], mode: str) -> list[str]:
             )
     elif mode in ("user", "plugin"):
         out.append("Restart Claude Code, then ask it to hand a task to Sarathi, or type /sarathi:run <task> with the plugin.")
-    out.append('From a terminal: sarathi run "<task>" --repo <repo>. After pulling new code, `sarathi refresh` rescans.')
+    out.append(
+        'From a terminal: sarathi run "<task>" --repo <repo>. Runs rescan on their own when code changes; '
+        "`sarathi refresh` also fetches and says which repos are behind upstream."
+    )
     return out
 
 
-def refresh(path: str | Path = ".", echo: Callable[[str], None] = print, only_if_stale: bool = False) -> Report:
-    """Rescan the workspace that holds PATH (new repos are picked up). No model call."""
+def _fetch_all(ws: Workspace, report: Report, echo: Callable[[str], None]) -> None:
+    """`git fetch` every repo (remote-tracking refs only; nothing in the work tree changes)."""
+    failed = []
+    for r in ws.repos:
+        why = fetch(r)
+        if why:
+            failed.append(f"{Path(r).name} ({why})")
+    ws.fetched_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    if failed:
+        report.add(
+            Step(
+                "git fetch", "warn", "could not fetch " + "; ".join(failed[:6]) + ". Their behind counts are from the last fetch"
+            ),
+            echo,
+        )
+    else:
+        report.add(Step("git fetch", "ok", f"{len(ws.repos)} repo(s); only remote-tracking branches were updated"), echo)
+
+
+def _note_behind(ws: Workspace, report: Report, echo: Callable[[str], None]) -> None:
+    """Record which repos lag their upstream. The map is of your local checkout, so it lags too."""
+    ws.behind = {}
+    for r in ws.repos:
+        n = behind_upstream(r)
+        if n:
+            ws.behind[r] = n
+    if ws.behind:
+        report.add(Step("upstream", "warn", behind_text(ws) + ". The map shows your local code; pull to include them"), echo)
+
+
+def behind_text(ws: Workspace) -> str:
+    return lag_text({Path(r).name: n for r, n in ws.behind.items()}, ws.fetched_at)
+
+
+def workspace_changes(ws: Workspace) -> tuple[list[str], list[str], list[str]]:
+    """(repos whose code changed, repos new under the root, repos gone) since the last scan."""
+    current = [str(r) for r in find_repos(ws.root, ws.depth, ws.exclude, [])] or ws.repos
+    added = sorted(set(current) - set(ws.repos))
+    gone = sorted(set(ws.repos) - set(current))
+    return ws.stale_repos(), added, gone
+
+
+def refresh(
+    path: str | Path = ".",
+    echo: Callable[[str], None] = print,
+    only_if_stale: bool = False,
+    fetch_remotes: bool = True,
+) -> Report:
+    """Rescan the workspace that holds PATH. No model call.
+
+    New repos under the root are picked up and removed ones dropped (`--exclude` still
+    applies). With FETCH_REMOTES, every repo gets a `git fetch` first so Sarathi can say
+    which repos are behind their upstream; it never pulls, merges or checks out. Edits not
+    committed yet count as changes. crossdep has no per-repo rescan, so a change in any
+    repo rescans the whole workspace (offline readers only; seconds for a few repos).
+    """
     report = Report()
     cfg = Config.load()
     ws = cfg.workspace_for(path)
@@ -659,18 +717,28 @@ def refresh(path: str | Path = ".", echo: Callable[[str], None] = print, only_if
     skipped: list[Path] = []
     current = [str(r) for r in find_repos(ws.root, ws.depth, ws.exclude, skipped)] or ws.repos
     stale = ws.stale_repos()
+    if fetch_remotes:
+        _fetch_all(ws, report, echo)
     if only_if_stale and not stale and current == ws.repos and Path(ws.crossdep_db).exists():
+        _note_behind(ws, report, echo)
+        cfg.put(ws)
+        cfg.save()
         return report
     if not cfg.crossdep_bin or crossdep_version(cfg.crossdep_bin) is None:
         report.add(Step("crossdep", "failed", "crossdep from the last init is gone; run `sarathi init` again"), echo)
         return report
     added = sorted(set(current) - set(ws.repos))
+    gone = sorted(set(ws.repos) - set(current))
     ws.repos = current
+    parts = []
     if added:
-        why = "new repos: " + ", ".join(Path(a).name for a in added)
-    else:
-        why = f"{len(stale)} repo(s) changed" if stale else "rescan"
-    report.add(Step("workspace", "ok", f"{ws.root} ({why})"), echo)
+        parts.append("new repos: " + ", ".join(Path(a).name for a in added))
+    if gone:
+        parts.append("gone: " + ", ".join(Path(g).name for g in gone))
+    changed = [r for r in stale if r in current and r not in added]
+    if changed:
+        parts.append("changed: " + ", ".join(Path(r).name for r in changed))
+    report.add(Step("workspace", "ok", f"{ws.root} ({'; '.join(parts) or 'rescan'})"), echo)
     if skipped:
         report.add(Step("workspace", "ok", _skipped_note(skipped)), echo)
     try:
@@ -678,6 +746,7 @@ def refresh(path: str | Path = ".", echo: Callable[[str], None] = print, only_if
     except SetupError as exc:
         report.add(Step("crossdep scan", "failed", str(exc)), echo)
         return report
+    _note_behind(ws, report, echo)
     cfg.put(ws)
     cfg.save()
     return report
@@ -689,9 +758,19 @@ def crossdep_for(repo: str | Path, echo: Callable[[str], None] = print, auto_ref
     ws = cfg.workspace_for(repo)
     if ws is None or not cfg.crossdep_bin:
         return None
-    if auto_refresh and (ws.stale_repos() or not Path(ws.crossdep_db).exists()):
-        echo("crossdep database is older than the code; rescanning (offline, no model)")
-        rep = refresh(repo, echo=echo)
-        if not rep.ok:
-            echo("warning: rescan failed; using the older database")
+    if auto_refresh:
+        changed, added, gone = workspace_changes(ws)
+        if changed or added or gone or not Path(ws.crossdep_db).exists():
+            why = []
+            if changed:
+                why.append("code changed in " + ", ".join(Path(r).name for r in changed[:6]))
+            if added:
+                why.append("new repo(s) " + ", ".join(Path(r).name for r in added[:6]))
+            if gone:
+                why.append("repo(s) gone " + ", ".join(Path(r).name for r in gone[:6]))
+            echo(f"service map is out of date ({'; '.join(why) or 'no database'}); rescanning (offline, no model)")
+            rep = refresh(repo, echo=echo, fetch_remotes=False)
+            if not rep.ok:
+                echo("warning: rescan failed; using the older database")
+            ws = Config.load().workspace_for(repo) or ws
     return (ws.crossdep_db, cfg.crossdep_bin) if Path(ws.crossdep_db).exists() else None

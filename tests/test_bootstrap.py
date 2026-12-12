@@ -12,7 +12,7 @@ import pytest
 
 from sarathi import bootstrap
 from sarathi.bootstrap import SetupError, Step
-from sarathi.config import Config
+from sarathi.config import Config, fetch, repo_state, workspace_lag
 
 FAKE = Path(__file__).parent / "fakes" / "crossdep_setup"
 
@@ -319,3 +319,125 @@ def test_init_leaves_a_tracked_mcp_json_alone(home, tmp_path):
     entry = [st for st in rep.steps if st.name == "Claude Code entry"][0]
     assert entry.status == "warn" and "part of the repo" in entry.detail
     assert (repo / ".mcp.json").read_text() == before
+
+
+# ----------------------------------------------------------------------------- keeping the map current
+
+GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run([*GIT, *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _init(ws: Path) -> None:
+    assert bootstrap.init(ws, crossdep=str(FAKE), claude_code="none", echo=lambda m: None).ok
+
+
+def test_repo_state_counts_uncommitted_edits(tmp_path):
+    repo = _git_repo(tmp_path / "r", {"README.md": "x\n", ".gitignore": "build/\n"})
+    head = _git(repo, "rev-parse", "HEAD")
+    assert repo_state(repo) == head
+    (repo / "README.md").write_text("changed\n")
+    edited = repo_state(repo)
+    assert edited.startswith(head + "+edits:")
+    (repo / "README.md").write_text("changed again\n")
+    assert repo_state(repo) not in (head, edited)
+    (repo / "README.md").write_text("x\n")
+    assert repo_state(repo) == head
+    # an ignored file is not a change; an untracked one is
+    (repo / "build").mkdir()
+    (repo / "build" / "out.bin").write_text("z")
+    assert repo_state(repo) == head
+    (repo / "new.py").write_text("print(1)\n")
+    assert repo_state(repo) != head
+    assert repo_state(tmp_path) == ""  # not a repo
+
+
+def test_uncommitted_edit_triggers_a_rescan_before_a_run(home, workspace, tmp_path):
+    _init(workspace)
+    bootstrap.crossdep_for(workspace / "web", echo=lambda m: None)
+    assert len(_scans(tmp_path)) == 1
+    (workspace / "web" / "README.md").write_text("edited, not committed\n")
+    lines: list[str] = []
+    bootstrap.crossdep_for(workspace / "web", echo=lines.append)
+    assert len(_scans(tmp_path)) == 2 and any("code changed in web" in ln for ln in lines)
+    # same edits, nothing new: no second rescan
+    bootstrap.crossdep_for(workspace / "web", echo=lambda m: None)
+    assert len(_scans(tmp_path)) == 2
+    # the auto rescan never fetches
+    assert not any("git fetch" in ln for ln in lines)
+
+
+def test_new_repo_is_picked_up_before_a_run_but_excluded_ones_are_not(home, workspace, tmp_path):
+    assert bootstrap.init(workspace, crossdep=str(FAKE), claude_code="none", exclude=["scratch"], echo=lambda m: None).ok
+    _git_repo(workspace / "scratch")
+    bootstrap.crossdep_for(workspace / "web", echo=lambda m: None)
+    assert len(_scans(tmp_path)) == 1  # excluded: nothing to do
+    _git_repo(workspace / "billing")
+    lines: list[str] = []
+    bootstrap.crossdep_for(workspace / "web", echo=lines.append)
+    assert len(_scans(tmp_path)) == 2 and any("new repo(s) billing" in ln for ln in lines)
+    repos = {Path(r).name for r in Config.load().workspaces[0].repos}
+    assert "billing" in repos and "scratch" not in repos
+
+
+def _with_upstream(tmp_path: Path, workspace: Path) -> tuple[Path, Path]:
+    """Give workspace/web an origin, then push a commit to origin from another clone."""
+    origin = tmp_path / "origin.git"
+    web = workspace / "web"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+    _git(web, "remote", "add", "origin", str(origin))
+    _git(web, "push", "-q", "-u", "origin", "main")
+    other = tmp_path / "teammate"
+    subprocess.run(["git", "clone", "-q", str(origin), str(other)], check=True)
+    _commit(other, "teammate.txt")
+    _git(other, "push", "-q", "origin", "main")
+    return origin, web
+
+
+def test_refresh_fetches_and_reports_repos_behind_without_touching_them(home, workspace, tmp_path):
+    _init(workspace)
+    _, web = _with_upstream(tmp_path, workspace)
+    head, branch = _git(web, "rev-parse", "HEAD"), _git(web, "branch", "--show-current")
+    (web / "README.md").write_text("my edit\n")
+    lines: list[str] = []
+    rep = bootstrap.refresh(workspace, echo=lines.append)
+    assert rep.ok
+    assert any(s.name == "git fetch" and s.status == "ok" for s in rep.steps)
+    warn = [s.detail for s in rep.steps if s.name == "upstream" and s.status == "warn"]
+    assert warn and "web by 1 commit(s)" in warn[0]
+    # nothing in the work tree or the local branch moved
+    assert _git(web, "rev-parse", "HEAD") == head and _git(web, "branch", "--show-current") == branch
+    assert not (web / "teammate.txt").exists() and (web / "README.md").read_text() == "my edit\n"
+    assert _git(web, "rev-parse", "origin/main") != head
+    ws = Config.load().workspaces[0]
+    assert ws.behind == {str(web.resolve()): 1} and ws.fetched_at
+    # a run sees the same, from local refs only
+    lag, fetched_at = workspace_lag(web)
+    assert lag == {"web": 1} and fetched_at == ws.fetched_at
+
+
+def test_refresh_no_fetch_skips_the_network(home, workspace, tmp_path):
+    _init(workspace)
+    _with_upstream(tmp_path, workspace)
+    rep = bootstrap.refresh(workspace, echo=lambda m: None, fetch_remotes=False)
+    assert rep.ok and not any(s.name == "git fetch" for s in rep.steps)
+    assert Config.load().workspaces[0].behind == {}  # origin/main was never fetched
+
+
+def test_a_failing_fetch_warns_and_the_rescan_goes_on(home, workspace, tmp_path):
+    _init(workspace)
+    _git(workspace / "web", "remote", "add", "origin", str(tmp_path / "no-such-remote.git"))
+    rep = bootstrap.refresh(workspace, echo=lambda m: None)
+    assert rep.ok
+    warn = [s.detail for s in rep.steps if s.name == "git fetch"]
+    assert warn and "could not fetch web" in warn[0]
+    assert len(_scans(tmp_path)) == 2
+
+
+def test_fetch_never_prompts_and_hides_credentials(tmp_path):
+    repo = _git_repo(tmp_path / "r")
+    _git(repo, "remote", "add", "origin", "https://user:s3cret-token@127.0.0.1:9/nope.git")
+    why = fetch(repo, timeout=30)
+    assert why and "s3cret-token" not in why
