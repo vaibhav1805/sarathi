@@ -60,6 +60,7 @@ class Job:
     approved_by: str = ""
     db: str = ""
     issue: str = ""
+    answer: str = ""  # a question's answer, when the run only answered
 
     @property
     def dir(self) -> Path:

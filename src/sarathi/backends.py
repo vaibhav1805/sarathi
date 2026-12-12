@@ -48,6 +48,15 @@ class Backend(Protocol):
         self, ask: str, box: Any, max_items: int = 12, max_turns: int = 30, budget_usd: float | None = None
     ) -> tuple[list[Any], float, str]: ...
     def rate_context(self, ticket_text: str, listing: str, lens: str, question: str) -> tuple[list[Any], float]: ...
+    # The self-shaping loop (stages.py). A backend without these still runs: the rules planner picks
+    # the stages, and a stage that cannot run is recorded as skipped.
+    def plan_loop(self, ask: str) -> tuple[dict[str, Any], float]: ...
+    def stage_agent(
+        self, stage: str, ask: str, ctx: RepoContext, budget_usd: float | None, web: bool = False
+    ) -> tuple[dict[str, Any], float, str]: ...
+    def council_review(
+        self, lens: Any, stage: str, brief: str, repo: Path, budget_usd: float | None
+    ) -> tuple[dict[str, Any], float]: ...
 
 
 DERIVE_SYSTEM = """You are the commander of a coding agent. A developer gave a short, possibly vague request.
@@ -317,6 +326,66 @@ class ClaudeBackend:
             raise RuntimeError(res["error"] or "no structured output")
         return list(res["structured"].get("scores") or []), cost
 
+    # -- the self-shaping loop (stages.py) ------------------------------------------
+    def plan_loop(self, ask: str) -> tuple[dict[str, Any], float]:
+        """One small call, no tools: which optional stages this request needs."""
+        from claude_agent_sdk import ClaudeAgentOptions
+
+        from .stages import LOOP_SCHEMA, LOOP_SYSTEM
+
+        opts = ClaudeAgentOptions(
+            model=self.model,
+            cli_path=self.cli_path,
+            system_prompt=LOOP_SYSTEM,
+            tools=[],
+            strict_mcp_config=True,
+            setting_sources=[],
+            max_turns=3,
+            max_budget_usd=0.10,
+            output_format={"type": "json_schema", "schema": LOOP_SCHEMA},
+        )
+        res, cost, _ = self._run(ask, opts)
+        if res["error"] or not isinstance(res["structured"], dict):
+            raise RuntimeError(res["error"] or "no structured output")
+        return dict(res["structured"]), cost
+
+    def stage_agent(
+        self, stage: str, ask: str, ctx: RepoContext, budget_usd: float | None, web: bool = False
+    ) -> tuple[dict[str, Any], float, str]:
+        """The research or design stage: read-only like contract derivation. Web lookups only when asked."""
+        from claude_agent_sdk import ClaudeAgentOptions
+
+        from .stages import DESIGN_SCHEMA, DESIGN_SYSTEM, RESEARCH_SCHEMA, RESEARCH_SYSTEM
+
+        system, schema = {"design": (DESIGN_SYSTEM, DESIGN_SCHEMA), "research": (RESEARCH_SYSTEM, RESEARCH_SCHEMA)}[stage]
+        mcp = self._mcp(ctx)
+        web_tools = ["WebSearch", "WebFetch"] if web else []
+        opts = ClaudeAgentOptions(
+            cwd=str(ctx.root),
+            model=self.model,
+            cli_path=self.cli_path,
+            system_prompt=system,
+            allowed_tools=["Read", "Grep", "Glob", *web_tools] + [f"mcp__{n}" for n in mcp],
+            disallowed_tools=["Write", "Edit", "MultiEdit", "Bash", "NotebookEdit"] + ([] if web else ["WebFetch", "WebSearch"]),
+            mcp_servers=mcp,
+            setting_sources=["project"],
+            max_turns=30,
+            max_budget_usd=budget_usd,
+            output_format={"type": "json_schema", "schema": schema},
+            hooks=_read_guard(),
+        )
+        res, cost, _ = self._run(ask, opts)
+        s = res["structured"] if isinstance(res["structured"], dict) else {}
+        return dict(s), cost, res["error"] or ("" if s else "no structured output")
+
+    def council_review(
+        self, lens: Any, stage: str, brief: str, repo: Path, budget_usd: float | None
+    ) -> tuple[dict[str, Any], float]:
+        """A reviewer seat (the security stage uses this when no council is set up)."""
+        from .council import ClaudeCouncil
+
+        return ClaudeCouncil(self).council_review(lens, stage, brief, repo, budget_usd)
+
 
 # --------------------------------------------------------------------------- fake
 
@@ -348,6 +417,11 @@ class FakeBackend:
     explore_asked: list[str] = field(default_factory=list)
     ratings: dict[str, dict[str, float]] = field(default_factory=dict)  # lens -> item ref -> score (default 7)
     rating_fails: bool = False
+    loop_answer: dict[str, Any] | None = None  # the model planner's answer; None = no answer (rules plan)
+    stage_answers: dict[str, list[dict[str, Any]]] = field(default_factory=dict)  # "design"/"research" -> answers
+    stage_asked: list[tuple[str, str]] = field(default_factory=list)
+    council_answers: dict[str, list[dict[str, Any]]] = field(default_factory=dict)  # "stage:lens" -> answers
+    council_asked: list[dict[str, str]] = field(default_factory=list)
     calls: list[str] = field(default_factory=list)
     _turn: int = 0
 
@@ -419,3 +493,45 @@ class FakeBackend:
             ref = m.group(2)
             out.append({"id": m.group(1), "score": table.get(ref, 7.0), "reason": f"fake {lens} reviewer"})
         return out, self.cost_per_call
+
+    def plan_loop(self, ask: str) -> tuple[dict[str, Any], float]:
+        if self.loop_answer is None:  # like a backend with no model planner: the rules plan is used
+            raise RuntimeError("fake planner has no answer")
+        self.calls.append("plan_loop")
+        return dict(self.loop_answer), self.cost_per_call
+
+    def stage_agent(
+        self, stage: str, ask: str, ctx: RepoContext, budget_usd: float | None, web: bool = False
+    ) -> tuple[dict[str, Any], float, str]:
+        n = sum(1 for s, _ in self.stage_asked if s == stage)
+        self.calls.append(stage)
+        self.stage_asked.append((stage, ask))
+        script = self.stage_answers.get(stage)
+        if not script:
+            empty: dict[str, Any] = (
+                {
+                    "approach": "the smallest change that fits the repo",
+                    "files": [],
+                    "conventions": [],
+                    "alternatives": [],
+                    "risks": [],
+                }
+                if stage == "design"
+                else {"summary": "", "requirements": [], "open_questions": [], "answer": "", "evidence": []}
+            )
+            return empty, self.cost_per_call, ""
+        return dict(script[min(n, len(script) - 1)]), self.cost_per_call, ""
+
+    def council_review(
+        self, lens: Any, stage: str, brief: str, repo: Path, budget_usd: float | None
+    ) -> tuple[dict[str, Any], float]:
+        key = f"{stage}:{lens.name}"
+        n = sum(1 for a in self.council_asked if a["key"] == key)
+        self.calls.append(f"seat:{key}")
+        self.council_asked.append({"key": key, "brief": brief})
+        script = self.council_answers.get(key)
+        if not script:
+            return {"verdict": "approve", "reason": "nothing in this lens blocks", "findings": [], "add_checks": []}, (
+                self.cost_per_call
+            )
+        return dict(script[min(n, len(script) - 1)]), self.cost_per_call

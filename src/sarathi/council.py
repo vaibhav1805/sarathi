@@ -80,7 +80,8 @@ LENSES: dict[str, Lens] = {
         ),
         change=(
             "Did the change weaken, skip or delete tests, game a check (for example by adding the text a grep looks"
-            " for in a comment), add secrets, or add unsafe code (shell injection, disabled TLS, swallowed errors)?"
+            " for in a comment), or swallow errors so a failure goes unseen? Security problems belong to the security"
+            " seat."
         ),
     ),
     "impact": Lens(
@@ -96,8 +97,26 @@ LENSES: dict[str, Lens] = {
             " documented APIs, shared message formats? Name the file and line."
         ),
     ),
+    "security": Lens(
+        "security",
+        "security",
+        plan=(
+            "Does the contract miss a security property the request needs? For a new or changed endpoint: who may"
+            " call it (authentication, authorization), input validation, size or rate limits. For data: secrets,"
+            " personal data, what gets logged. Add a deterministic check where one can prove the property."
+        ),
+        change=(
+            "Is the change unsafe? Injection (SQL, shell, template), missing authentication or authorization on a"
+            " new or changed route, secrets or keys in code or config, sensitive data in logs, disabled TLS or"
+            " certificate checks, unsafe deserialization, path traversal, weak crypto, risky new dependencies."
+            " Give every finding a level. Object only for critical or high findings an attacker could use, with"
+            " file:line; medium and low findings are notes that go into the pull request. Scanner output, when"
+            " listed below, can be wrong: judge it."
+        ),
+    ),
 }
-ORDER = ("scope", "tests", "impact")
+ORDER = ("scope", "tests", "impact")  # the seats --council sizes from; security is added by the loop (stages.py)
+BLOCKING_LEVELS = ("critical", "high")
 
 SEAT_SYSTEM = """You sit on the review council of Sarathi, a commander of coding agents. You did not write the
 goal contract and you did not write the code. You review through one lens only, named below; other seats
@@ -142,6 +161,11 @@ COUNCIL_SCHEMA: dict[str, Any] = {
                 "required": ["severity", "issue"],
                 "properties": {
                     "severity": {"type": "string", "enum": ["blocker", "note"]},
+                    "level": {
+                        "type": "string",
+                        "enum": ["critical", "high", "medium", "low"],
+                        "description": "security seat only: how bad the finding is",
+                    },
                     "issue": {"type": "string"},
                     "evidence": {"type": "string", "description": "file:line or check id"},
                 },
@@ -331,11 +355,14 @@ class Council:
             reason = answer.get("reason", "no structured answer") if isinstance(answer, dict) else "no structured answer"
             return Seat(name, stage, "error", str(reason), cost_usd=cost)
         findings = [
-            {k: str(f.get(k, "")) for k in ("severity", "issue", "evidence") if f.get(k)}
+            {k: str(f.get(k, "")) for k in ("severity", "level", "issue", "evidence") if f.get(k)}
             for f in answer.get("findings") or []
             if isinstance(f, dict)
         ]
-        seat = Seat(name, stage, answer["verdict"], str(answer.get("reason", "")).strip(), findings, cost_usd=cost)
+        verdict = answer["verdict"]
+        if name == "security":
+            findings, verdict = _security_levels(findings, verdict)
+        seat = Seat(name, stage, verdict, str(answer.get("reason", "")).strip(), findings, cost_usd=cost)
         taken = set(ids)
         for raw in (answer.get("add_checks") or [])[:MAX_ADDED_PER_SEAT]:
             crit, why = self._accept(name, raw, contract, taken, known)
@@ -374,6 +401,28 @@ class Council:
         if any(_same(crit, c) for c in contract.criteria):
             return None, f"{label}: the contract already has this check"
         return crit, ""
+
+
+def _security_levels(findings: list[dict[str, str]], verdict: str) -> tuple[list[dict[str, str]], str]:
+    """The security seat blocks only on critical or high findings; medium and low are notes for the PR.
+
+    A finding with no level keeps what the seat said (blocker or note)."""
+    out = []
+    for f in findings:
+        level = f.get("level", "")
+        if level:
+            f = {**f, "severity": "blocker" if level in BLOCKING_LEVELS else "note"}
+        out.append(f)
+    if verdict == "object" and out and not any(f.get("severity") == "blocker" for f in out):
+        verdict = "approve"  # objected over medium or low findings only: recorded, not blocking
+    return out, verdict
+
+
+def security_notes(verdict: Verdict | None) -> list[dict[str, str]]:
+    """Non-blocking security findings, for the pull request description."""
+    if verdict is None:
+        return []
+    return [f for s in verdict.seats if s.lens == "security" for f in s.findings if f.get("severity") != "blocker"]
 
 
 def merge(contract: GoalContract, added: list[Criterion]) -> GoalContract:
@@ -496,7 +545,7 @@ def _brief(lens: Lens, stage: str, contract: GoalContract, facts: str, change: s
         json.dumps([{"id": c.id, "kind": c.kind} for c in contract.criteria]),
     ]
     if facts:
-        parts += ["", "Repo facts (callers found by the dependency graph):", facts]
+        parts += ["", "Facts Sarathi gathered (callers from the dependency graph, the loop it chose, scanner output):", facts]
     if report is not None:
         parts += ["", "Verification run by Sarathi:", report.summary()]
     if change:

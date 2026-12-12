@@ -16,6 +16,13 @@ isn't. Sarathi takes those three jobs, so the developer's part shrinks to one
 prompt and one approval. The diagram shows every stage; some only run when they
 have something to do (a ticket, a crossdep graph, a council).
 
+A run picks its stages before any paid step: a planner chooses the fewest
+this request needs (discovery, research, design, reviewers) and says why, on
+top of a floor every code change keeps (contract, independent verifier,
+security review, cost cap). Evidence during the run can add a stage, and a
+question gets an answer with no change. The diagram does not show the
+research, design and security stages yet. See [the loop](loop.md).
+
 ## Ticket input and discovery
 
 `sarathi run --issue <ticket>` starts from a ticket instead of a prompt. Sarathi

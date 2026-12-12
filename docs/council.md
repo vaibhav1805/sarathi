@@ -24,7 +24,14 @@ on real repos are not measured.
 | `tests` (tests and safety) | Could a wrong change still pass these checks? | Were tests weakened, a check gamed, or unsafe code added? |
 | `impact` (cross-service impact) | Which dependents does no check cover, including ones the graph misses? | Does the change break anything outside the files it touched? |
 
-`--council auto` (the default) sizes the council by risk: one reviewer
+A fourth lens, `security`, sits at the plan gate when the request mentions
+sensitive things, and runs as its own stage on every code change: see
+[the loop](loop.md#security-review).
+
+With `--council auto`, the [loop planner](loop.md) picks the seats from the
+request (for example `impact` when the services it touches have callers), and
+the risk sizing below can add seats once the contract exists. Each addition is
+recorded with its reason. `--council auto` (the default) sizes the council by risk: one reviewer
 (`scope`) for a small local change; two (`scope`, `tests`) when the contract
 protects paths, has four or more checks, or the change touches more than five
 files; all three when the change crosses services (it names services, waives a

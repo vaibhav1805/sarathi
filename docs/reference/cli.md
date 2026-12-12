@@ -40,6 +40,14 @@ deliver.
 | `--impact-depth` | `2` | How many hops of callers to include |
 | `--council` | `auto` | Review council at the plan and change gates: `auto` sizes it by risk (1 to 3 reviewers), `1`/`2`/`3` fixes the size, `off` skips it. See [review council](../council.md) |
 | `--council-model` | `$SARATHI_COUNCIL_MODEL`, else `--model` | Model for the reviewers |
+| `--loop` | `auto` | How the run picks its stages: `auto` (a small model call, the rules if it fails), `rules` (free), `full` (every stage). See [the loop](../loop.md) |
+| `--research`, `--design` | `auto` | Research and design stages: `auto` lets the planner decide, `off` never, `always` every run |
+| `--security` | `auto` | Security review of the change. Part of the floor for code changes; `off` only by your choice, with a warning |
+| `--research-web` | off | Let the research stage search the web |
+| `--research-budget`, `--design-budget` | `0.30` | Cost cap for each stage, in USD, inside the run's budget |
+| `--security-budget` | `0.25` | Cost cap per security review round |
+| `--security-rounds` | `2` | Times high or critical findings may send the work back before the run stops as `stuck` |
+| `--no-scanners` | off | Don't run bandit, gitleaks or semgrep even when installed |
 
 Not flags: the Stop hook sends the worker back up to 3 times per attempt.
 
@@ -56,7 +64,7 @@ for the cheapest draft.
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--out FILE` | | Write the contract JSON here, for `run --contract` |
-| `--issue`, `--no-explore`, `--no-mcp`, `--no-local-tools`, `--no-workspace`, `--mcp-config`, `--explore-budget`, `--no-relevance`, `--repo`, `--model`, `--claude-cli`, `--crossdep-db`, `--impact-depth`, `--council`, `--council-model`, `--no-refresh` | as for `run` | |
+| `--issue`, `--no-explore`, `--no-mcp`, `--no-local-tools`, `--no-workspace`, `--mcp-config`, `--explore-budget`, `--no-relevance`, `--repo`, `--model`, `--claude-cli`, `--crossdep-db`, `--impact-depth`, `--council`, `--council-model`, `--no-refresh`, and the loop flags (`--loop`, `--research`, `--design`, `--security`, ...) | as for `run` | A question prints the answer instead of a contract |
 
 ## `sarathi discover --issue <ticket>`
 
@@ -155,4 +163,5 @@ hand.
 | Script | Flags |
 | --- | --- |
 | `examples/demo.py` | `--real` (use Claude Code), `--budget` (default 1), `--stop-blocks` (default 3; 0 shows the replan path) |
-| `examples/robot_shop_demo.py` | `--real`, `--contract-only`, `--contract FILE`, `--budget` (default 3), `--model`, `--robot-shop PATH`, `--crossdep PATH`, `--out DIR`, `--issue FILE` (start from a ticket, for example `examples/issues/robot-shop-pay-to-checkout.json`), `--council {auto,off,1,2,3}` (scripted reviewers offline; off with `--real`), `--no-council`, `--no-explore` |
+| `examples/robot_shop_demo.py` | `--real`, `--contract-only`, `--contract FILE`, `--budget` (default 3), `--model`, `--robot-shop PATH`, `--crossdep PATH`, `--out DIR`, `--issue FILE` (start from a ticket, for example `examples/issues/robot-shop-pay-to-checkout.json`), `--council {auto,off,1,2,3}` (scripted reviewers offline; off with `--real`), `--no-council`, `--no-explore`, `--loop {auto,rules,full}` |
+| `examples/business_demo.py` | `--loop {auto,rules,full}`. Scripted: a business request (research, design, assumptions for what it leaves open), then a question answered with no change |

@@ -105,17 +105,21 @@ in every folder; it needs `sarathi` on your `PATH` (`pipx install -e .`). [Setup
 | | Part | What it does |
 | --- | --- | --- |
 | **Start** | Prompt or ticket | A prompt, or `--issue` with a GitHub issue or Jira key. What the ticket leaves open goes into the contract as assumptions. |
+| | Loop planner | Picks the fewest stages this request needs and says why; evidence during the run can add one. A question gets an answer and no change. [The loop](docs/loop.md). |
 | | Discovery agent | Looks things up, read-only, in the MCP servers you already set up, local tools like `kubectl` and `gh`, and other repos in the workspace. Own cap of $0.50. `--no-explore` skips it. |
 | **Decide done** | Goal contract | A model drafts it from your prompt and what was found. At least one blocking check must be a command, a file or a pattern, not a model's opinion. |
+| | Research, design | For business requests and new features: requirements and open points, then how this repo should make the change. Each has its own cap and `--research`/`--design off`. |
 | | Review council | 1 to 3 read-only reviewers (`--council auto`) can add checks or object, before you approve and again before delivery. They never override a failing check. |
 | | Your approval | You approve the contract once. Save it with `sarathi contract --out`, edit it, and run from the file; `--yes` skips this for unattended runs. |
 | **Check done** | Stop hook + verifier | When Claude Code tries to stop, Sarathi runs every check in its own subprocess and sends the agent back with what failed. |
+| | Security review | Every code change, with bandit, gitleaks or semgrep output when already installed. High findings send the work back; the rest go in the PR. |
 | | Replan, stuck stop | A fresh attempt carries the failures. The same checks failing twice stops the run as `stuck`, after a reviewer looks at whether a check is wrong. |
 | **Contain** | Guard hook, budget | Blocks edits outside the repo or to protected files, `git push`, PR merges and `sudo`. One cost cap per run (default $5). |
 | | Delivery | Ends on `sarathi/<run>` or a draft PR. Never merges. |
 
-Ticket input, the discovery agent and the council have tests with scripted
-models only; no real-model run has used them yet. The diagram of every stage
+Ticket input, the discovery agent, the council, the loop planner and the
+research, design and security stages have tests with scripted models only; no
+real-model run has used them yet. The diagram of every stage
 and each part in detail: [concepts](docs/concepts.md).
 
 ## What real runs show
@@ -162,6 +166,7 @@ users' own API key, gateway, Amazon Bedrock or Google Vertex AI credentials.
 | [Quickstart](docs/quickstart.md) | From the demo to a real run on your repo, from a ticket, and reading a run afterwards |
 | [Start from Claude Code](docs/claude-code.md) | `sarathi init` for a folder of repos, the plugin and MCP tools, who approves |
 | [Concepts](docs/concepts.md) | The contract, discovery, checks, hooks, replanning, budget, plan graph |
+| [The loop](docs/loop.md) | How a run picks its stages, the floor, research, design and the security review |
 | [Review council](docs/council.md) | Reviewers at the plan and change gates |
 | [Cross-service changes](docs/cross-service.md) | Caller checks with crossdep, and protecting single test functions |
 | [Evidence](docs/evidence.md) | Real runs, their costs, and what failed |
@@ -172,7 +177,7 @@ users' own API key, gateway, Amazon Bedrock or Google Vertex AI credentials.
 
 ## Status
 
-v0.2, pre-alpha. CI runs about 260 tests on Python 3.10 to 3.13, plus the
+v0.2, pre-alpha. CI runs about 310 tests on Python 3.10 to 3.13, plus the
 scripted demos and `sarathi discover`. Not yet on PyPI (the name will be
 `sarathi-agent`); install from source. Expect breaking changes.
 

@@ -306,16 +306,18 @@ def test_ticket_run_explores_records_every_call_then_prunes(minishop, minishop_g
     cfg = RunConfig(deliver=False, workspace_repos=[str(mobile)])
     out = Commander(fb, store, cfg, graph=minishop_graph).run("", repo, ticket=read(ISSUE))
     assert out.status == "done", out.warnings
-    assert [n.kind for n in store.nodes(out.run_id)][:7] == [
+    assert [n.kind for n in store.nodes(out.run_id)][:9] == [
         "context",
         "ticket",
         "discover",
+        "loop",
         "explore",
         "relevance",
         "impact",
+        "design",  # the ticket leaves several points open
         "contract",
     ]
-    assert fb.calls[:4] == ["explore", "rate:change", "rate:risk", "derive"]
+    assert fb.calls[:5] == ["explore", "rate:change", "rate:risk", "design", "derive"]
 
     node = {n.kind: n for n in store.nodes(out.run_id)}["explore"].detail
     assert node["mcp_servers"] == [
@@ -358,7 +360,7 @@ def test_plain_prompt_runs_explore_too(sample_repo, tmp_path, monkeypatch):
     store = Store(tmp_path / "s.db")
     out = Commander(fb, store, RunConfig(budget_usd=1.0, deliver=False)).run("slugs break for accented titles", sample_repo)
     assert out.status == "done"
-    assert [n.kind for n in store.nodes(out.run_id)][:4] == ["context", "explore", "relevance", "contract"]
+    assert [n.kind for n in store.nodes(out.run_id)][:5] == ["context", "loop", "explore", "relevance", "contract"]
     assert "Context Sarathi found for the request." in fb.context.discovery and "deploy/blog" in fb.context.discovery
     assert not fb.context.gaps
 
@@ -434,7 +436,9 @@ def test_cli_flags_reach_the_run_config():
             cli.main(p_argv)
         finally:
             setattr(cli, f"cmd_{cmd}", orig)
-        assert seen == {
+        assert {
+            k: seen[k] for k in ("explore", "mcp", "local_tools", "workspace", "mcp_configs", "explore_budget_usd", "relevance")
+        } == {
             "explore": True,
             "mcp": False,
             "local_tools": False,

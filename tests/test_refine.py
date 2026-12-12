@@ -73,7 +73,7 @@ def test_narrower_check_that_hides_only_a_new_file_is_applied_on_its_own(repo, t
     stored = json.loads(store.run(out.run_id)["contract_json"])
     assert next(c for c in stored["criteria"] if c["id"] == "old-name-gone")["ignore"] == ["test_app.py"]
     kinds = [n.kind for n in store.nodes(out.run_id)]
-    assert kinds[-2:] == ["refine", "verify"]
+    assert kinds[-4:] == ["refine", "verify", "security", "loop"]  # then the security review and the stage record
     node = [n for n in store.nodes(out.run_id) if n.kind == "refine"][0]
     assert node.status == "done" and node.detail["auto"] and node.detail["applied"]
     assert "run without: test_app.py" in store.to_dot(out.run_id) and "applied on its own" in store.to_dot(out.run_id)

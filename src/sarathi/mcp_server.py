@@ -374,6 +374,8 @@ def _summary(job: jobs.Job, db: str | None = None, full: bool = False) -> str:
         lines.append(f"Approved through: {job.approved_by}")
     if job.delivery:
         lines.append(f"Delivery: {job.delivery}" + (f" {job.pr_url}" if job.pr_url else ""))
+    if job.answer:
+        lines.append(f"Answer:\n{job.answer}")
     lines += [f"warning: {w}" for w in job.warnings]
     if job.error:
         lines.append(f"error: {job.error}")

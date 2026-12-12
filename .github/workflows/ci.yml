@@ -58,6 +58,8 @@ jobs:
         run: |
           python -u examples/robot_shop_demo.py --crossdep "$(go env GOPATH)/bin/crossdep" \
             --issue examples/issues/robot-shop-pay-to-checkout.json
+      - name: business request and question demo (mocked model)
+        run: python -u examples/business_demo.py
 
   setup:
     # `sarathi init` as a new user runs it: download crossdep from its releases (checksum

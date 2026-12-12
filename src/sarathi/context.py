@@ -45,6 +45,8 @@ class RepoContext:
     impact: str = ""  # callers of the services the request names, from crossdep
     discovery: str = ""  # what Sarathi found for a ticket (see discover.py)
     gaps: list[str] = field(default_factory=list)  # what the ticket leaves open; the contract must state assumptions
+    research: str = ""  # the research stage's requirements (stages.py)
+    design: str = ""  # the design stage's approach for this repo (stages.py)
 
     def render(self) -> str:
         parts = [f"Repo root: {self.root}"]
@@ -61,6 +63,13 @@ class RepoContext:
             parts.append(self.impact)
         if self.discovery:
             parts.append(self.discovery)
+        if self.research:
+            parts.append(self.research)
+        if self.design:
+            parts.append(self.design)
+        more = [g for g in self.gaps if g not in self.discovery]  # a ticket's gaps are already in its discovery
+        if more:
+            parts.append("Points left open (state an assumption for each in the contract):\n" + "\n".join(f"- {g}" for g in more))
         if self.graphify_graph:
             parts.append(f"Graphify code graph: {self.graphify_graph}")
         listing = "\n".join(self.files) + ("\n... (truncated)" if self.truncated else "")
