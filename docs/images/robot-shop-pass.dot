@@ -1,0 +1,25 @@
+// The real robot-shop run that passed, step by step as its plan graph recorded it.
+// Green = passed, amber = sent back, grey = expected to fail. Shown at width=420.
+digraph plan {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=13, labelloc=t, bgcolor="white", pad=0.25, nodesep=0.3, ranksep=0.3,
+         label=<<B>The robot-shop run that passed</B><BR/><FONT POINT-SIZE="11.5" COLOR="#5f6368">12/12 checks on attempt 1 · $0.50 in all</FONT><BR/> >];
+  node  [fontname="Helvetica", fontsize=12, shape=box, style="filled,rounded", color="#3367d6", fillcolor="#e8f0fe", margin="0.14,0.05"];
+  edge  [fontname="Helvetica", fontsize=10.5, color="#5f6368", fontcolor="#5f6368", arrowsize=0.7];
+
+  ctx  [label=<<B>Context</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">repo files and test commands</FONT>>];
+  imp  [label=<<B>Callers of payment</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">web, load, load-gen</FONT>>];
+  back [color="#b06000", fillcolor="#fef7e0",
+        label=<<B>Contract, first draft</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">no check for web or load-gen</FONT>>];
+  con  [label=<<B>Contract, second draft</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">12 checks · all 3 callers · lint clean<BR/>both drafts: $0.34</FONT>>];
+  base [color="#5f6368", fillcolor="#f1f3f4",
+        label=<<B>Baseline · 6/12</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">fails before any work, as it should</FONT>>];
+  i1   [label=<<B>Implement, attempt 1</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">edits payment, web, load-gen;<BR/>adds a route test · $0.16</FONT>>];
+  v1   [color="#137333", fillcolor="#e6f4ea", penwidth=1.8,
+        label=<<B>Verify · 12/12</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">every check passes</FONT>>];
+  del  [color="#137333", fillcolor="#e6f4ea", penwidth=1.8,
+        label=<<B>Deliver</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">committed on a sarathi/&lt;run&gt; branch</FONT>>];
+
+  ctx -> imp -> back;
+  back -> con [label="  sent back", color="#b06000", fontcolor="#b06000"];
+  con -> base -> i1 -> v1 -> del;
+}

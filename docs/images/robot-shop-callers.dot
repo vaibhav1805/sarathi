@@ -1,19 +1,39 @@
+// robot-shop, "rename payment's /pay/<id> route to /checkout/<id>": the call chain crossdep
+// found, drawn as it is (load and load-gen reach payment through web), with the checks the
+// model wrote for each caller in the run that passed. Shown at width=760.
 digraph callers {
-  graph [rankdir=LR, fontname="Helvetica", fontsize=12, labelloc=t, bgcolor="white", pad=0.4, nodesep=0.45, ranksep=1.1,
-         label="robot-shop, \"rename payment's /pay/<id> route to /checkout/<id>\"\nWhat crossdep found, and the check the model wrote for each caller (real run)"];
-  node  [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", color="#3367d6", fillcolor="#e8f0fe", margin="0.16,0.08"];
-  edge  [fontname="Helvetica", fontsize=9, color="#5f6368", fontcolor="#5f6368", arrowsize=0.7];
+  graph [rankdir=LR, fontname="Helvetica", fontsize=14, labelloc=t, bgcolor="white", pad=0.25,
+         nodesep=0.35, ranksep=0.7, newrank=true,
+         label=<<B>Who calls payment, and the check that covers each caller</B><BR/><FONT POINT-SIZE="12" COLOR="#5f6368">robot-shop: rename payment's /pay/&lt;id&gt; route to /checkout/&lt;id&gt; · the real run that passed</FONT><BR/> >];
+  node  [fontname="Helvetica", fontsize=13, shape=plain];
+  edge  [fontname="Helvetica", fontsize=11.5, color="#5f6368", fontcolor="#5f6368", arrowsize=0.8, penwidth=1.3];
 
-  payment [label="payment\nthe service being changed", fillcolor="#fef7e0", color="#b06000", penwidth=1.6];
-  web     [label="web\n1 hop · calls it through\nthe nginx /api/payment/ route"];
-  load    [label="load\n2 hops, via web\n(Kubernetes deployment)"];
-  loadgen [label="load-gen\n2 hops, via web\n(the load generator script)"];
+  load [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="ROUNDED" COLOR="#3367d6" BGCOLOR="#e8f0fe">
+    <TR><TD ALIGN="LEFT"><B>load</B> <FONT POINT-SIZE="11" COLOR="#5f6368">2 hops</FONT></TD></TR>
+    <TR><TD ALIGN="LEFT"><FONT POINT-SIZE="11" COLOR="#5f6368">Kubernetes deployment</FONT></TD></TR>
+    <TR><TD ALIGN="LEFT" BGCOLOR="#e6f4ea"><FONT POINT-SIZE="11" COLOR="#137333">✓ load-k8s-intact</FONT></TD></TR>
+  </TABLE>>];
+  loadgen [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="ROUNDED" COLOR="#3367d6" BGCOLOR="#e8f0fe">
+    <TR><TD ALIGN="LEFT"><B>load-gen</B> <FONT POINT-SIZE="11" COLOR="#5f6368">2 hops</FONT></TD></TR>
+    <TR><TD ALIGN="LEFT"><FONT POINT-SIZE="11" COLOR="#5f6368">load generator script</FONT></TD></TR>
+    <TR><TD ALIGN="LEFT" BGCOLOR="#e6f4ea"><FONT POINT-SIZE="11" COLOR="#137333">✓ loadgen-calls-checkout<BR ALIGN="LEFT"/>✓ loadgen-compose-intact<BR ALIGN="LEFT"/></FONT></TD></TR>
+  </TABLE>>];
+  web [label=<<TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" STYLE="ROUNDED" COLOR="#3367d6" BGCOLOR="#e8f0fe">
+    <TR><TD ALIGN="LEFT"><B>web</B> <FONT POINT-SIZE="11" COLOR="#5f6368">1 hop</FONT></TD></TR>
+    <TR><TD ALIGN="LEFT"><FONT POINT-SIZE="11" COLOR="#5f6368">nginx frontend</FONT></TD></TR>
+    <TR><TD ALIGN="LEFT" BGCOLOR="#e6f4ea"><FONT POINT-SIZE="11" COLOR="#137333">✓ web-calls-checkout<BR ALIGN="LEFT"/>✓ web-nginx-proxy-intact<BR ALIGN="LEFT"/></FONT></TD></TR>
+  </TABLE>>];
+  payment [label=<<TABLE BORDER="2" CELLBORDER="0" CELLSPACING="0" CELLPADDING="6" STYLE="ROUNDED" COLOR="#b06000" BGCOLOR="#fef7e0">
+    <TR><TD><B>payment</B></TD></TR>
+    <TR><TD><FONT POINT-SIZE="11" COLOR="#5f6368">the service being changed</FONT></TD></TR>
+  </TABLE>>];
 
-  web -> payment     [label="  checked: web-caller-updated", color="#137333", fontcolor="#137333", penwidth=1.6];
-  load -> payment    [label="  checked: load-k8s-caller-ok", color="#137333", fontcolor="#137333", penwidth=1.6];
-  loadgen -> payment [label="  checked: loadgen-caller-updated", color="#137333", fontcolor="#137333", penwidth=1.6];
+  load -> web    [label="calls"];
+  loadgen -> web [label="calls"];
+  web -> payment [label="/api/payment/\nvia nginx"];
 
-  gap [shape=note, style=filled, color="#c5221f", fillcolor="#fce8e6",
-       label="A caller with no check and no waiver?\nThe contract goes back to the model once.\nStill missing: the run stops before any code is written."];
+  gap [shape=note, style=filled, color="#c5221f", fillcolor="#fce8e6", fontsize=11.5,
+       label="A caller with no check and no waiver?\nThe contract goes back to the model once.\nStill missing: the run stops before\nany code is written."];
+  {rank=same; payment; gap;}
   payment -> gap [style=invis];
 }

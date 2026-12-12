@@ -1,33 +1,45 @@
+// README hero, shown at width=900. Five-second read: a prompt or ticket goes in, Sarathi
+// discovers and defines done, you approve once, then it runs on its own until independent
+// checks pass and ends on a branch or draft PR. Seven boxes on purpose: loop.dot has the details.
 digraph hero {
-  graph [rankdir=LR, fontname="Helvetica", fontsize=14, labelloc=t, bgcolor="white", pad=0.4, nodesep=0.5, ranksep=0.4,
-         label="One prompt in. One approval. No prompting after that."];
-  node  [fontname="Helvetica", fontsize=12, shape=box, style="filled,rounded", color="#3367d6", fillcolor="#e8f0fe", margin="0.16,0.10"];
-  edge  [fontname="Helvetica", fontsize=10, color="#5f6368", fontcolor="#5f6368", arrowsize=0.8];
+  graph [rankdir=LR, fontname="Helvetica", fontsize=16, labelloc=t, bgcolor="white", pad=0.25,
+         nodesep=0.45, ranksep=0.22, newrank=true,
+         label=<<B>One prompt or ticket in. One approval. Then it runs on its own.</B><BR/> >];
+  node  [fontname="Helvetica", fontsize=14, shape=box, style="filled,rounded", color="#3367d6",
+         fillcolor="#e8f0fe", margin="0.12,0.08", penwidth=1.2];
+  edge  [fontname="Helvetica", fontsize=12, color="#5f6368", fontcolor="#5f6368", arrowsize=0.8];
 
-  prompt  [label="Your prompt\n\"slugs break for\naccented titles\"", fillcolor="#f1f3f4", color="#5f6368"];
+  input [fillcolor="#f1f3f4", color="#5f6368",
+         label=<<B>Your prompt<BR/>or ticket</B><BR/><FONT POINT-SIZE="12" COLOR="#5f6368">GitHub, Jira, or<BR/>Claude Code</FONT>>];
 
   subgraph cluster_plan {
-    label="Sarathi plans"; labeljust=l; style="rounded,dashed"; color="#7c3aed"; penwidth=1.5;
-    fontname="Helvetica-Bold"; fontsize=12; fontcolor="#7c3aed"; margin=14;
-    discover [label="Discover\nrepo context and the\nservices that call yours"];
-    derive   [label="Derive the goal\n\"done means these\nchecks pass\""];
+    label=<<B>Sarathi plans</B>>; labeljust=l; style="rounded,dashed"; color="#7c3aed"; penwidth=1.4;
+    fontname="Helvetica"; fontsize=13; fontcolor="#7c3aed"; margin=6;
+    discover [label=<<B>Discovers</B><BR/><FONT POINT-SIZE="12" COLOR="#5f6368">code, callers,<BR/>your tools<BR/>(read-only)</FONT>>];
+    define   [label=<<B>Defines done</B><BR/><FONT POINT-SIZE="12" COLOR="#5f6368">checks that<BR/>must pass</FONT>>];
   }
 
-  approve [label="You approve\nthe contract\n(once)", fillcolor="#fef7e0", color="#b06000", penwidth=1.6];
+  approve [fillcolor="#fef7e0", color="#b06000", penwidth=1.8,
+           label=<<B>You<BR/>approve</B><BR/><FONT POINT-SIZE="12" COLOR="#5f6368">once</FONT>>];
 
   subgraph cluster_run {
-    label="Sarathi runs until the checks pass"; labeljust=l; style="rounded,dashed"; color="#7c3aed"; penwidth=1.5;
-    fontname="Helvetica-Bold"; fontsize=12; fontcolor="#7c3aed"; margin=14;
-    drive  [label="Drive Claude Code\nguarded edits,\nbudget cap"];
-    verify [label="Verify\nruns every check\nitself, on every stop", fillcolor="#e6f4ea", color="#137333", penwidth=1.6];
-    back   [label="Send back or replan\nwith the exact failures", fillcolor="#fce8e6", color="#c5221f"];
+    label=<<B>Runs on its own until the checks pass</B>>; labeljust=l; style="rounded,dashed"; color="#7c3aed"; penwidth=1.4;
+    fontname="Helvetica"; fontsize=13; fontcolor="#7c3aed"; margin=6;
+    work  [label=<<B>Claude Code<BR/>works</B><BR/><FONT POINT-SIZE="12" COLOR="#5f6368">guarded edits,<BR/>budget cap</FONT>>];
+    check [fillcolor="#e6f4ea", color="#137333", penwidth=1.8,
+           label=<<B>Independent<BR/>checks</B><BR/><FONT POINT-SIZE="12" COLOR="#5f6368">Sarathi runs them<BR/>on every stop</FONT>>];
   }
 
-  out [label="Branch or\ndraft PR\nnever merges", fillcolor="#e6f4ea", color="#137333", penwidth=1.6];
+  out  [fillcolor="#e6f4ea", color="#137333", penwidth=1.8,
+        label=<<B>Branch or<BR/>draft PR</B><BR/><FONT POINT-SIZE="12" COLOR="#5f6368">never merges</FONT>>];
+  halt [fillcolor="white", color="#9aa0a6", style="rounded,dashed",
+        label=<<FONT POINT-SIZE="12" COLOR="#5f6368">or stops and<BR/>says why</FONT>>];
 
-  prompt -> discover -> derive -> approve -> drive -> verify;
-  verify -> out  [label="pass", color="#137333", fontcolor="#137333", penwidth=1.4];
-  verify -> back [constraint=false, label="fail", color="#c5221f", fontcolor="#c5221f"];
-  back -> drive  [color="#c5221f", constraint=false];
+  input -> discover -> define -> approve -> work;
+  work -> check [label="tries\nto stop"];
+  work -> check [dir=back, label="fail: back\nwith the\nfailures", color="#c5221f", fontcolor="#c5221f"];
+  check -> out   [label="all pass", color="#137333", fontcolor="#137333", penwidth=1.6];
+  check -> halt  [style=dashed, color="#9aa0a6", arrowsize=0.6];
 
+  {rank=same; out; halt;}
 }

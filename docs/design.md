@@ -15,7 +15,7 @@ Sarathi takes those jobs so one prompt is enough.
 | Baseline | Checks run before work; if all blocking checks already pass, Sarathi warns that the contract proves nothing. | `commander.py` |
 | Worker | Claude Code via the Agent SDK, `acceptEdits`, inside the repo, with the run's remaining budget as `max_budget_usd`. | `backends.py` |
 | Stop hook | Runs the deterministic checks when the worker tries to stop and sends it back with the failing lines, up to a limit. | `hooks.py` |
-| Guard hook | Denies file-tool edits outside the repo or to protected paths, and shell commands matching push, merge, sudo and hard resets. Pattern-based: a guard rail, not a sandbox. | `hooks.py`, `policy.py` |
+| Guard hook | Denies file-tool edits outside the repo or to protected paths, and shell commands matching `git push`, `gh pr merge`/`create`, sudo and hard resets. Single protected functions (`path::name`) are checked after each attempt instead. Pattern-based: a guard rail, not a sandbox. | `hooks.py`, `policy.py` |
 | Verifier | Runs checks in a subprocess with model credentials stripped, a command deny list and timeouts. Review questions go to a fresh read-only model; they are advisory by default, never run in the Stop hook, and can never be the only blocking check. | `verifier.py` |
 | Replan | A failed attempt becomes a fresh session whose brief carries the failing checks and the last summary. | `commander.py` |
 | Plan graph | Nodes, edges, costs and a progress log in one SQLite file, behind a small interface. | `store.py` |
@@ -44,7 +44,7 @@ Sarathi takes those jobs so one prompt is enough.
 | Ticket input | `--issue` reads a GitHub issue or Jira issue; discovery finds code, docs, Graphify nodes, commits and services with a reason for each, records them in the plan graph, and lists what the ticket leaves open. The contract must state assumptions for those. | `ticket.py`, `discover.py` |
 | Discovery agent | Before the contract, for a ticket or a plain prompt, an agent with no built-in tools explores the MCP servers already set up (repo `.mcp.json`, `~/.claude.json`), installed local tools and the workspace's other repos. Local commands go through a per-tool read-only allowlist; files through Sarathi's own masked readers; MCP tools only when lookup-named. Own budget; every call recorded with what it found. | `explore.py`, `localtools.py`, `mcpctx.py` |
 | Relevance review | Two reviewers (change, risk) score each discovered item; items both score below 4 are dropped and recorded with reasons. Services and ticket-named items are kept. | `relevance.py` |
-| Secret guard | Discovery skips secret-looking files and masks credential-looking lines; read-only agents are refused reads of those files. | `secretfiles.py`, `hooks.py` |
+| Secret guard | Discovery skips secret-looking files and masks credential-looking lines; the contract writer, review checks, the refinement reviewer and the worker's Read/Grep/Glob are refused reads of those files. Not yet: review-council seats, and the worker's shell. | `secretfiles.py`, `hooks.py` |
 
 See [evidence](evidence.md) for the runs behind these.
 
@@ -135,9 +135,8 @@ src/sarathi/
 1. **Learned habits.** Per task, pick which sources of the developer's habits to
    use (repo conventions, past corrections, a rules file, review feedback),
    record the choice in the plan, and confirm new habits before they become rules.
-2. **Review council.** Several fresh reviewers, one lens each, at two gates: plan
-   review and pre-PR. Objections trigger a replan; deterministic checks still
-   decide done.
+2. **Real-model runs of the new parts.** Ticket input, the discovery agent, the
+   review council and check refinement have tests with scripted models only.
 3. **Richer plan graph.** Subagents as nodes with their own checks, and
    replanning that edits the graph instead of restarting the attempt.
 4. **Stronger caller checks.** Contract templates per edge kind (HTTP route,
