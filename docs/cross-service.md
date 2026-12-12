@@ -1,0 +1,99 @@
+# Cross-service changes
+
+Seen from one service, an API change often looks trivial. The callers are what
+break. With a [crossdep](https://github.com/vaibhav1805/crossdep) database,
+Sarathi makes the goal contract account for every caller before any code is
+written.
+
+**On this page:** [Setup](#setup) · [The three steps](#the-three-steps) · [Walkthrough: robot-shop](#walkthrough-robot-shop) · [Protecting one test or function](#protecting-one-test-or-function) · [Limits](#limits)
+
+## Setup
+
+1. Install crossdep and scan your repos: `crossdep scan ~/src/shop --db crossdep.db`.
+2. Make the database and binary visible to Sarathi: pass `--crossdep-db`, set
+   `$CROSSDEP_DB`, or put `crossdep.db` in the repo root, and keep `crossdep` on
+   `PATH`.
+
+Without crossdep, Sarathi still works; it just has no callers to check.
+
+## The three steps
+
+1. **Before the contract.** Sarathi asks crossdep who calls the services your
+   prompt names, up to two hops (`--impact-depth`), and finds the real call
+   sites: gateway routes such as `/api/payment/`, `http://payment:` URLs,
+   `PAYMENT_HOST` variables. The model writing the contract sees each caller
+   with file-and-line evidence, and can use crossdep's MCP tools
+   (`get_dependents`, `get_edge_evidence`, `get_edge_code`, ...). Callers are
+   looked up when the prompt uses crossdep's name for the service.
+2. **After the contract.** The contract lists the `services` it changes. Every
+   caller of those services needs a blocking check marked
+   `"protects": "caller->service"`, or a waiver with a reason. If one is missing,
+   the contract goes back to the model once with the gaps and their evidence. If
+   it is still missing, the run stops before any code is written. This applies
+   to saved contracts too.
+3. **After each attempt.** Sarathi adds an `impact-scope` check. It maps the
+   changed files to services; a changed service that has direct callers, and
+   that the contract neither declares nor protects as a caller, fails the run.
+
+## Walkthrough: robot-shop
+
+[robot-shop](https://github.com/instana/robot-shop) is a microservices demo
+shop. The prompt: rename payment's `/pay/<id>` route to `/checkout/<id>`.
+Inside the payment service, that is a one-line change.
+
+crossdep shows that `web` calls payment through its nginx `/api/payment/` route,
+and that two load generators (`load` and `load-gen`) call `web`. A payment-only
+contract would accept an attempt that leaves all three posting to the old route.
+
+With a real model, the contract (cost $0.19) checked every caller:
+
+<p align="center">
+  <img src="images/robot-shop-callers.svg" alt="robot-shop: payment is being changed. web calls it at one hop through the nginx /api/payment/ route; load and load-gen call it at two hops via web. The model wrote one check per caller: web-caller-updated, load-k8s-caller-ok and loadgen-caller-updated. A note says a caller with no check and no waiver sends the contract back to the model once, and if still missing the run stops before any code is written." width="900">
+</p>
+
+The model also wrote its own test for the new route, because robot-shop has
+none. What happened next is in [evidence](evidence.md#robot-shop-with-a-real-model).
+
+Try the scripted version (free, needs `crossdep` on `PATH` and network access
+to fetch robot-shop at a pinned commit):
+
+```bash
+python examples/robot_shop_demo.py              # scripted model
+python examples/robot_shop_demo.py --real --contract-only   # real model, contract only
+```
+
+In the scripted run, a payment-only contract is sent back for its missing
+callers, and the worker is sent back until the web and load-generator call sites
+change. CI runs it on every push.
+
+## Protecting one test or function
+
+A protected path can name a single function instead of a whole file, so the
+worker can still add tests next to it:
+
+```
+tests/test_slugify.py::test_basic            # pytest node id (also Class::method; [params] ignored)
+cart/cart_test.go::TestAddItem               # Go
+web/cart.spec.js::adds an item               # a JS it()/test() title
+src/test/java/CartTest.java::addsItem        # Java or Kotlin method
+```
+
+Sarathi fingerprints each one before work and adds a blocking check that it is
+still unchanged.
+
+A Graphify `graph.json` in `graphify-out/` is mentioned in the context too.
+
+## Limits
+
+- Sarathi enforces that every caller has a check, not that the check is strong.
+  In robot-shop the caller checks are text checks on the call sites; a stronger
+  check would start the services.
+- Call-site detection is pattern-based (routes, URLs, host variables). Callers
+  that use a generated client or a message queue are found only through
+  crossdep's edges, without line-level call sites.
+- crossdep can have two names for one service (robot-shop's `load` and
+  `load-gen`); the contract then needs a check or waiver for each.
+- `impact-scope` looks one hop deep and compares against HEAD, so changes
+  already in the working tree count as the worker's.
+
+**Next:** [Evidence](evidence.md)

@@ -1,0 +1,36 @@
+digraph loop {
+  graph [rankdir=TB, fontname="Helvetica", bgcolor="white", pad=0.4, nodesep=0.6, ranksep=0.5];
+  node  [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", color="#3367d6", fillcolor="#e8f0fe", margin="0.18,0.08"];
+  edge  [fontname="Helvetica", fontsize=9, color="#5f6368", fontcolor="#5f6368", arrowsize=0.7];
+
+  prompt   [label="Your prompt\none line, even a vague one", fillcolor="#f1f3f4", color="#5f6368"];
+  context  [label="Repo context\nfiles · conventions · test commands\n+ callers, if crossdep is present"];
+  contract [label="Goal contract\ncriteria · out of scope · protected paths\nat least one blocking deterministic check\ncheck lint refuses checks that can never pass"];
+  approve  [label="You approve it\n(or edit contract.json first)", style="filled,rounded,bold", fillcolor="#fef7e0", color="#b06000"];
+  baseline [label="Baseline\nthe checks should fail before any work"];
+  budget   [label="One budget per run (default $5)\nevery model call counts;\nchecked before each attempt;\nworker turns also capped by the SDK", shape=note, fillcolor="#fce8e6", color="#c5221f"];
+
+  subgraph cluster_attempt {
+    label="One attempt"; labeljust=l; style="rounded,dashed"; color="#9aa0a6"; fontname="Helvetica"; fontsize=10; fontcolor="#5f6368"; margin=16;
+    implement [label="Claude Code implements\nguard hook on every tool call"];
+    verifier  [label="Independent verifier\nruns every check itself\nno credentials · deny list · timeouts", fillcolor="#e6f4ea", color="#137333", penwidth=1.4];
+    {rank=same; implement; verifier;}
+  }
+
+  deliver [label="Commit on sarathi/<run>\nor a draft PR (--pr)\nnever merges", fillcolor="#e6f4ea", color="#137333", penwidth=1.6];
+  replan  [label="Replan\nfresh session, failures in the brief"];
+  stuck   [label="Stop: stuck\nsame checks failed twice in a row\n(the check may be wrong)", fillcolor="#fce8e6", color="#c5221f"];
+  maxed   [label="Stop: out of attempts\n(--max-attempts, default 3)", fillcolor="#fce8e6", color="#c5221f"];
+
+  prompt -> context -> contract -> approve -> baseline -> implement;
+  implement -> verifier [label="worker tries to stop:\nStop hook fires", color="#b06000", fontcolor="#b06000"];
+  verifier -> implement [label="fail: sent back with the failing\nchecks, same session (up to 3x)", color="#b06000", fontcolor="#b06000"];
+  verifier -> deliver [label="  all blocking checks pass", color="#137333", fontcolor="#137333", penwidth=1.4];
+  verifier -> replan  [label="  still failing", color="#c5221f", fontcolor="#c5221f"];
+  replan -> implement [label="next attempt", constraint=false];
+  replan -> stuck [color="#c5221f"];
+  replan -> maxed [color="#c5221f"];
+
+  {rank=same; approve; budget;}
+  {rank=same; deliver; replan;}
+}

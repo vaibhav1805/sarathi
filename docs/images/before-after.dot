@@ -1,0 +1,30 @@
+digraph contrast {
+  graph [rankdir=TB, fontname="Helvetica", bgcolor="white", pad=0.4, nodesep=0.6, ranksep=0.4];
+  node  [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", color="#3367d6", fillcolor="#e8f0fe", margin="0.16,0.08", width=2.4];
+  edge  [fontname="Helvetica", fontsize=9, color="#5f6368", fontcolor="#5f6368", arrowsize=0.7];
+
+  subgraph cluster_before {
+    label="Coding agent alone"; style="rounded"; color="#c5221f"; fontname="Helvetica-Bold"; fontsize=12; fontcolor="#c5221f"; margin=14;
+    b_prompt [label="Vague prompt", fillcolor="#f1f3f4", color="#5f6368"];
+    b_done   [label="\"Done\" is never written down", fillcolor="#fce8e6", color="#c5221f"];
+    b_worker [label="Agent writes code"];
+    b_judge  [label="Agent decides it is done\n(same model judges its own work)", fillcolor="#fce8e6", color="#c5221f"];
+    b_human  [label="You notice the tests still fail\nand type it yourself", fillcolor="#fce8e6", color="#c5221f"];
+    b_prompt -> b_done -> b_worker -> b_judge;
+    b_judge -> b_human [label="  \"Done!\""];
+    b_human:w -> b_worker:w [label="you push back  ", style=dashed, color="#c5221f", fontcolor="#c5221f"];
+  }
+
+  subgraph cluster_with {
+    label="With Sarathi"; style="rounded"; color="#137333"; fontname="Helvetica-Bold"; fontsize=12; fontcolor="#137333"; margin=14;
+    w_prompt   [label="Same vague prompt", fillcolor="#f1f3f4", color="#5f6368"];
+    w_contract [label="Goal contract\nyou approve it once", fillcolor="#fef7e0", color="#b06000"];
+    w_worker   [label="Agent writes code"];
+    w_checks   [label="Independent checks\ncommands · files · patterns\nthe agent's word never decides done", fillcolor="#e6f4ea", color="#137333", penwidth=1.4];
+    w_done     [label="Branch or draft PR\nyou review, you merge", fillcolor="#e6f4ea", color="#137333", penwidth=1.4];
+    w_prompt -> w_contract -> w_worker -> w_checks;
+    w_checks -> w_done [label="  pass", color="#137333", fontcolor="#137333"];
+    w_checks:e -> w_worker:e [label="  fail: Sarathi\n  pushes back", style=dashed, color="#b06000", fontcolor="#b06000"];
+  }
+  b_prompt -> w_prompt [style=invis, constraint=false];
+}

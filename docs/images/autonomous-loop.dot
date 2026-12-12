@@ -1,0 +1,33 @@
+digraph hero {
+  graph [rankdir=LR, fontname="Helvetica", fontsize=14, labelloc=t, bgcolor="white", pad=0.4, nodesep=0.5, ranksep=0.4,
+         label="One prompt in. One approval. No prompting after that."];
+  node  [fontname="Helvetica", fontsize=12, shape=box, style="filled,rounded", color="#3367d6", fillcolor="#e8f0fe", margin="0.16,0.10"];
+  edge  [fontname="Helvetica", fontsize=10, color="#5f6368", fontcolor="#5f6368", arrowsize=0.8];
+
+  prompt  [label="Your prompt\n\"slugs break for\naccented titles\"", fillcolor="#f1f3f4", color="#5f6368"];
+
+  subgraph cluster_plan {
+    label="Sarathi plans"; labeljust=l; style="rounded,dashed"; color="#7c3aed"; penwidth=1.5;
+    fontname="Helvetica-Bold"; fontsize=12; fontcolor="#7c3aed"; margin=14;
+    discover [label="Discover\nrepo context and the\nservices that call yours"];
+    derive   [label="Derive the goal\n\"done means these\nchecks pass\""];
+  }
+
+  approve [label="You approve\nthe contract\n(once)", fillcolor="#fef7e0", color="#b06000", penwidth=1.6];
+
+  subgraph cluster_run {
+    label="Sarathi runs until the checks pass"; labeljust=l; style="rounded,dashed"; color="#7c3aed"; penwidth=1.5;
+    fontname="Helvetica-Bold"; fontsize=12; fontcolor="#7c3aed"; margin=14;
+    drive  [label="Drive Claude Code\nguarded edits,\nbudget cap"];
+    verify [label="Verify\nruns every check\nitself, on every stop", fillcolor="#e6f4ea", color="#137333", penwidth=1.6];
+    back   [label="Send back or replan\nwith the exact failures", fillcolor="#fce8e6", color="#c5221f"];
+  }
+
+  out [label="Branch or\ndraft PR\nnever merges", fillcolor="#e6f4ea", color="#137333", penwidth=1.6];
+
+  prompt -> discover -> derive -> approve -> drive -> verify;
+  verify -> out  [label="pass", color="#137333", fontcolor="#137333", penwidth=1.4];
+  verify -> back [constraint=false, label="fail", color="#c5221f", fontcolor="#c5221f"];
+  back -> drive  [color="#c5221f", constraint=false];
+
+}

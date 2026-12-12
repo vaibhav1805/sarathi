@@ -1,0 +1,22 @@
+digraph plan {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=12, labelloc=t, bgcolor="white", pad=0.4, nodesep=0.3, ranksep=0.35,
+         label="A real robot-shop run (model-written contract)\nfailed after 3 attempts · $0.61 of $2.56 (plus $0.19 for the contract)"];
+  node  [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", color="#137333", fillcolor="#e6f4ea", margin="0.16,0.06"];
+  edge  [color="#5f6368", arrowsize=0.7];
+  ctx  [label="context\nrepo context gathered"];
+  imp  [label="impact\ncallers of payment: web, load, load-gen"];
+  con  [label="contract\n10 checks · 3 callers covered"];
+  base [label="baseline\nfails before work, as it should"];
+  i1 [label="implement #1\nworker edits payment, web, load-gen"];
+  v1 [label="verify #1 · 9/10\nweb-caller-updated fails", color="#c5221f", fillcolor="#fce8e6"];
+  r1 [label="replan #1", color="#3367d6", fillcolor="#e8f0fe"];
+  i2 [label="implement #2"];
+  v2 [label="verify #2 · 9/10\nweb-caller-updated fails", color="#c5221f", fillcolor="#fce8e6"];
+  r2 [label="replan #2", color="#3367d6", fillcolor="#e8f0fe"];
+  i3 [label="implement #3"];
+  v3 [label="verify #3 · 9/10\nweb-caller-updated fails", color="#c5221f", fillcolor="#fce8e6"];
+  why [shape=note, style=filled, color="#b06000", fillcolor="#fef7e0",
+       label="Cause: the check's grep -E pattern had $scope mid-pattern.\ngrep reads $ as end of line, so it could never match.\nThe edit was right. This run is why Sarathi now has\ncheck lint and the stuck stop."];
+  ctx->imp->con->base->i1->v1->r1->i2->v2->r2->i3->v3;
+  v3->why [style=dashed, color="#b06000"];
+}
