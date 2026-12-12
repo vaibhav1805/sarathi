@@ -98,7 +98,7 @@ sarathi init --workspace ~/code    # one cross-service graph of every repo in ~/
 Open Claude Code in `~/code` and ask it to have Sarathi do a task. You approve
 each contract in a dialog, and the run carries on in the background.
 `--claude-code plugin` installs the Sarathi plugin instead, with `/sarathi:run`
-in every folder. [Setup, modes and who approves](docs/claude-code.md).
+in every folder; it needs `sarathi` on your `PATH` (`pipx install -e .`). [Setup, modes and who approves](docs/claude-code.md).
 
 ## How it works
 
