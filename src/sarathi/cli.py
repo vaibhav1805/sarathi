@@ -34,6 +34,16 @@ def _approve_interactive(contract: GoalContract) -> bool:
     return ans in ("y", "yes")
 
 
+def _approve_refinement(old, new, reason: str) -> bool:
+    if not sys.stdin.isatty():
+        return False
+    print(f"\nA separate reviewer thinks check {old.id} is wrong: {reason}")
+    print("Now:      " + old.to_json().replace("\n", "\n          "))
+    print("Proposed: " + new.to_json().replace("\n", "\n          "))
+    ans = input("Use the proposed check for this run? [y/N] ").strip().lower()
+    return ans in ("y", "yes")
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     from .commander import Commander, RunConfig
 
@@ -46,8 +56,16 @@ def cmd_run(args: argparse.Namespace) -> int:
         crossdep_db=args.crossdep_db,
         impact_depth=args.impact_depth,
         stop_on_repeat=not args.no_stop_on_repeat,
+        refine=not args.no_refine,
     )
-    cmd = Commander(_backend(args), store, cfg, approve=None if args.yes else _approve_interactive, echo=print)
+    cmd = Commander(
+        _backend(args),
+        store,
+        cfg,
+        approve=None if args.yes else _approve_interactive,
+        echo=print,
+        approve_refinement=_approve_refinement,
+    )
     given = json.loads(Path(args.contract).read_text()) if args.contract else None
     out = cmd.run(args.prompt, args.repo, contract=given)
     print()
@@ -132,6 +150,11 @@ def main(argv: list[str] | None = None) -> int:
         "--no-stop-on-repeat",
         action="store_true",
         help="keep trying when the same checks fail on two attempts in a row (default: stop, the check may be wrong)",
+    )
+    r.add_argument(
+        "--no-refine",
+        action="store_true",
+        help="when the same checks fail twice, stop without asking a separate reviewer whether the check is wrong",
     )
     r.add_argument("--yes", action="store_true", help="skip the contract approval prompt")
     r.add_argument("--pr", action="store_true", help="push the branch and open a DRAFT pull request")

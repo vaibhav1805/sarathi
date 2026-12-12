@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE TABLE IF NOT EXISTS nodes (
   id TEXT PRIMARY KEY,
   run_id TEXT NOT NULL REFERENCES runs(id),
-  kind TEXT NOT NULL,              -- context | contract | implement | verify | replan | deliver
+  kind TEXT NOT NULL,              -- context | contract | implement | verify | replan | refine | deliver
   title TEXT NOT NULL,
   status TEXT NOT NULL,            -- pending | running | done | failed | skipped
   attempt INTEGER NOT NULL DEFAULT 0,
@@ -239,6 +239,15 @@ def _node_note(n: Node) -> str:
         return f"\n{len(d['criteria'])} checks"
     if n.kind == "deliver" and d.get("branch"):
         return f"\nbranch {d['branch']}"
+    if n.kind == "refine" and d.get("check"):
+        note = f"\n{d.get('verdict', '?')}"
+        if d.get("ignore"):
+            note += "\nrun without: " + ", ".join(d["ignore"][:3])
+        if d.get("proposed") and not d.get("ignore"):
+            note += "\nnew check proposed"
+        return note + (
+            "\napplied" + (" on its own" if d.get("auto") else " with your yes") if d.get("applied") else "\nnot applied"
+        )
     if n.kind == "implement" and d.get("stop_blocks"):
         return f"\nsent back {d['stop_blocks']}x at stop"
     return ""

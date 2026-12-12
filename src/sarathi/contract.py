@@ -107,6 +107,8 @@ class Criterion(_Model):
     )
     evidence: str | None = Field(None, description="Optional: where the caller uses the service (file:line, ...).")
     expect: SkipJsonSchema[str | None] = None  # function_unchanged: fingerprint taken before work
+    # Paths hidden from this check only, set by contract refinement (never by the first contract).
+    ignore: SkipJsonSchema[list[str] | None] = None
 
     @model_validator(mode="before")
     @classmethod
@@ -149,6 +151,11 @@ class Criterion(_Model):
             raise ValueError(f"criterion {cid}: kind=function_unchanged needs path, pattern and expect")
         if self.path and not _inside_repo(self.path):
             raise ValueError(f"criterion {cid}: path must stay inside the repo")
+        for rel in self.ignore or []:
+            if not rel.strip() or not _inside_repo(rel) or rel.strip() in (".", "./"):
+                raise ValueError(f"criterion {cid}: ignored path {rel!r} must be a file or folder inside the repo")
+        if self.ignore and k != "command":
+            raise ValueError(f"criterion {cid}: only kind=command checks can ignore paths")
         if self.protects:
             _check_edge(self.protects, f"criterion {cid}: protects", _known(info))
         return self
@@ -156,6 +163,12 @@ class Criterion(_Model):
     @property
     def deterministic(self) -> bool:
         return self.kind != "review"
+
+    def to_dict(self) -> dict[str, Any]:
+        return self.model_dump(exclude_none=True)
+
+    def to_json(self) -> str:
+        return json.dumps(self.to_dict(), indent=2)
 
 
 class Waiver(_Model):
@@ -269,6 +282,8 @@ class GoalContract(_Model):
                 "impact_scope": "every changed service with callers is covered by this contract",
             }[c.kind]
             guard = f" [protects {c.protects}]" if c.protects else ""
+            if c.ignore:
+                how += " (run without: " + ", ".join(c.ignore) + ")"
             lines.append(f"- [{c.id}]{tag}{guard} {c.description} -- checked by: {how}")
         if self.waivers:
             lines += ["", "Callers not checked, on purpose:"]

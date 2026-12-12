@@ -38,6 +38,7 @@ Sarathi takes those jobs so one prompt is enough.
 | Contract retry | A contract that doesn't validate goes back to the model once with the error; evidence written into an edge is moved out. | `commander.py`, `contract.py` |
 | Check lint | Finds checks that can never pass, such as a `$` mid-pattern in `grep -E`. Derived contracts go back once; saved ones are refused. | `checklint.py` |
 | Stuck stop | The same checks failing on two attempts in a row stops the run as `stuck`. `--no-stop-on-repeat` turns it off. | `commander.py` |
+| Check refinement | Before that stop, a separate read-only reviewer (never the worker) judges each failing check against the change. If it says the check is wrong it names paths to leave out; Sarathi then runs the same command on a copy of the repo without them. Used on its own only when every path is a file the run added and none is protected; a different check, or any other path, needs a yes. Every proposal is a `refine` node in the plan graph. `--no-refine` turns it off. | `refine.py` |
 | Saved contracts | `sarathi contract --out` and `run --contract`: read and edit the contract before any code changes. | `cli.py` |
 
 See [evidence](evidence.md) for the runs behind these.
@@ -87,6 +88,7 @@ review, and the Stop hook only runs deterministic checks.
 src/sarathi/
   contract.py   goal contract schema and validation
   checklint.py  finds checks that can never pass (misplaced regex anchors)
+  refine.py     narrows a check that keeps failing while the work is right
   verifier.py   independent checks (commands, files, advisory reviews)
   policy.py     command deny list and protected-path matching
   hooks.py      Stop hook (verifier) and PreToolUse guard

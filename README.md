@@ -94,6 +94,7 @@ goes from here to a real model on your own repo.
 | | Check lint, baseline | Refuses checks that can never pass. Runs the checks once before work and warns if they already pass. |
 | **Check done** | Stop hook + verifier | When Claude Code tries to stop, Sarathi runs every check in its own subprocess and sends the agent back with what failed. |
 | | Replan, stuck stop | A fresh attempt carries the failures. The same checks failing twice stops the run as `stuck`: the check may be wrong. |
+| | Check refinement | Before stopping, a separate read-only reviewer looks at each of those checks against the change. A narrower check that only leaves out files the run added is used on its own; anything else waits for your yes. |
 | **Contain** | Guard hook, protected paths | Blocks file edits outside the repo or to protected files and single test functions, plus `git push`, merges and `sudo`. |
 | | Budget, delivery | One cost cap per run (default $5). Ends on `sarathi/<run>` or a draft PR. Never merges. |
 

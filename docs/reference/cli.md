@@ -24,6 +24,7 @@ deliver.
 | `--pr` | off | Push the branch and open a **draft** pull request |
 | `--no-deliver` | off | Leave the changes uncommitted |
 | `--no-stop-on-repeat` | off | Keep going when the same checks fail on two attempts in a row |
+| `--no-refine` | off | Stop as `stuck` without asking a separate reviewer whether the failing check is wrong |
 | `--model` | `$SARATHI_MODEL` or Claude Code's default | Model id |
 | `--claude-cli` | `$SARATHI_CLAUDE_CLI` or the SDK's bundled CLI | Path to a `claude` binary to use |
 | `--crossdep-db` | `$CROSSDEP_DB`, or `crossdep.db` in the repo | crossdep database for caller checks |

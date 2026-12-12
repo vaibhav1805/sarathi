@@ -44,9 +44,18 @@ and keep unrelated credentials out of the environment. See
 ## Why did my run stop as stuck?
 
 The same checks failed on two attempts in a row. That usually means the check is
-wrong, not the code: Sarathi stops rather than pay for more attempts. Read the
-failing check in `sarathi show <run> --events`, fix it in a saved contract, and
-rerun with `--contract`. `--no-stop-on-repeat` turns this off.
+wrong, not the code. Before stopping, a separate reviewer looks at each failing
+check against the change. If the check only fails because it also reads a file
+the run added (a new test that names the old value, for example), Sarathi runs it
+again without that file and carries on. Any other change to a check needs your
+yes: in a terminal Sarathi asks, unattended it stops and prints the proposal.
+
+Read the failing check and any proposal in `sarathi show <run> --events`, fix it
+in a saved contract, and rerun with `--contract`. `--no-refine` skips the
+reviewer; `--no-stop-on-repeat` keeps going instead of stopping.
+
+Keep Sarathi's state file outside the repo (the default). A repo-wide search
+also reads it, and it holds the contract's own text.
 
 If you ran the demo without `pip install -e ".[dev]"`, it's pytest missing.
 

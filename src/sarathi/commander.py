@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import checklint, impact, protect
+from . import checklint, impact, protect, refine
 from .backends import Backend, Hooks
 from .context import gather
 from .contract import AUTO_KINDS, ContractError, Criterion, GoalContract
@@ -36,6 +36,7 @@ class RunConfig:
     check_timeout: float = 600
     impact_depth: int = 2  # how many hops of callers the contract must cover
     stop_on_repeat: bool = True  # stop when the same checks fail on two attempts in a row
+    refine: bool = True  # before stopping, ask a separate reviewer whether those checks are wrong
 
 
 @dataclass
@@ -70,8 +71,10 @@ class Commander:
         approve: Callable[[GoalContract], bool] | None = None,
         echo: Callable[[str], None] | None = None,
         graph: impact.DepGraph | None = None,
+        approve_refinement: Callable[[Criterion, Criterion, str], bool] | None = None,
     ) -> None:
         self.backend = backend
+        self.approve_refinement = approve_refinement
         self.store = store
         self.cfg = config or RunConfig()
         self.approve = approve
@@ -196,6 +199,8 @@ class Commander:
         prev = n_base
         report: Report | None = None
         last_failing: list[str] | None = None
+        before = refine.untracked(repo)  # so refinement can tell which files this run added
+        refined = False
         for attempt in range(1, self.cfg.max_attempts + 1):
             if self._over_budget(run_id):
                 out.report = report
@@ -226,24 +231,19 @@ class Commander:
             self.store.set_node(n_ver, "done" if report.passed else "failed", report.to_dict())
             self.echo(f"attempt {attempt}:\n{report.summary()}")
             if report.passed:
-                out.report = report
-                if self.cfg.deliver:
-                    n_del = self.store.add_node(
-                        run_id,
-                        "deliver",
-                        "Commit on a branch" + (" and open a draft PR" if self.cfg.open_pr else ""),
-                        after=n_ver,
-                    )
-                    d = deliver(
-                        repo, run_id, self._title(contract), self._pr_body(contract, report, run_id), open_pr=self.cfg.open_pr
-                    )
-                    out.delivery = d
-                    self.store.set_node(n_del, "done", d.__dict__)
-                return self._finish(out, "done")
+                return self._done(out, run_id, repo, contract, report, n_ver)
             if res.error and "budget" in res.error:
                 out.report = report
                 return self._finish(out, "over_budget")
             failing = sorted(f.id for f in report.failures)
+            if failing == last_failing and self.cfg.refine and not refined and not self._over_budget(run_id):
+                refined = True
+                contract, report, n_ver = self._refine(
+                    out, run_id, repo, verifier, contract, report, n_ver, attempt, refine.run_added(repo, before)
+                )
+                if report.passed:
+                    return self._done(out, run_id, repo, contract, report, n_ver)
+                failing = sorted(f.id for f in report.failures)
             if self.cfg.stop_on_repeat and attempt < self.cfg.max_attempts and failing == last_failing:
                 msg = (
                     "stopped early: the same checks failed on two attempts in a row ("
@@ -270,6 +270,79 @@ class Commander:
                 prev = n_rep
         out.report = report
         return self._finish(out, "failed")
+
+    def _done(self, out: Outcome, run_id: str, repo: Path, contract: GoalContract, report: Report, after: str) -> Outcome:
+        out.report = report
+        if self.cfg.deliver:
+            n_del = self.store.add_node(
+                run_id,
+                "deliver",
+                "Commit on a branch" + (" and open a draft PR" if self.cfg.open_pr else ""),
+                after=after,
+            )
+            d = deliver(repo, run_id, self._title(contract), self._pr_body(contract, report, run_id), open_pr=self.cfg.open_pr)
+            out.delivery = d
+            self.store.set_node(n_del, "done", d.__dict__)
+        return self._finish(out, "done")
+
+    # -- contract refinement ------------------------------------------------
+    def _refine(
+        self,
+        out: Outcome,
+        run_id: str,
+        repo: Path,
+        verifier: Verifier,
+        contract: GoalContract,
+        report: Report,
+        after: str,
+        attempt: int,
+        added: set[str],
+    ) -> tuple[GoalContract, Report, str]:
+        """Ask a separate reviewer about each check that failed twice; apply only what is safe or approved."""
+        change = refine.change_text(repo, added)
+        by_id = {c.id: c for c in contract.criteria}
+        decisions: list[refine.Decision] = []
+        prev = after
+        for f in report.failures:
+            old = by_id.get(f.id)
+            if old is None or old.kind in refine.NOT_REFINABLE:
+                continue
+            n = self.store.add_node(run_id, "refine", f"Separate reviewer looks at check {old.id}", after=prev, attempt=attempt)
+            answer, cost = self.backend.refine_check(old, f.detail, change, repo, contract)
+            self.store.add_cost(run_id, n, cost)
+            d = refine.judge(old, answer, added, contract)
+            if d.proposed is not None and not d.auto:
+                d.applied = bool(self.approve_refinement and self.approve_refinement(old, d.proposed, d.reason))
+                if not d.applied:
+                    msg = (
+                        f"proposed change to check {old.id} was not applied ({d.note}): {d.reason} "
+                        f"Proposed check: {d.proposed.to_json()}"
+                    )
+                    out.warnings.append(msg)
+                    self.store.log(run_id, "warning", msg, n)
+            elif d.proposed is not None:
+                d.applied = True
+            decisions.append(d)
+            self.store.set_node(n, "done" if d.applied else "skipped", d.to_dict())
+            what = "applied" if d.applied else "not applied"
+            self.store.log(run_id, "refine", f"{old.id}: {d.verdict}, {what} ({d.note}). {d.reason}", n, d.to_dict())
+            self.echo(f"refine {old.id}: {d.verdict}, {what} ({d.note})")
+            prev = n
+        if not any(d.applied for d in decisions):
+            return contract, report, prev
+        try:
+            contract = refine.apply(contract, decisions)
+        except ContractError as exc:
+            out.warnings.append(str(exc))
+            self.store.log(run_id, "warning", str(exc), prev)
+            return contract, report, prev
+        out.contract = contract
+        self.store.set_run(run_id, contract_json=contract.to_json())
+        n_ver = self.store.add_node(run_id, "verify", "Check again with the refined contract", after=prev, attempt=attempt)
+        report = verifier.verify(contract)
+        self.store.set_node(n_ver, "done" if report.passed else "failed", report.to_dict())
+        self.echo(f"after refinement:\n{report.summary()}")
+        return contract, report, n_ver
 
     # -- contract checks ----------------------------------------------------
     def _derive(self, run_id, n_con, prompt, ctx, graph, repo: Path) -> tuple[GoalContract, list[impact.Caller]]:

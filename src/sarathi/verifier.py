@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -145,19 +147,36 @@ class Verifier:
                 env.pop(k)
         # Checks must not leave files behind (python -m py_compile writes __pycache__).
         env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
-        try:
-            proc = subprocess.run(
-                cmd,
-                shell=True,
-                cwd=self.repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=self.timeout,
-            )
-        except subprocess.TimeoutExpired:
-            return CheckResult(c.id, False, c.blocking, f"`{cmd}` timed out after {self.timeout:.0f}s")
+        with tempfile.TemporaryDirectory(prefix="sarathi-check-") as tmp:
+            cwd = self._view(c.ignore, Path(tmp)) if c.ignore else self.repo
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    shell=True,
+                    cwd=cwd,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=self.timeout,
+                )
+            except subprocess.TimeoutExpired:
+                return CheckResult(c.id, False, c.blocking, f"`{cmd}` timed out after {self.timeout:.0f}s")
         ok = proc.returncode == c.expect_exit
         out = (proc.stdout + proc.stderr)[-OUTPUT_TAIL:].strip()
-        detail = f"`{cmd}` exit {proc.returncode}" + ("" if ok else f" (want {c.expect_exit})\n{out}")
+        hidden = f" without {', '.join(c.ignore)}" if c.ignore else ""
+        detail = f"`{cmd}`{hidden} exit {proc.returncode}" + ("" if ok else f" (want {c.expect_exit})\n{out}")
         return CheckResult(c.id, ok, c.blocking, detail)
+
+    def _view(self, ignore: list[str], tmp: Path) -> Path:
+        """A copy of the repo without the ignored paths, so the check sees everything else unchanged."""
+        for rel in ignore:
+            self._safe_path(rel)
+        view = tmp / self.repo.name
+        shutil.copytree(self.repo, view, symlinks=True)
+        for rel in ignore:
+            p = view / rel
+            if p.is_dir() and not p.is_symlink():
+                shutil.rmtree(p)
+            elif p.exists() or p.is_symlink():
+                p.unlink()
+        return view

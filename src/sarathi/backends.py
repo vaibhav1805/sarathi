@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .context import RepoContext
-from .contract import CONTRACT_SCHEMA, GoalContract
+from .contract import CONTRACT_SCHEMA, Criterion, GoalContract
 
 
 @dataclass
@@ -41,6 +41,9 @@ class Backend(Protocol):
     def derive_contract(self, prompt: str, ctx: RepoContext, feedback: str = "") -> tuple[dict[str, Any], float]: ...
     def work(self, brief: str, repo: Path, hooks: Hooks, budget_usd: float | None) -> WorkResult: ...
     def review(self, question: str, repo: Path, contract: GoalContract) -> tuple[bool, str, float]: ...
+    def refine_check(
+        self, check: Criterion, failure: str, change: str, repo: Path, contract: GoalContract
+    ) -> tuple[dict[str, Any], float]: ...
 
 
 DERIVE_SYSTEM = """You are the commander of a coding agent. A developer gave a short, possibly vague request.
@@ -81,6 +84,22 @@ WORKER_SYSTEM_APPEND = """You are working for Sarathi, a commander that judges y
 below, using checks it runs itself. Work until those checks pass. Do not edit protected files or the
 checks. Do not push, open pull requests, or merge: the commander does that. Keep changes minimal and in
 the repo's existing style. When you think you are done, stop; the commander will verify."""
+
+REFINE_SYSTEM = """You are an independent reviewer for Sarathi, a commander of coding agents. You did not write the
+code and you did not write the checks. One check in the goal contract failed on two attempts in a row.
+Decide which is wrong: the work, or the check.
+
+- verdict=work_wrong when the change does not yet meet what the check is meant to prove.
+- verdict=check_wrong when the change meets the goal and the check fails for another reason, for example
+  a repo-wide search that also matches a file the run added (a new test that names the old value), a
+  generated file, or a cache. Then prefer `ignore`: the paths the check should not look at. Sarathi runs
+  the same command on a copy of the repo without those paths. Name exact files, not folders, unless a
+  whole generated folder is the cause.
+- Only when hiding paths cannot fix it, give `replacement`: a whole new check (same JSON shape as a
+  contract criterion). A replacement changes what done means; a person must approve it.
+- verdict=unsure when you cannot tell.
+Read the files to decide; the failing check's output usually names the file that matched.
+Never propose a check that proves less than the original was meant to prove. Do not modify any files."""
 
 REVIEW_SCHEMA = {
     "type": "object",
@@ -205,6 +224,30 @@ class ClaudeBackend:
         s = res["structured"] or {}
         return bool(s.get("verdict")), str(s.get("reason", res["error"] or "")), cost
 
+    def refine_check(
+        self, check: Criterion, failure: str, change: str, repo: Path, contract: GoalContract
+    ) -> tuple[dict[str, Any], float]:
+        from claude_agent_sdk import ClaudeAgentOptions
+
+        from .refine import REFINE_SCHEMA
+
+        opts = ClaudeAgentOptions(
+            cwd=str(repo),
+            model=self.model,
+            cli_path=self.cli_path,
+            system_prompt=REFINE_SYSTEM,
+            allowed_tools=["Read", "Grep", "Glob"],
+            disallowed_tools=["Write", "Edit", "MultiEdit", "Bash", "NotebookEdit"],
+            max_turns=20,
+            output_format={"type": "json_schema", "schema": REFINE_SCHEMA},
+        )
+        prompt = (
+            f"Goal: {contract.goal}\n\nThe check that keeps failing:\n{check.to_json()}\n\n"
+            f"Its last result:\n{failure}\n\nThe change so far:\n{change}"
+        )
+        res, cost, _ = self._run(prompt, opts)
+        return dict(res["structured"] or {"verdict": "unsure", "reason": res["error"] or "no answer"}), cost
+
 
 # --------------------------------------------------------------------------- fake
 
@@ -229,6 +272,8 @@ class FakeBackend:
     context: Any = None
     cost_per_call: float = 0.01
     review_verdict: bool = True
+    refine_answer: dict[str, Any] | None = None
+    refine_asked: list[dict[str, str]] = field(default_factory=list)
     calls: list[str] = field(default_factory=list)
     _turn: int = 0
 
@@ -261,3 +306,11 @@ class FakeBackend:
     def review(self, question: str, repo: Path, contract: GoalContract) -> tuple[bool, str, float]:
         self.calls.append("review")
         return self.review_verdict, "fake reviewer", self.cost_per_call
+
+    def refine_check(
+        self, check: Criterion, failure: str, change: str, repo: Path, contract: GoalContract
+    ) -> tuple[dict[str, Any], float]:
+        self.calls.append("refine")
+        self.refine_asked.append({"check": check.id, "failure": failure, "change": change})
+        answer = self.refine_answer or {"verdict": "unsure", "reason": "fake reviewer has no answer"}
+        return dict(answer), self.cost_per_call
