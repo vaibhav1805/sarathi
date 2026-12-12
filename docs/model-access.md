@@ -39,7 +39,7 @@ noted. A run makes only the calls its [loop](loop.md) picks.
 | Loop planner | `--loop auto` (default); `rules` and `full` make no call | None | $0.10 |
 | Discovery agent | When the planner picks `explore` | Sarathi's read-only lookups, MCP lookups | `--explore-budget` ($0.50) |
 | Relevance review | When discovery or a ticket found items, unless `--no-relevance` | None | not capped mid-call |
-| Research | Business requests and questions, or `--research always` | Read-only file tools, crossdep; web search and fetch only with `--research-web` | `--research-budget` ($0.30) |
+| Research | Business requests, or `--research always` | Read-only file tools, crossdep; web search and fetch only with `--research-web` | `--research-budget` ($0.30) |
 | Design | Business requests, new features, or after a failed attempt | Read-only file tools, crossdep | `--design-budget` ($0.30) |
 | Contract | Every code change, unless you pass `--contract` | Read-only file tools, crossdep | not capped mid-call |
 | Council reviewers | When the planner picks a gate; `--council-model` | Read-only file tools | what is left of `--budget` |

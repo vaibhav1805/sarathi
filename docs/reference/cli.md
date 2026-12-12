@@ -20,8 +20,7 @@ sarathi [--db PATH] [--version] <command> ...
 ## `sarathi run "<prompt>"` or `sarathi run --issue <ticket>`
 
 Plan the loop, derive a contract, ask for approval, run Claude Code until the
-checks pass, run the security review, and deliver. A question ends with an
-answer instead, with no contract, approval or change. The planned loop is
+checks pass, run the security review, and deliver. The planned loop is
 printed first, each stage with `+` or `-` and its reason, and again at the
 approval only if it grew. See [the loop](../loop.md).
 
@@ -39,7 +38,7 @@ approval only if it grew. See [the loop](../loop.md).
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--loop` | `auto` | How the run picks its stages: `auto` (one small model call, capped at $0.10; the rules if it fails), `rules` (free keyword rules), `full` (every stage) |
-| `--research` | `auto` | Research stage (requirements for a business request, or the answer to a question): `auto` lets the planner decide, `off` never, `always` every run. With `off`, a question ends `failed` |
+| `--research` | `auto` | Research stage (requirements for a business request): `auto` lets the planner decide, `off` never, `always` every run |
 | `--design` | `auto` | Design stage (how this repo should make the change): `auto`, `off`, `always`. With `off`, a failed attempt doesn't add design either |
 | `--security` | `auto` | Security review of the finished change, part of the floor for every code change. `off` only by your choice, with a warning. `always` is accepted and today behaves like `auto`, since every code change already gets the review |
 | `--research-web` | off | Let the research stage search and fetch the web |
@@ -97,15 +96,15 @@ approval only if it grew. See [the loop](../loop.md).
 
 Not flags: the Stop hook sends the worker back up to 3 times per attempt.
 
-Exit code: 0 when the run is `done` or `answered` (a question); 1 when it is
+Exit code: 0 when the run is `done` (or `answered`, when the request asked for
+no change); 1 when it is
 `failed`, `stuck`, `council_blocked`, `over_budget` or `cancelled` (you
 declined the contract).
 
 ## `sarathi contract "<prompt>"` or `sarathi contract --issue <ticket>`
 
 Derive the contract the same way `run` does (loop planned, callers checked,
-automatic checks added), print it, and stop. A question prints the answer
-instead of a contract.
+automatic checks added), print it, and stop.
 
 It takes every `run` flag above except the budget, attempt, approval and
 delivery flags and `--contract`, with the same defaults, plus:
@@ -204,7 +203,6 @@ rescans before it starts. See
 
 Serve Sarathi's MCP tools over stdio, for Claude Code: `start_run`,
 `approve_contract`, `run_status`, `list_runs`, `stop_run`. `init` registers it.
-A question started this way ends `answered`, and `run_status` shows the answer.
 
 ## `sarathi jobs [job]`, `sarathi approve <job>` and `sarathi guard-approval`
 
@@ -236,5 +234,5 @@ All three run offline with scripted models unless you pass `--real`.
 | Script | What it shows | Flags |
 | --- | --- | --- |
 | `examples/demo.py` | A bug fix on a small repo: the loop, the contract, the worker sent back, the security review, `done (cost $0.0600)` (scripted costs) | `--real` (use Claude Code), `--budget` (default 1), `--stop-blocks` (default 3; 0 shows the replan path) |
-| `examples/business_demo.py` | A business request ("Let returning customers get 10% off their cart") gets research, design and assumptions, then a question ends `answered` with the repo unchanged. About a second; its $0.020 stage costs are made up | `--loop {auto,rules,full}` (default `auto`) |
+| `examples/business_demo.py` | A business request ("Let returning customers get 10% off their cart") gets research, design and assumptions. About a second; its $0.020 stage costs are made up | `--loop {auto,rules,full}` (default `auto`) |
 | `examples/robot_shop_demo.py` | A cross-service rename on robot-shop; callers are checked and a security finding is sent back. Needs network access (it fetches robot-shop at a pinned commit) and crossdep | `--real`, `--contract-only`, `--contract FILE`, `--budget` (default 3), `--model`, `--robot-shop PATH`, `--crossdep PATH`, `--out DIR`, `--issue FILE` (start from a ticket, for example `examples/issues/robot-shop-pay-to-checkout.json`), `--council {auto,off,1,2,3}` (default `auto` offline, `off` with `--real`), `--no-council`, `--no-explore`, `--loop {auto,rules,full}` (default `auto`) |

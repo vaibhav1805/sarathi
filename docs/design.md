@@ -5,10 +5,9 @@
 A developer using a coding agent does three jobs the agent does not: deciding
 what done means, checking whether it is done, and pushing back when it is not.
 Sarathi takes those jobs so one prompt is enough. Requests also differ: a
-question needs no contract, a one-line fix needs no design, and a vague business
-ask needs requirements before code. One fixed pipeline is too much for a
-question and too little for a vague business ask, so each run is sized to its
-request.
+one-line fix needs no design, and a vague business ask needs requirements before
+code. One fixed pipeline is too much for the fix and too little for the business
+ask, so each run is sized to its request.
 
 ## First slice (v0.1)
 
@@ -61,8 +60,7 @@ detail. All of this has tests with scripted models only.
 | --- | --- | --- |
 | Loop planner | Before any paid step, picks the fewest stages from a fixed library (explore, research, design, contract, plan council, work, verify, change council, security) and gives a reason for each. `--loop auto` makes one small model call (capped at $0.10) and falls back to keyword rules; `rules` is free; `full` runs every stage. Flags and the floor are applied after. | `stages.py`, `commander.py` |
 | Floor | Every code change keeps the contract, the work, the independent verifier, the security review and a cost cap. Only `--security off` drops part of it, with a warning. | `stages.py` |
-| Questions | A request the planner reads as a question runs discovery and research and ends `answered`, with no contract or change. No answer, or `--research off`, ends `failed`. | `stages.py`, `commander.py` |
-| Research and design | Read-only stages with their own caps ($0.30 each). Research turns a business request into requirements and open points, or answers a question; `--research-web` lets it search and fetch the web. Design picks where the code goes, the conventions, rejected alternatives and risks, and names any decision the person should see. | `stages.py`, `backends.py` |
+| Research and design | Read-only stages with their own caps ($0.30 each). Research turns a business request into requirements and open points; `--research-web` lets it search and fetch the web. Design picks where the code goes, the conventions, rejected alternatives and risks, and names any decision the person should see. | `stages.py`, `backends.py` |
 | Escalations | Callers found mid-run add the `impact` seat at both gates. Contract risk adds seats through the council's risk sizing. A failed attempt adds design once (not for reviewer-only failures, with no budget left, or with `--design off`). Open points need stated assumptions; a contract with none goes back once. | `commander.py` |
 | Security review | One read-only reviewer on every code change, after the change council. Critical and high findings send the work back at most `--security-rounds` times (default 2), within `--max-attempts`, then the run stops as `stuck`. Medium and low findings go into the PR description. Capped at $0.25 per round. | `commander.py`, `council.py` |
 | Local scanners | bandit, gitleaks (`--redact`, only rule, file and line kept) and semgrep (repo config only, metrics off) run on the changed files when already installed. Nothing is installed. `--no-scanners` turns them off. | `scan.py` |
@@ -109,13 +107,12 @@ review, and the Stop hook only runs deterministic checks.
   and every capped stage (planner, discovery, research, design, council seats,
   security). Contract derivation, review checks, check refinement and the
   relevance review count toward it but are not capped mid-call.
-- The rules planner reads keywords. A business request phrased in code terms,
-  or a question phrased as an order ("Tell me which services ..."), gets the
-  wrong shape. The printed loop shows it before any paid step, and a request
-  read as a change still stops for your approval of the contract. `--research`
-  and `--design` add or drop those stages. With `--loop auto` the model decides
-  whether a request is a question, and a question has no floor because nothing
-  changes.
+- The rules planner reads keywords. A business request phrased in code terms
+  gets the wrong shape, and a request worded as a question that asks for no
+  change is answered read-only and ends `answered` instead of changing code.
+  The printed loop shows the shape before any paid step, and a request read as
+  a change still stops for your approval of the contract. `--research` and
+  `--design` add or drop those stages.
 - Per-stage caps are caps, not measurements. No real-model run has used the
   planner, research, design, the security review or the scanners yet.
 - Caller checks are only as good as the model writes them. In the robot-shop

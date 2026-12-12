@@ -1,12 +1,12 @@
-// Three request shapes side by side, rows in the order a run goes (stages.py ORDER, except that
+// Two request shapes side by side, rows in the order a run goes (stages.py ORDER, except that
 // the change council runs before the security review, as commander.py does). Faint dashed boxes
-// are stages the planner skipped, with its reason. Shown at width=900, in docs/loop.md and README.
+// are stages the planner skipped, with its reason. Shown at width=760, in docs/loop.md and README.
 // Blue = Sarathi's steps, purple = review council, amber = you, green = checks, security and
 // delivery (the floor), grey = skipped.
 digraph shapes {
   graph [rankdir=TB, fontname="Helvetica", fontsize=16, labelloc=t, bgcolor="white", pad=0.25,
          nodesep=0.25, ranksep=0.16, newrank=true,
-         label=<<B>The planner picks the fewest stages each request needs</B><BR/><FONT POINT-SIZE="12" COLOR="#5f6368">same stage library, three requests · rows marked floor are always there for a code change, with a cost cap</FONT><BR/> >];
+         label=<<B>The planner picks the fewest stages each request needs</B><BR/><FONT POINT-SIZE="12" COLOR="#5f6368">same stage library, two requests · rows marked floor are always there for a code change, with a cost cap</FONT><BR/> >];
   node  [fontname="Helvetica", fontsize=12.5, shape=box, style="filled,rounded", color="#3367d6",
          fillcolor="#e8f0fe", margin="0.10,0.04", width=2.6];
   edge  [fontname="Helvetica", fontsize=10.5, color="#5f6368", fontcolor="#5f6368", arrowsize=0.6];
@@ -19,14 +19,6 @@ digraph shapes {
   l0 -> l1 -> l2 -> l3 -> l4 -> l5 -> l6 -> l7 -> l8 -> l9 -> l10 -> l11 [style=invis];
 
   node [shape=box, style="filled,rounded", fontsize=12.5, fontcolor="black", width=2.6];
-
-  // ---------------- a question
-  q0 [fillcolor="#f1f3f4", color="#5f6368", label=<<B>A question</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">"Which services call<BR/>payment's /pay route?"</FONT>>];
-  q1 [label=<<B>Explore</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">tools, graph, workspace repos</FONT>>];
-  q2 [label=<<B>Research</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">answers from the evidence</FONT>>];
-  q3 [color="#137333", fillcolor="#e6f4ea", penwidth=1.8, label=<<B>An answer</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">status answered<BR/>no contract, approval or change</FONT>>];
-  q0 -> q1 -> q2;
-  q2 -> q3;
 
   // ---------------- a code change
   node [width=2.6];
@@ -63,12 +55,12 @@ digraph shapes {
   b0 -> b1 -> b2 -> b3 -> b4 -> b5 -> b6 -> b7 -> b8 -> b9 -> b10 -> b11;
 
   // ---------------- added during a run
-  esc [shape=note, style=filled, fillcolor="#fef7e0", color="#b06000", width=8.4, fontsize=11.5,
+  esc [shape=note, style=filled, fillcolor="#fef7e0", color="#b06000", width=6.2, fontsize=11.5,
        label=<<B>Added during a run, when evidence shows a gap</B><BR ALIGN="LEFT"/>· discovery finds callers the request did not name: the impact seat joins both councils<BR ALIGN="LEFT"/>· an attempt fails and the plan had no design stage: design runs once, before the next attempt<BR ALIGN="LEFT"/>· the security review finds high or critical problems: the work goes back, 2 rounds at most, then the run stops as stuck<BR ALIGN="LEFT"/>>];
 
-  {rank=same; l0; q0; c0; b0;}
-  {rank=same; l1; q1; c1; b1;}
-  {rank=same; l2; q2; c2; b2;}
+  {rank=same; l0; c0; b0;}
+  {rank=same; l1; c1; b1;}
+  {rank=same; l2; c2; b2;}
   {rank=same; l3; c3; b3;}
   {rank=same; l4; c4; b4;}
   {rank=same; l5; c5; b5;}
@@ -77,6 +69,6 @@ digraph shapes {
   {rank=same; l8; c8; b8;}
   {rank=same; l9; c9; b9;}
   {rank=same; l10; c10; b10;}
-  {rank=same; l11; q3; c11; b11;}
+  {rank=same; l11; c11; b11;}
   c11 -> esc [style=invis];
 }

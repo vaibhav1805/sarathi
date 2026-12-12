@@ -1,6 +1,6 @@
 # FAQ
 
-**On this page:** [Is it really autonomous?](#is-it-really-autonomous) · [How is it different from /goal, Ralph loops or Aider?](#how-is-it-different-from-goal-ralph-loops-or-aider) · [Can it take a business request?](#can-it-take-a-business-request) · [Does a question change my repo?](#does-a-question-change-my-repo) · [Does it learn from past runs?](#does-it-learn-from-past-runs) · [Does it merge?](#does-it-merge) · [What runs on my machine?](#what-runs-on-my-machine) · [Why did my run stop as stuck?](#why-did-my-run-stop-as-stuck) · [Why did the baseline warn me?](#why-did-the-baseline-warn-me) · [Can a weak contract pass?](#can-a-weak-contract-pass) · [Does it work with other coding agents?](#does-it-work-with-other-coding-agents) · [Can I run it in CI?](#can-i-run-it-in-ci) · [What does a run cost?](#what-does-a-run-cost)
+**On this page:** [Is it really autonomous?](#is-it-really-autonomous) · [How is it different from /goal, Ralph loops or Aider?](#how-is-it-different-from-goal-ralph-loops-or-aider) · [Can it take a business request?](#can-it-take-a-business-request) · [Does it learn from past runs?](#does-it-learn-from-past-runs) · [Does it merge?](#does-it-merge) · [What runs on my machine?](#what-runs-on-my-machine) · [Why did my run stop as stuck?](#why-did-my-run-stop-as-stuck) · [Why did the baseline warn me?](#why-did-the-baseline-warn-me) · [Can a weak contract pass?](#can-a-weak-contract-pass) · [Does it work with other coding agents?](#does-it-work-with-other-coding-agents) · [Can I run it in CI?](#can-i-run-it-in-ci) · [What does a run cost?](#what-does-a-run-cost)
 
 ## Is it really autonomous?
 
@@ -10,8 +10,7 @@ if a reviewer proposes changing a check that keeps failing, it asks before
 using it. It drives Claude Code, checks the
 result, sends the agent back, replans, and delivers or stops on its own.
 `--yes` skips the approval too, for unattended runs. We recommend keeping it:
-approval is where a vague prompt gets corrected, and it costs you one read. A
-question needs no approval at all: it ends with an answer and changes nothing.
+approval is where a vague prompt gets corrected, and it costs you one read.
 
 ## How is it different from `/goal`, Ralph loops or Aider?
 
@@ -25,7 +24,7 @@ Ralph plugin change fast):
 | Claude Code `/goal` | You write the condition | A small model reads the transcript; it doesn't run commands or read files ([docs](https://code.claude.com/docs/en/goal)) | Not covered | Same loop every time | The session's edits |
 | Ralph Loop plugin | You write the prompt | Stops when Claude prints a completion promise or hits the iteration limit ([page](https://claude.com/plugins/ralph-loop)) | Not covered | Same loop every time | The session's edits |
 | Aider `--auto-test` | You give `--test-cmd` | Your test command, after each edit ([docs](https://aider.chat/docs/usage/lint-test.html)) | Not covered | Same loop every time | Edits in your repo |
-| **Sarathi** | A model drafts a contract, you approve it | Sarathi runs every check in its own subprocess on every stop, then a security review | Every caller up to 2 hops is checked or waived, before any code ([how](cross-service.md)) | A planner picks the stages each request needs and says why ([the loop](loop.md)) | A branch or draft PR, or an answer (questions) |
+| **Sarathi** | A model drafts a contract, you approve it | Sarathi runs every check in its own subprocess on every stop, then a security review | Every caller up to 2 hops is checked or waived, before any code ([how](cross-service.md)) | A planner picks the stages each request needs and says why ([the loop](loop.md)) | A branch or draft PR |
 
 Aider runs a real command too, so "done" there isn't the agent's word either.
 The difference is who writes the check: with Aider you bring a test command;
@@ -54,16 +53,6 @@ Either way, the result is a change in this repo or an answer about it. Sarathi
 doesn't do market research, write documents or change anything outside the
 repo. `python examples/business_demo.py` shows one offline, with scripted
 models.
-
-## Does a question change my repo?
-
-No. A question ("Which services call payment's /pay route?") runs discovery and
-research, prints the answer and ends `answered`, with exit code 0. There is no
-contract, no approval, no branch and no change. Under `--loop auto` the model
-planner decides whether a request is a question; under `--loop rules` a request
-that reads as one (it starts with "which", "how" and the like, or ends with "?")
-and asks for no change counts as one. If research gives no answer, or you passed
-`--research off`, the run ends `failed`.
 
 ## Does it learn from past runs?
 

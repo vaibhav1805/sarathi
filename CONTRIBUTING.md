@@ -11,7 +11,7 @@ pip install -e ".[dev]"
 ruff check . && ruff format --check .
 pytest -q                          # about 310 tests, no model
 python examples/demo.py            # a bug fix, scripted
-python examples/business_demo.py   # a business request and a question, scripted
+python examples/business_demo.py   # a business request, scripted
 ```
 
 CI runs the lint, the tests and `demo.py` on Python 3.10 to 3.13, and on one
