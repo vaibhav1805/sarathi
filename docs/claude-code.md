@@ -2,7 +2,8 @@
 
 `sarathi init` prepares a folder of repos in one step, and lets Claude Code hand
 tasks to Sarathi so you don't type `sarathi run` yourself. You still approve every
-contract before any code changes.
+contract before any code changes. A question needs no approval: it comes back as
+an answer.
 
 **On this page:** [Set up a workspace](#set-up-a-workspace) · [Start a run from Claude Code](#start-a-run-from-claude-code) · [Who approves](#who-approves) · [Keep the graph fresh](#keep-the-graph-fresh) · [Where things live](#where-things-live)
 
@@ -73,11 +74,13 @@ afterwards without another model call.
 
 Pick one mode. With two, Claude Code sees two copies of the same tools. The
 plugin starts `sarathi mcp` and its approval hook by name, so `sarathi` must be
-on the `PATH` Claude Code starts with (`pipx install sarathi-agent` or
-`pipx install -e .` does that). After a `pip install` into a virtualenv you have
-not activated, `init --claude-code plugin` stops and says so instead of
-installing a plugin that cannot start. `project` and `user` write the full path
-of the Python that runs `init`, so they work from a virtualenv as is.
+on the `PATH` Claude Code starts with: `pipx install -e .` from your clone does
+that (`pipx install sarathi-agent` once it is on PyPI). After a `pip install` into
+a virtualenv you have not activated, `init --claude-code plugin` stops and says
+so instead of installing a plugin that cannot start. `project` and `user` write
+the full path of the `sarathi` command that `init` finds on your `PATH`; when
+there is none, they write the full path of the Python that runs `init`, with
+`-m sarathi`. Either way they work from a virtualenv as is.
 
 Then, in Claude Code, ask in your own words:
 
@@ -94,13 +97,19 @@ goes on in the background; ask Claude Code how it is going, or use
 `/sarathi:status`. It ends like any run: on a branch, or a draft PR with
 `open_pr`.
 
+A question works the same way, for example "ask sarathi which services call
+payment's /pay route". The run picks its stages, finds no contract to approve,
+and ends `answered`. If it finishes within `start_run`'s wait (`wait_seconds`,
+default 600), `start_run` returns the answer straight away; otherwise
+`run_status` shows it once the run ends. No dialog, no branch, no change.
+
 The MCP tools:
 
 | Tool | Does |
 | --- | --- |
-| `start_run` | `task` or `issue` (a GitHub issue, Jira key or exported issue, as for `run --issue`), and optionally `repo`, `budget_usd` (default 5), `open_pr`, `max_attempts`. Derives the contract, asks you, starts on your yes |
+| `start_run` | `task` or `issue` (a GitHub issue, Jira key or exported issue, as for `run --issue`), and optionally `repo`, `budget_usd` (default 5), `open_pr`, `max_attempts`, `wait_seconds`. Derives the contract, asks you, starts on your yes. For a question, returns the answer when it is ready in time |
 | `approve_contract` | Shows a waiting contract to you again |
-| `run_status` | State, contract, plan graph, cost, and the branch or PR |
+| `run_status` | State, contract, plan graph, cost, the branch or PR, and the answer for a question |
 | `list_runs` | Runs started this way |
 | `stop_run` | Stops a run |
 
@@ -140,6 +149,10 @@ sarathi approve <job>        # read the contract, then approve or reject
 
 ## Keep the graph fresh
 
+<p align="center">
+  <img src="images/refresh.svg" alt="How the service map stays current, with no model call. sarathi refresh runs git fetch in each repo, then always rescans. It never pulls, merges or checks out. Every run checks without fetching. If HEAD moved, edits are uncommitted, or repos were added or removed, the workspace is rescanned; otherwise the map is used as is. Repos behind upstream get a warning." width="760">
+</p>
+
 Before every run, Sarathi checks whether the map still matches your code, with no
 network and no model:
 
@@ -154,10 +167,11 @@ If anything changed, it rescans first (offline readers, seconds for a few repos)
 crossdep has no per-repo rescan yet, so the whole workspace is rescanned; cross-repo
 edges and repo-qualified names depend on every repo anyway.
 
-`sarathi refresh` does the same, and first runs `git fetch` in each repo:
+`sarathi refresh` first runs `git fetch` in each repo, with your own git
+credentials, then always rescans the whole workspace. It makes no model call:
 
 ```bash
-sarathi refresh ~/code             # git fetch each repo, then rescan if anything changed; no model call
+sarathi refresh ~/code             # git fetch each repo, then rescan; no model call
 sarathi refresh ~/code --no-fetch  # skip the fetch
 ```
 
@@ -185,8 +199,8 @@ Everything is under `$SARATHI_HOME`, by default `~/.local/state/sarathi`:
 | `jobs/<job>/` | Runs started from Claude Code: state, contract, approval, log |
 | `sarathi.db` | Every run's plan graph and costs |
 
-`.mcp.json` in the workspace folder holds the full path of the `sarathi` command,
-so commit it only if everyone's path matches. When the workspace is a single repo,
+`.mcp.json` in the workspace folder holds the full path of the `sarathi` command
+(or of the Python that ran `init`), so commit it only if everyone's path matches. When the workspace is a single repo,
 `.mcp.json` lands inside that repo: `init` lists it in `.git/info/exclude`, so a
 run never commits it, and leaves a `.mcp.json` the repo already tracks alone
 (use `--claude-code plugin` or `user` there). Delivery also skips an untracked

@@ -1,9 +1,10 @@
 # Review council
 
-The council is a set of independent reviewers that look at a run twice: at the
-plan, before any code changes, and at the change, after every check passes and
-before anything is delivered. Each reviewer is a fresh, read-only model session
-with one lens. It did not write the contract or the code.
+The council is a set of independent reviewers that look at a run at two
+**gates**: at the plan, before any code changes, and at the change, after every
+check passes and before anything is delivered. Each reviewer sits in one
+**seat**: a fresh, read-only model session with one lens. It did not write the
+contract or the code.
 
 The council is on by default (`--council auto`) and has tests with scripted
 reviewers only. No real-model run has used it yet, so its cost and usefulness
@@ -23,20 +24,45 @@ on real repos are not measured.
 | `scope` (correctness and scope) | Do the checks prove the request, and only the request? | Does the change do what was asked and nothing else? |
 | `tests` (tests and safety) | Could a wrong change still pass these checks? | Were tests weakened, a check gamed, or unsafe code added? |
 | `impact` (cross-service impact) | Which dependents does no check cover, including ones the graph misses? | Does the change break anything outside the files it touched? |
+| `security` | Does the contract miss a security property the request needs (who may call it, input validation, limits, secrets, personal data, logging)? | Not a council seat: the [security review](loop.md#security-review) runs as its own stage on every code change and asks whether the change is unsafe |
 
-A fourth lens, `security`, sits at the plan gate when the request mentions
-sensitive things, and runs as its own stage on every code change: see
-[the loop](loop.md#security-review).
+## Who sits
 
-With `--council auto`, the [loop planner](loop.md) picks the seats from the
-request (for example `impact` when the services it touches have callers), and
-the risk sizing below can add seats once the contract exists. Each addition is
-recorded with its reason. `--council auto` (the default) sizes the council by risk: one reviewer
-(`scope`) for a small local change; two (`scope`, `tests`) when the contract
-protects paths, has four or more checks, or the change touches more than five
-files; all three when the change crosses services (it names services, waives a
-caller or has a caller check). `--council 1|2|3` picks a fixed size, `off` skips
-it.
+With `--council auto` (the default), the [loop planner](loop.md) picks the
+seats from the request, before any paid step. The model planner (`--loop auto`)
+chooses from the same four lenses; the rules planner picks them like this:
+
+- `impact` at both gates when the services the request touches have callers,
+  or when discovery finds callers later in the run;
+- `scope` at both gates for a business request or a designed change, and at the
+  plan gate for a ticket;
+- `security` at the plan gate when the request mentions sensitive things (auth,
+  tokens, payments, uploads, SQL and the like);
+- `scope` alone at the plan gate when nothing else applies.
+
+A trivial change (a typo, a comment, a version bump, with no callers) gets no
+plan gate. A local change (no callers, not a business request, no design) gets
+no change gate.
+
+## Risk sizing
+
+Once the contract exists, and again once the change exists, its risk can add
+seats the planner did not pick:
+
+| The contract or change | Seats risk sizing asks for |
+| --- | --- |
+| Changes services that others call (names services, waives a caller, or has a caller check) | `scope`, `tests`, `impact` |
+| Protects existing code, has four or more checks, or touches more than five files | `scope`, `tests` |
+| Anything smaller | none added |
+
+Seats already picked stay, and risk can add a gate the planner skipped.
+Each addition is printed and recorded with its reason. So a gate seats 0 to 4
+reviewers: the plan gate up to four (`scope`, `tests`, `impact`, `security`),
+the change gate up to three.
+
+`--council 1|2|3` instead seats a fixed number at both gates, taken in order
+from `scope`, `tests`, `impact`. `--council off` skips both gates; the security
+review still runs.
 
 ## What a reviewer can do
 
@@ -76,10 +102,14 @@ findings, added and refused checks, and cost.
 ## Cost
 
 One reviewer is one read-only session of at most 15 turns that gets the
-contract and diff in its prompt. `SARATHI_COUNCIL_MODEL` (or `--council-model`)
-runs the reviewers on a cheaper model than the worker. On robot-shop, three
-reviewers at two gates is six sessions; an objection adds one more attempt and
-one more change gate.
+contract and diff in its prompt. Each seat is capped at what is left of the
+run's budget. `SARATHI_COUNCIL_MODEL` (or `--council-model`) runs the reviewers
+on a cheaper model than the worker.
+
+On robot-shop with the rules planner, a run can use up to eight review
+sessions: four at the plan gate, three at the change gate, plus the security
+review. That count is worked out from the code, not measured. An objection adds
+one more attempt and one more change gate.
 
 ## Offline demo
 
@@ -98,4 +128,7 @@ commit:
   "Pay Now" to "Checkout". Every check passed; the reviewer objected, Sarathi
   re-planned, and the second attempt put the label back before delivery.
 
-`--no-council` runs the demo as before.
+The demo also needs network (it fetches robot-shop at a pinned commit) and the
+crossdep binary. Its scripted security review sends back a debug line that logs
+every request header; see [the loop](loop.md#security-review). `--no-council`
+runs the demo without the council.

@@ -126,6 +126,7 @@ class Commander:
         self._plan: stages.LoopPlan | None = None
         self._fx: dict[str, dict] = {}  # stage -> {"changed": bool | None, "how": str}
         self._security_blocks = 0
+        self._plan_shown = ""
         self._design_attempt = 0
 
     # -- helpers ------------------------------------------------------------
@@ -172,6 +173,7 @@ class Commander:
         self._plan = None
         self._fx = {}
         self._security_blocks = 0
+        self._plan_shown = ""
         self.store.log(run_id, "run", "started", data={"prompt": prompt})
         if self._state_inside(repo):
             msg = (
@@ -300,7 +302,8 @@ class Commander:
         out.contract = contract
         self.store.set_run(run_id, contract_json=contract.to_json())
         self.store.set_node(n_con, "done", {**contract.to_dict(), "callers": [c.edge for c in callers]})
-        self.echo(plan.render())
+        if plan.render() != self._plan_shown:  # show the loop again at the gate only when it grew
+            self.echo("The loop changed since it was planned:\n" + plan.render())
         self.echo(contract.render())
 
         if self.approve is not None and not self.approve(contract):
@@ -383,7 +386,14 @@ class Commander:
                 out.report = report
                 return self._finish(out, "over_budget")
             failing = sorted(f.id for f in report.failures)
-            if failing == last_failing and self.cfg.refine and not refined and not self._over_budget(run_id):
+            security_round = self._security_round_left(report)
+            if (
+                failing == last_failing
+                and not security_round
+                and self.cfg.refine
+                and not refined
+                and not self._over_budget(run_id)
+            ):
                 refined = True
                 contract, report, n_ver = self._refine(
                     out, run_id, repo, verifier, contract, report, n_ver, attempt, refine.run_added(repo, before)
@@ -398,7 +408,7 @@ class Commander:
                 if report.passed:
                     return self._done(out, run_id, repo, contract, report, n_ver)
                 failing = sorted(f.id for f in report.failures)
-            if self.cfg.stop_on_repeat and attempt < self.cfg.max_attempts and failing == last_failing:
+            if self.cfg.stop_on_repeat and attempt < self.cfg.max_attempts and failing == last_failing and not security_round:
                 msg = (
                     "stopped early: the same checks failed on two attempts in a row ("
                     + ", ".join(failing)
@@ -466,7 +476,8 @@ class Commander:
             self.echo("warning: " + w)
         self.store.set_node(n, "done", plan.to_dict())
         self.store.log(run_id, "loop", plan.render(), n, plan.to_dict())
-        self.echo(plan.render())
+        self._plan_shown = plan.render()
+        self.echo(self._plan_shown)
         return n
 
     def _escalate(self, run_id: str, after: str, what: str, reason: str, at: str) -> str:
@@ -601,6 +612,17 @@ class Commander:
         if ctx.design:
             self._design_attempt = attempt
         return n
+
+    def _security_round_left(self, report: Report) -> bool:
+        """Only the security review objects and it has rounds left: send the work back again.
+
+        The same security finding twice in a row is not a broken check, so the stuck stop and
+        check refinement leave it to `security_rounds`."""
+        return (
+            bool(report.failures)
+            and all(f.id == "council-security" for f in report.failures)
+            and self._security_blocks <= self.cfg.security_rounds
+        )
 
     @staticmethod
     def _only_reviewer_failures(report: Report) -> bool:

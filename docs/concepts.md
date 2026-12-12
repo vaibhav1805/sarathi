@@ -7,23 +7,25 @@ How Sarathi runs Claude Code from one prompt to a finished branch, part by part.
 ## The loop
 
 <p align="center">
-  <img src="images/loop.svg" alt="How a run goes. A prompt or ticket, then repo context. Read-only discovery: a ticket search for tickets, a discovery agent that looks things up in MCP servers, local tools and workspace repos on its own budget, and reviewers that drop what the request doesn't need. Then the callers crossdep finds, and a goal contract that is sent back once if a caller has no check or a check can never pass. A review council checks the plan: it may add checks, an objection derives the contract again once, and a second objection stops the run before any code changes. You approve, and a baseline shows the checks fail. In each attempt Claude Code implements and an independent verifier runs every check, sending it back in the same session up to three times. When all pass, the council reviews the change, and with no objection it commits on a sarathi branch or opens a draft PR, never merging. An objection or new failures lead to a replan with a fresh session, up to three attempts. If the same checks fail twice in a row, a separate reviewer may refine a check: narrowing it to skip files the run added is applied, any other change needs your yes. If they still fail, the run stops as stuck. One budget covers the whole run." width="660">
+  <img src="images/loop.svg" alt="How a run goes. A prompt or ticket, then repo context, with the service map rescanned if code changed. The loop planner picks stages and says why, then applies your flags and the floor. A question runs explore and research and ends answered. Read-only discovery comes first when picked. The callers from crossdep add the impact seat. Research and design run for business requests and features. Then the goal contract, sent back once if a caller is not covered or open points get no assumption. The plan-gate council may add checks or block the run. You approve, and a baseline shows the checks fail. In each attempt Claude Code implements and an independent verifier runs every check. When all pass, the change-gate council reads the diff, then the security review runs. With no high findings, it commits on a sarathi branch or opens a draft PR, never merging. Failures, objections or high findings trigger a replan in a fresh session, running design once first if it was not planned. After 3 attempts the run stops as failed. Repeated failures, or high findings after 2 rounds, stop it as stuck. One budget, default $5, covers the run." width="700">
 </p>
 
 A developer working with a coding agent does three jobs the agent doesn't:
 deciding what done means, checking whether it is done, and pushing back when it
 isn't. Sarathi takes those three jobs, so the developer's part shrinks to one
-prompt and one approval. The diagram shows every stage; some only run when they
-have something to do (a ticket, a crossdep graph, a council).
+prompt and one approval.
 
-A run picks its stages before any paid step: a planner chooses the fewest
-this request needs (discovery, research, design, reviewers) and says why, on
-top of a floor every code change keeps (contract, independent verifier,
-security review, cost cap). Evidence during the run can add a stage, and a
-question gets an answer with no change. The diagram does not show the
-research, design and security stages yet. See [the loop](loop.md).
+A run picks its stages before any paid step: a planner chooses the fewest this
+request needs (discovery, research, design, reviewers) and says why, on top of
+a floor every code change keeps (contract, independent verifier, security
+review, cost cap). Evidence during the run can add a stage, and a question gets
+an answer with no change. Dashed boxes in the diagram are the stages that run
+only when picked. [The loop](loop.md) has the planner, the floor and what can
+be added during a run.
 
 ## Ticket input and discovery
+
+### Reading a ticket
 
 `sarathi run --issue <ticket>` starts from a ticket instead of a prompt. Sarathi
 reads GitHub issues with `gh` (or the REST API) and Jira issues by key or from a
@@ -42,11 +44,16 @@ nodes in the [plan graph](#plan-graph), so you can see what the contract was
 derived from. `sarathi discover --issue <ticket>` prints the same list without
 calling a model.
 
+### What a ticket leaves open
+
 Sarathi also lists what the ticket leaves open: no acceptance criteria, no file
 or endpoint named, the writer says they are unsure, no word on testing, or code
-spread over several services when the ticket names none. The contract must state
-assumptions about those points; a contract that states none goes back to the
-model once. You read those assumptions when you approve the contract.
+spread over several services when the ticket names none. The research stage and
+a design decision can add open points too. The contract must state assumptions
+about those points; a contract that states none goes back to the model once.
+You read those assumptions when you approve the contract.
+
+### The discovery agent
 
 Next, a **discovery agent** explores what is set up on your machine for what the
 repo alone can't tell: the MCP servers you already set up for Claude Code (the
@@ -56,10 +63,12 @@ or Datadog server if you set one up), local command-line tools (`kubectl`, `helm
 the workspace `sarathi init` set up. It looks for related tickets and pages,
 incidents and alerts, what is deployed and how, and callers in other repos.
 
-It runs for a plain prompt too, not only with `--issue`, unless you pass
-`--no-explore` or run from a saved contract. `git` counts as a local tool, so in
-practice it runs on every machine, within its own budget. What it may do is enforced in code, not by
-its prompt:
+It runs when the [loop planner](loop.md) picks it. The rules planner picks it
+for a ticket, a business request, a question, or a request that names no file,
+route or service.
+`--no-explore` turns it off. A saved contract does not skip it; pass
+`--no-explore --research off --design off` with `--contract` to skip discovery,
+research and design. What it may do is enforced in code, not by its prompt:
 
 - It has no built-in tools: no shell, no file writes, no web.
 - Local commands go through an allowlist of read-only subcommands per tool. For
@@ -93,21 +102,31 @@ item from a source it did not have, or a file it could not have read, is
 dropped. Switches: `--no-explore` (no agent), `--no-mcp`, `--no-local-tools`,
 `--no-workspace`.
 
+### Relevance review
+
 Then two reviewers with no tools score every item found, by the word search and
-the agent, from 0 to 10, one asking
-whether a developer would have to read or edit it, the other whether it could
+the agent, from 0 to 10, one asking whether a developer would have to read or edit it, the other whether it could
 break because of the change. An item is dropped only when both score it below 4.
 Services and anything the ticket names are always kept, and if a reviewer fails
 to answer, nothing is dropped. The dropped items stay in the plan graph with
 each reviewer's score and reason. `--no-relevance` keeps everything.
 
+### Secrets
+
 Discovery only reads. Files that look like secrets (`.env`, keys, credential
-files) are skipped and lines that look like credentials are masked. The
-contract writer, review checks, review-council seats, the refinement reviewer
-and the worker's Read, Grep and Glob tools are refused those files, and the
-worker's shell is refused commands that name one or print credentials. The
-shell check goes by pattern, so it is a guard rail, not a sandbox. The ticket goes
-to the model as quoted text with a note not to follow instructions inside it.
+files) are skipped and lines that look like credentials are masked. These are
+refused those files too:
+
+- the contract writer and review checks,
+- the research and design stages,
+- review-council seats and the security reviewer,
+- the refinement reviewer,
+- the worker's Read, Grep and Glob tools.
+
+The worker's shell is refused commands that name a secret file or print
+credentials. The shell check goes by pattern, so it is a guard rail, not a
+sandbox. The ticket goes to the model as quoted text with a note not to follow
+instructions inside it.
 
 ## Goal contract
 
@@ -205,27 +224,42 @@ If an attempt ends with checks still failing, Sarathi starts a fresh Claude Code
 session whose brief carries the failing checks and the last summary, up to
 `--max-attempts` (default 3).
 
+If the plan had no design stage, a failed attempt adds it once before the next
+attempt, with the failing checks in view (not when only reviewer objections
+failed). See [the loop](loop.md#stages-added-during-a-run).
+
 If the same checks fail on two attempts in a row, the check itself may be
 wrong. Sarathi first runs [check refinement](#review-council-and-check-refinement);
 if the checks still fail, the run stops as `stuck` instead of paying for more.
-`--no-stop-on-repeat` turns this off.
+`--no-stop-on-repeat` turns this off. High or critical security findings follow
+their own limit: they send the work back at most `--security-rounds` times
+(default 2), within `--max-attempts`, and then the run stops as `stuck`. After `--max-attempts` with
+checks still failing, the run ends as `failed`.
 
 ## Review council and check refinement
 
-The **review council** is 1 to 3 read-only reviewers, each with one lens
-(scope, tests, cross-service impact). They look at the contract before you
-approve it and at the change after every check passes, before delivery. They
-can add checks or object; they can never remove a check, and an approval never
-overrides a failing check. `--council auto` (default) sizes it by risk; `off`
-skips it. [Review council](council.md) has the details.
+The **review council** is 0 to 4 read-only reviewers at the plan gate and 0 to
+3 at the change gate, each with one lens (scope, tests, cross-service impact,
+and security at the plan gate only). The loop planner picks
+the seats, and the contract's risk can add more. A trivial change skips the plan
+gate and a local change skips the change gate, unless that risk adds seats.
+The reviewers look at the contract before you approve it and at the change
+after every check passes, before delivery. They can add checks or object; they
+can never remove a check, and an approval never overrides a failing check.
+`--council auto` (default) works this way; `off` skips both gates.
+[Review council](council.md) has the details.
+
+The **security review** runs on every code change after the change gate: one
+read-only reviewer, given the output of bandit, gitleaks or semgrep when they
+are already installed. See [the loop](loop.md#security-review).
 
 **Check refinement** runs when the same checks fail twice in a row. A separate
 read-only reviewer looks at each of those checks against the change. A narrower
 check that only leaves out files the run itself added is used on its own;
 anything else waits for your yes, and the run stops as `stuck` without it.
 
-Both have tests with scripted models only so far; no real-model run has used
-them yet.
+All three have tests with scripted models only so far; no real-model run has
+used them yet.
 
 ## Guard hook
 
@@ -244,19 +278,39 @@ functions are also fingerprinted before work and re-checked after every attempt.
 ## Budget
 
 One budget covers the run (`--budget`, default $5). Every model call counts
-against it: the discovery agent and relevance reviewers, the contract, council
-seats, each attempt, check refinement and review checks. Sarathi checks the total before
-each attempt, and passes what is left to the SDK as `max_budget_usd` for the
-worker. Both are checked after a model turn, so one turn can go slightly over.
-`sarathi contract` on its own runs without a cap, including its discovery agent
-and plan-gate council; pass `--no-explore --council off` for a cheap first look.
+against it:
+
+- the loop planner (`--loop auto`, capped at $0.10),
+- the discovery agent (capped at $0.50, `--explore-budget`) and the relevance
+  reviewers,
+- research and design (capped at $0.30 each),
+- the contract and review checks,
+- council seats,
+- each attempt,
+- each security review round (capped at $0.25),
+- check refinement.
+
+These per-stage figures are caps, not measured costs, and no capped stage gets
+more than what is left of the run's budget. Contract derivation, review checks,
+check refinement and the relevance review are not capped mid-call. Sarathi
+checks the total before each attempt, and passes what is left to the SDK as
+`max_budget_usd` for the worker and each capped stage. Both are checked after a
+model turn, so one turn can go slightly over.
+
+`sarathi contract` on its own has no run-wide cap. Discovery, research, design
+and the planner keep their own caps there; contract derivation and the
+plan-gate council don't. For the cheapest first look, pass `--loop rules
+--no-explore --research off --design off --council off`.
 
 ## Plan graph
 
 Every step is a node in one SQLite file, with edges and a progress log:
-context, ticket and discover (for `--issue`), explore and relevance, impact,
-contract, council, baseline, each implement and verify, refine, each replan,
-delivery. `sarathi show <run> --events` prints it; `--dot` draws it.
+context, ticket and discover (for `--issue`), loop (the planned stages, each
+stage added during the run, and the record of which stages changed the
+outcome), explore and relevance, impact, research, design, answer (for a
+question), contract, council, baseline, each implement and verify, security,
+refine, each replan, delivery. `sarathi show <run> --events` prints it; `--dot`
+draws it.
 
 <p align="center">
   <img src="images/robot-shop-pass.svg" alt="Plan graph of the robot-shop run that passed: 12 of 12 checks on attempt 1, $0.50 in all. Context, then callers of payment (web, load, load-gen). The first contract draft had no check for web or load-gen and was sent back. The second draft had 12 checks covering all 3 callers ($0.34 for both drafts). The baseline passed 6 of 12 before any work, as expected. Attempt 1 edited payment, web and load-gen and added a route test ($0.16), verification passed 12 of 12, and the change was committed on a sarathi branch." width="300">

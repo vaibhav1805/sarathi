@@ -6,8 +6,8 @@
 The request names no file, function or route: "Let returning customers get 10% off their cart".
 The loop planner reads that and picks research (turn the ask into requirements and the points it
 leaves open), design (how this repo should do it: money in integer cents, where the rule goes), the
-discovery agent, and a scope reviewer at both gates. Every point research leaves open must become an
-assumption in the contract, or Sarathi sends the contract back. The floor (contract, independent
+discovery agent, and a scope reviewer at both gates. Research leaves points open, so the contract
+must state assumptions about them; one that states none is sent back once. The floor (contract, independent
 verifier, security review, cost cap) stays as for any code change.
 
 The second run asks a question. The planner keeps only discovery and research, and the run ends

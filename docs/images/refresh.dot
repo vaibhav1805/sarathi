@@ -1,0 +1,28 @@
+// Keeping the service map current (bootstrap.py / scan.py): `sarathi refresh` fetches, every run
+// checks offline and rescans only when something changed; refresh always rescans after its fetch.
+// No model call anywhere. Shown at width=760 in docs/claude-code.md#keep-the-graph-fresh.
+digraph refresh {
+  graph [rankdir=LR, fontname="Helvetica", fontsize=14, labelloc=t, bgcolor="white", pad=0.25,
+         nodesep=0.3, ranksep=0.35, newrank=true,
+         label=<<B>The service map follows your local code</B><BR/><FONT POINT-SIZE="12" COLOR="#5f6368">no model call · your working tree is never touched</FONT><BR/> >];
+  node  [fontname="Helvetica", fontsize=12.5, shape=box, style="filled,rounded", color="#3367d6",
+         fillcolor="#e8f0fe", margin="0.12,0.06"];
+  edge  [fontname="Helvetica", fontsize=11, color="#5f6368", fontcolor="#5f6368", arrowsize=0.7];
+
+  refresh [fillcolor="#f1f3f4", color="#5f6368", label=<<B>sarathi refresh</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">by hand</FONT>>];
+  run     [fillcolor="#f1f3f4", color="#5f6368", label=<<B>Every run</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">run · contract · verify</FONT>>];
+  fetch   [label=<<B>git fetch</B> <FONT POINT-SIZE="11" COLOR="#5f6368">each repo</FONT><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">remote-tracking branches only;<BR/>never pulls, merges or checks out<BR/>--no-fetch skips it</FONT>>];
+  detect  [label=<<B>Anything changed?</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">HEAD moved · edits not committed<BR/>· repos added or removed</FONT>>];
+  rescan  [label=<<B>Rescan the workspace</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">crossdep, offline readers,<BR/>seconds for a few repos</FONT>>];
+  map     [fillcolor="#e6f4ea", color="#137333", penwidth=1.6, label=<<B>Current map</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">callers for the contract</FONT>>];
+  behind  [fillcolor="#fef7e0", color="#b06000", label=<<B>Behind upstream?</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">warned at refresh and each run,<BR/>counts in the plan graph; you pull</FONT>>];
+
+  refresh -> fetch;
+  fetch -> rescan [label=" always"];
+  run -> detect [label=" no fetch"];
+  detect -> rescan [label=" yes"];
+  detect -> map [label=" no", style=dashed];
+  rescan -> map;
+  fetch -> behind [style=dashed, color="#b06000"];
+  {rank=same; refresh; run;}
+}

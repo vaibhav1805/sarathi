@@ -1,7 +1,8 @@
 # Evidence
 
 What Sarathi has done on real repos so far, including what failed. All runs are
-from December 2026, on v0.2 or the commits just before it.
+from December 2026, on v0.2 or the commits just before it. Five runs used a real
+model: one on textkit and four on robot-shop, $2.42 in all.
 
 **On this page:** [Summary](#summary) · [textkit with a real model](#textkit-with-a-real-model) · [robot-shop, scripted](#robot-shop-scripted) · [robot-shop with a real model](#robot-shop-with-a-real-model) · [CI](#ci) · [Not shown yet](#not-shown-yet)
 
@@ -11,9 +12,20 @@ from December 2026, on v0.2 or the commits just before it.
 | --- | --- | --- | --- |
 | textkit accent bug | Real, through a gateway | Passed on the first attempt | $0.27 |
 | robot-shop route rename | Scripted | Narrow contract sent back; worker sent back until all callers changed | none |
-| robot-shop route rename | Real, through a gateway | Failed three times on Sarathi's own mistakes, each fixed; **the fourth run passed on attempt 1** | $2.15 over 4 runs |
+| robot-shop route rename | Real, through a gateway | Failed three times on Sarathi's own mistakes, each fixed; **the fourth robot-shop run passed on attempt 1** | $2.15 over 4 runs |
 
 Costs are Sarathi's own estimates from the SDK. A gateway's bill can differ.
+
+**What these runs don't cover.** All five came before ticket input, the
+discovery agent, the review council and the [self-shaping loop](loop.md) (the
+loop planner, the research, design and security stages, the scanners and
+`--research-web`). Those are tested with scripted models only. A default run
+today makes more model calls than these runs did: one planner call (capped at
+$0.10), a security review (capped at $0.25 a round), and, when the planner picks
+them, discovery (capped at $0.50), research and design (capped at $0.30 each)
+and council reviewers. So a re-run won't reproduce these figures, and the real
+cost of a default run today hasn't been measured. The caps are caps, not
+measured costs.
 
 ## textkit with a real model
 
@@ -97,9 +109,11 @@ malformed contract now gets one more try, and evidence is moved out of the edge.
   needs your yes. It would not have fixed this run, because the state file was
   not added by the run, so it would have asked you first.
 
-**Fourth try: passed on attempt 1 ($0.50).** Actions run 48955965363 (Real
-model demo #5), at commit `36d5902`. That was before ticket input, the review
-council and the discovery agent existed, so none of them ran.
+**Fourth try: passed on attempt 1 ($0.50, SDK estimate).** Actions run
+48955965363 (Real model demo #5), at commit `36d5902`. That was before ticket
+input, the discovery agent, the review council and the self-shaping loop
+(planner, research, design and security stages, scanners) existed, so none of
+them ran.
 
 - The first contract draft had no blocking check for web or load-gen, so
   Sarathi sent it back. The second draft had **12 checks** covering all 3
@@ -120,21 +134,52 @@ council and the discovery agent existed, so none of them ran.
 Total spent on real robot-shop runs: **$2.15** over 4 runs ($1.03 for the first
 two, $0.62 for the third, $0.50 for the one that passed).
 
+**Re-running it today costs more.** The "Real model demo" workflow now runs
+`robot_shop_demo.py` with its default `--loop auto` in both of its steps (the
+contract, then the work). Each step makes a planner call (capped at $0.10), the
+demo doesn't pass `--no-explore`, so discovery runs whenever the planner picks
+it, and step 2 ends with the floor's security review (capped at $0.25 a round).
+The workflow turns the review council off for real runs. A re-run won't
+reproduce $0.50.
+
 ## CI
 
-Every push runs ruff and about 260 tests on Python 3.10 to 3.13, the textkit
-demo on both paths (send-back and replan), the scripted robot-shop demo from a
-prompt and from a ticket (with scripted review council), and `sarathi discover`. Tests
-never call a model. Real-model runs are a manual workflow that only maintainers
-can start.
+Every push to `main` and every pull request runs:
+
+- **Tests:** ruff and about 310 offline tests (314 today) on Python 3.10 to
+  3.13, the textkit demo on both paths (send-back and replan), and
+  `sarathi discover` on a vague ticket.
+- **Cross-service:** crossdep v0.2.3 (installed with `go install`), then the
+  scripted robot-shop demo from a prompt and from a ticket (with a scripted
+  review council and security reviewer), and `examples/business_demo.py` (a
+  business request, then a question).
+- **Setup:** `sarathi init` on a folder of two repos as a new user runs it
+  (it downloads crossdep from its releases and checks the checksum), a second
+  `init`, `sarathi refresh`, and an MCP handshake with `sarathi mcp`.
+
+Tests and these demos never call a model. Real-model runs are a manual workflow
+that only maintainers can start.
 
 ## Not shown yet
 
 - More than one task on a multi-service repo. So far it is one rename on
   robot-shop.
 - Runs on large repos, or on non-Python worker tasks.
-- A real-model run with ticket input, the discovery agent or the review
-  council. So far these run only with scripted models in tests and CI.
-- Learned habits: not built yet (see [design](design.md#next)).
+- A real-model run with any of these, which so far run only with scripted
+  models in tests and CI:
+  - ticket input;
+  - the discovery agent;
+  - the review council;
+  - the loop planner (`--loop auto`);
+  - the research and design stages;
+  - the security review stage;
+  - the local scanners (bandit, gitleaks, semgrep);
+  - `--research-web`;
+  - check refinement (it existed for the run that passed, but wasn't needed).
+- A real-model business request or question. `examples/business_demo.py` shows
+  both with scripted models only; its $0.020 stage costs are made up.
+- Learning from past runs: not built. Each run records which stages changed its
+  outcome (`stage_effects` in the robot-shop demo's `result.json`), and nothing
+  uses that record yet (see [design](design.md#next)).
 
 **Next:** [Model access](model-access.md)

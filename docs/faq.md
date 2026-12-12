@@ -1,6 +1,6 @@
 # FAQ
 
-**On this page:** [Is it really autonomous?](#is-it-really-autonomous) · [How is it different from /goal, Ralph loops or Aider?](#how-is-it-different-from-goal-ralph-loops-or-aider) · [Does it merge?](#does-it-merge) · [What runs on my machine?](#what-runs-on-my-machine) · [Why did my run stop as stuck?](#why-did-my-run-stop-as-stuck) · [Why did the baseline warn me?](#why-did-the-baseline-warn-me) · [Can a weak contract pass?](#can-a-weak-contract-pass) · [Does it work with other coding agents?](#does-it-work-with-other-coding-agents) · [Can I run it in CI?](#can-i-run-it-in-ci) · [What does a run cost?](#what-does-a-run-cost)
+**On this page:** [Is it really autonomous?](#is-it-really-autonomous) · [How is it different from /goal, Ralph loops or Aider?](#how-is-it-different-from-goal-ralph-loops-or-aider) · [Can it take a business request?](#can-it-take-a-business-request) · [Does a question change my repo?](#does-a-question-change-my-repo) · [Does it learn from past runs?](#does-it-learn-from-past-runs) · [Does it merge?](#does-it-merge) · [What runs on my machine?](#what-runs-on-my-machine) · [Why did my run stop as stuck?](#why-did-my-run-stop-as-stuck) · [Why did the baseline warn me?](#why-did-the-baseline-warn-me) · [Can a weak contract pass?](#can-a-weak-contract-pass) · [Does it work with other coding agents?](#does-it-work-with-other-coding-agents) · [Can I run it in CI?](#can-i-run-it-in-ci) · [What does a run cost?](#what-does-a-run-cost)
 
 ## Is it really autonomous?
 
@@ -10,25 +10,67 @@ if a reviewer proposes changing a check that keeps failing, it asks before
 using it. It drives Claude Code, checks the
 result, sends the agent back, replans, and delivers or stops on its own.
 `--yes` skips the approval too, for unattended runs. We recommend keeping it:
-approval is where a vague prompt gets corrected, and it costs you one read.
+approval is where a vague prompt gets corrected, and it costs you one read. A
+question needs no approval at all: it ends with an answer and changes nothing.
 
 ## How is it different from `/goal`, Ralph loops or Aider?
 
-They all keep an agent going. They differ in who decides it's done.
+They all keep an agent going. They differ in who decides it's done, and in
+whether the loop changes with the request. As of December 2026 (`/goal` and the
+Ralph plugin change fast):
 
-| | Who writes "done" | Who checks it | Callers of the changed code | Ends on |
-| --- | --- | --- | --- | --- |
-| Claude Code alone | Nobody | The agent ([docs](https://code.claude.com/docs/en/goal)) | Not covered | Local edits |
-| Claude Code `/goal` | You write the condition | A small model reads the transcript; it doesn't run commands or read files ([docs](https://code.claude.com/docs/en/goal)) | Not covered | The session's edits |
-| Ralph Loop plugin | You write the prompt | Stops when Claude prints a completion promise or hits the iteration limit ([page](https://claude.com/plugins/ralph-loop)) | Not covered | The session's edits |
-| Aider `--auto-test` | You give `--test-cmd` | Your test command, after each edit ([docs](https://aider.chat/docs/usage/lint-test.html)) | Not covered | Edits in your repo |
-| **Sarathi** | A model drafts a contract, you approve it | Sarathi runs the checks in its own subprocess on every stop | Every caller up to 2 hops is checked or waived, before any code ([how](cross-service.md)) | A branch or draft PR |
+| | Who writes "done" | Who checks it | Callers of the changed code | Sized to the request | Ends on |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code alone | Nobody | The agent itself | Not covered | You steer it, prompt by prompt | Local edits |
+| Claude Code `/goal` | You write the condition | A small model reads the transcript; it doesn't run commands or read files ([docs](https://code.claude.com/docs/en/goal)) | Not covered | Same loop every time | The session's edits |
+| Ralph Loop plugin | You write the prompt | Stops when Claude prints a completion promise or hits the iteration limit ([page](https://claude.com/plugins/ralph-loop)) | Not covered | Same loop every time | The session's edits |
+| Aider `--auto-test` | You give `--test-cmd` | Your test command, after each edit ([docs](https://aider.chat/docs/usage/lint-test.html)) | Not covered | Same loop every time | Edits in your repo |
+| **Sarathi** | A model drafts a contract, you approve it | Sarathi runs every check in its own subprocess on every stop, then a security review | Every caller up to 2 hops is checked or waived, before any code ([how](cross-service.md)) | A planner picks the stages each request needs and says why ([the loop](loop.md)) | A branch or draft PR, or an answer (questions) |
+
+Aider runs a real command too, so "done" there isn't the agent's word either.
+The difference is who writes the check: with Aider you bring a test command;
+Sarathi writes the checks from your request, shows them to you before any code,
+and covers the callers of the changed code in other services.
 
 A Claude Code Stop hook can already run a script, so the hook alone isn't the
 point. Sarathi adds what goes around it: deriving the checks from a vague prompt
 and showing them to you, refusing checks that can never pass, protecting the
 tests the agent could weaken, checking callers in other services, replanning,
-and one budget for the run.
+a security review, running only the stages a request needs, and one budget for
+the run.
+
+## Can it take a business request?
+
+Yes, within limits. A business request is one written in product terms that
+names no code, like "let returning customers get 10% off their cart". The rules
+planner spots one by its words ("customers", "KPI", "so that ..."); the model
+planner (`--loop auto`) reads the whole request. Such a request adds discovery,
+research and design before the contract, and a scope reviewer at both council
+gates. Research turns it into requirements and the points it leaves open. The
+contract must state assumptions about those points; one that states none is sent
+back once.
+
+Either way, the result is a change in this repo or an answer about it. Sarathi
+doesn't do market research, write documents or change anything outside the
+repo. `python examples/business_demo.py` shows one offline, with scripted
+models.
+
+## Does a question change my repo?
+
+No. A question ("Which services call payment's /pay route?") runs discovery and
+research, prints the answer and ends `answered`, with exit code 0. There is no
+contract, no approval, no branch and no change. Under `--loop auto` the model
+planner decides whether a request is a question; under `--loop rules` a request
+that reads as one (it starts with "which", "how" and the like, or ends with "?")
+and asks for no change counts as one. If research gives no answer, or you passed
+`--research off`, the run ends `failed`.
+
+## Does it learn from past runs?
+
+No. Each run is sized to its own request, and nothing carries over from one run
+to the next. A run does record which stages changed its outcome (a reviewer
+added a check, verification sent the worker back, and so on), and nothing uses
+that record yet.
 
 ## Does it merge?
 
@@ -37,20 +79,37 @@ merge.
 
 ## What runs on my machine?
 
-Claude Code (with edits accepted inside the repo), the contract's checks (shell
-commands a model wrote, run with `shell=True`), git, and the discovery agent's
-read-only lookups with your local tools (`kubectl`, `gh`, `aws` and others on an
-allowlist) and the MCP servers you already set up. `--no-explore` turns the
-lookups off. Run Sarathi in a
-disposable container with only the repo mounted, start from a clean checkout,
-and keep unrelated credentials out of the environment. See
+- **Claude Code**, with edits accepted inside the repo.
+- **The contract's checks**: shell commands a model wrote, run with
+  `shell=True`.
+- **git.** `sarathi refresh` also runs `git fetch` in each workspace repo, with
+  your git credentials; it never pulls, merges or checks out. Runs check whether
+  the service map is current without fetching.
+- **The discovery agent's read-only lookups**, when the planner picks discovery:
+  your local tools (`kubectl`, `gh`, `aws` and others on an allowlist) and the
+  MCP servers you already set up. `--no-explore` turns them off.
+- **Read-only model sessions** for the planner, research, design, council
+  reviewers and the security review. With `--research-web` (off by default),
+  the research stage may also search and fetch web pages.
+- **bandit, gitleaks and semgrep**, only if they are already installed, on the
+  changed files before the security review. `--no-scanners` turns them off.
+  Sarathi installs nothing.
+
+Run Sarathi in a disposable container with only the repo mounted, start from a
+clean checkout, and keep unrelated credentials out of the environment. See
 [SECURITY.md](../SECURITY.md).
 
 ## Why did my run stop as stuck?
 
-The same checks failed on two attempts in a row. That usually means the check is
-wrong, not the code. Before stopping, a separate reviewer looks at each failing
-check against the change. If the check only fails because it also reads a file
+Two things stop a run as `stuck`:
+
+- **The same checks failed on two attempts in a row.**
+- **The security review still finds high or critical problems** after
+  `--security-rounds` rounds of fixes (default 2), within `--max-attempts`
+  (default 3). The findings are in the warning.
+
+When checks repeat, that usually means the check is wrong, not the code. Before
+stopping, a separate reviewer looks at each failing check against the change. If the check only fails because it also reads a file
 the run added (a new test that names the old value, for example), Sarathi runs it
 again without that file and carries on. Any other change to a check needs your
 yes: in a terminal Sarathi asks, unattended it stops and prints the proposal.
@@ -89,8 +148,25 @@ an example.
 
 ## What does a run cost?
 
-The model's tokens, nothing else. Real runs so far: $0.27 for a small bug fix,
-$0.50 for the robot-shop rename that passed on its first attempt, and $2.15 over
-all four robot-shop runs, failures included. See [evidence](evidence.md). Those
-runs had no discovery agent or review council, which are now on by default and
-add model calls. `--budget` caps the whole run (default $5).
+The model's tokens, nothing else. Real runs so far (SDK estimates): $0.27 for a
+small bug fix, $0.50 for the robot-shop rename that passed on its first attempt,
+and $2.15 over all four robot-shop runs, failures included. See
+[evidence](evidence.md).
+
+Those runs came before the discovery agent, the review council and the
+self-shaping loop, so a default run today makes more model calls. Each has a
+cap:
+
+| Step | Cap |
+| --- | --- |
+| Loop planner (`--loop auto`; `--loop rules` is free) | $0.10 |
+| Discovery, when picked (`--explore-budget`) | $0.50 |
+| Research, when picked (`--research-budget`) | $0.30 |
+| Design, when picked (`--design-budget`) | $0.30 |
+| Security review, every code change (`--security-budget`) | $0.25 a round |
+| Council reviewers, when picked | what is left of the run's budget |
+
+These are caps, not measurements; the real cost of a default run today hasn't
+been measured. `--budget` caps the whole run (default $5), and every step above
+counts toward it. Contract derivation, review checks, check refinement and the
+relevance review count toward `--budget` too, but are not capped mid-call.
