@@ -49,12 +49,14 @@ Exit code: 0 when the run is `done`; 1 when it is `failed`, `stuck`,
 ## `sarathi contract "<prompt>"` or `sarathi contract --issue <ticket>`
 
 Derive the contract the same way `run` does (callers checked, automatic checks
-added), print it, and stop. Runs with no budget cap.
+added), print it, and stop. It runs the discovery agent and the plan-gate
+council like `run` does, with no budget cap; add `--no-explore --council off`
+for the cheapest draft.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--out FILE` | | Write the contract JSON here, for `run --contract` |
-| `--issue`, `--no-explore`, `--no-mcp`, `--no-local-tools`, `--no-workspace`, `--mcp-config`, `--explore-budget`, `--no-relevance`, `--repo`, `--model`, `--claude-cli`, `--crossdep-db`, `--impact-depth` | as for `run` | |
+| `--issue`, `--no-explore`, `--no-mcp`, `--no-local-tools`, `--no-workspace`, `--mcp-config`, `--explore-budget`, `--no-relevance`, `--repo`, `--model`, `--claude-cli`, `--crossdep-db`, `--impact-depth`, `--council`, `--council-model`, `--no-refresh` | as for `run` | |
 
 ## `sarathi discover --issue <ticket>`
 
@@ -77,6 +79,7 @@ Run a contract's deterministic checks against a repo, without a model.
 | --- | --- | --- |
 | `--repo` | `.` | Repository to check |
 | `--crossdep-db` | as for `run` | crossdep database, for the `impact-scope` check |
+| `--no-refresh` | off | Don't rescan the workspace graph first |
 
 ## `sarathi show [run-id]`
 
@@ -121,6 +124,8 @@ Serve Sarathi's MCP tools over stdio, for Claude Code: `start_run`,
 `jobs` lists runs started from Claude Code, or shows one with its log.
 `approve` prints a waiting contract and asks you to approve it (`--reject` to
 reject). It refuses without a real terminal, so an agent can't approve for you.
+`guard-approval` is the plugin's PreToolUse hook; it is not meant to be run by
+hand.
 
 ## Environment variables
 
@@ -132,6 +137,7 @@ reject). It refuses without a real terminal, so an agent can't approve for you.
 | `SARATHI_CLAUDE_CLI` | Default `claude` binary |
 | `SARATHI_COUNCIL_MODEL` | Default model for the review council |
 | `CROSSDEP_DB` | Default crossdep database |
+| `SARATHI_CROSSDEP_BIN` | crossdep binary to use (`init` sets it from the config) |
 | `GITHUB_TOKEN` or `GH_TOKEN` | Reads private GitHub issues over the REST API when `gh` is not installed and signed in |
 | `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` | Read a Jira issue by key (Jira Cloud REST v3, https only). Without them, save the issue as JSON and pass the file |
 | Model access variables | See [model access](../model-access.md) |
@@ -141,4 +147,4 @@ reject). It refuses without a real terminal, so an agent can't approve for you.
 | Script | Flags |
 | --- | --- |
 | `examples/demo.py` | `--real` (use Claude Code), `--budget` (default 1), `--stop-blocks` (default 3; 0 shows the replan path) |
-| `examples/robot_shop_demo.py` | `--real`, `--contract-only`, `--contract FILE`, `--budget` (default 3), `--model`, `--robot-shop PATH`, `--crossdep PATH`, `--out DIR`, `--issue FILE` (start from a ticket, for example `examples/issues/robot-shop-pay-to-checkout.json`) |
+| `examples/robot_shop_demo.py` | `--real`, `--contract-only`, `--contract FILE`, `--budget` (default 3), `--model`, `--robot-shop PATH`, `--crossdep PATH`, `--out DIR`, `--issue FILE` (start from a ticket, for example `examples/issues/robot-shop-pay-to-checkout.json`), `--council {auto,off,1,2,3}` (scripted reviewers offline; off with `--real`), `--no-council`, `--no-explore` |

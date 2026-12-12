@@ -2,18 +2,19 @@
 
 How Sarathi runs Claude Code from one prompt to a finished branch, part by part.
 
-**On this page:** [The loop](#the-loop) · [Ticket input and discovery](#ticket-input-and-discovery) · [Goal contract](#goal-contract) · [Checks](#checks) · [Approval](#approval) · [Baseline and check lint](#baseline-and-check-lint) · [Stop hook and verifier](#stop-hook-and-verifier) · [Replan and stuck](#replan-and-stuck) · [Guard hook](#guard-hook) · [Budget](#budget) · [Plan graph](#plan-graph) · [Delivery](#delivery)
+**On this page:** [The loop](#the-loop) · [Ticket input and discovery](#ticket-input-and-discovery) · [Goal contract](#goal-contract) · [Checks](#checks) · [Approval](#approval) · [Baseline and check lint](#baseline-and-check-lint) · [Stop hook and verifier](#stop-hook-and-verifier) · [Replan and stuck](#replan-and-stuck) · [Review council and check refinement](#review-council-and-check-refinement) · [Guard hook](#guard-hook) · [Budget](#budget) · [Plan graph](#plan-graph) · [Delivery](#delivery)
 
 ## The loop
 
 <p align="center">
-  <img src="images/loop.svg" alt="Sarathi's loop: prompt, repo context, goal contract, your approval, a baseline run of the checks, then Claude Code implements. When it tries to stop, the Stop hook runs the verifier. Failing checks send it back in the same session; passing checks end on a branch or draft PR. If it is still failing, Sarathi replans with a fresh session, and stops as stuck if the same checks fail twice, or when attempts or budget run out." width="760">
+  <img src="images/loop.svg" alt="How a run goes. A prompt or ticket, then repo context. Read-only discovery: a ticket search for tickets, a discovery agent that looks things up in MCP servers, local tools and workspace repos on its own budget, and reviewers that drop what the request doesn't need. Then the callers crossdep finds, and a goal contract that is sent back once if a caller has no check or a check can never pass. A review council checks the plan: it may add checks, an objection derives the contract again once, and a second objection stops the run before any code changes. You approve, and a baseline shows the checks fail. In each attempt Claude Code implements and an independent verifier runs every check, sending it back in the same session up to three times. When all pass, the council reviews the change, and with no objection it commits on a sarathi branch or opens a draft PR, never merging. An objection or new failures lead to a replan with a fresh session, up to three attempts. If the same checks fail twice in a row, a separate reviewer may refine a check: narrowing it to skip files the run added is applied, any other change needs your yes. If they still fail, the run stops as stuck. One budget covers the whole run." width="660">
 </p>
 
 A developer working with a coding agent does three jobs the agent doesn't:
 deciding what done means, checking whether it is done, and pushing back when it
 isn't. Sarathi takes those three jobs, so the developer's part shrinks to one
-prompt and one approval.
+prompt and one approval. The diagram shows every stage; some only run when they
+have something to do (a ticket, a crossdep graph, a council).
 
 ## Ticket input and discovery
 
@@ -42,14 +43,15 @@ model once. You read those assumptions when you approve the contract.
 
 Next, a **discovery agent** explores what is set up on your machine for what the
 repo alone can't tell: the MCP servers you already set up for Claude Code (the
-repo's `.mcp.json`, your user and local servers in `~/.claude.json`, so Jira,
-Confluence, Datadog and the like), local command-line tools (`kubectl`, `helm`,
+repo's `.mcp.json`, your user and local servers in `~/.claude.json`, for example a Jira
+or Datadog server if you set one up), local command-line tools (`kubectl`, `helm`,
 `docker`, `gh`, `git`, `aws`, `gcloud`, `az`, `terraform`), and the other repos of
 the workspace `sarathi init` set up. It looks for related tickets and pages,
 incidents and alerts, what is deployed and how, and callers in other repos.
 
-It runs for a plain prompt too, not only with `--issue`, whenever there is
-something beyond the repo to look at. What it may do is enforced in code, not by
+It runs for a plain prompt too, not only with `--issue`, unless you pass
+`--no-explore` or run from a saved contract. `git` counts as a local tool, so in
+practice it runs on every machine, within its own budget. What it may do is enforced in code, not by
 its prompt:
 
 - It has no built-in tools: no shell, no file writes, no web.
@@ -61,7 +63,9 @@ its prompt:
   refused, so it works in your current context only. Secrets (`kubectl get
   secrets`, `aws secretsmanager`, `gcloud auth`, `helm get values`, `docker
   inspect`, `terraform output`, `gh api`) are never read. Commands run without a
-  shell, with a timeout, and without Sarathi's model credentials.
+  shell, with a timeout, and without `ANTHROPIC_*`, `CLAUDE_CODE_*`, `OPENROUTER*` or
+  `SARATHI_*` variables. Cloud credentials stay, so the tools work in your
+  current context.
 - Command output is cleaned before the model sees it: environment variable
   values are hidden, and lines that look like credentials (tokens, keys,
   passwords, URLs with a password in them) are masked.
@@ -91,8 +95,11 @@ to answer, nothing is dropped. The dropped items stay in the plan graph with
 each reviewer's score and reason. `--no-relevance` keeps everything.
 
 Discovery only reads. Files that look like secrets (`.env`, keys, credential
-files) are skipped, lines that look like credentials are masked, and the
-contract writer and reviewers are refused reads of those files. The ticket goes
+files) are skipped and lines that look like credentials are masked. The
+contract writer, review checks, review-council seats, the refinement reviewer
+and the worker's Read, Grep and Glob tools are refused those files, and the
+worker's shell is refused commands that name one or print credentials. The
+shell check goes by pattern, so it is a guard rail, not a sandbox. The ticket goes
 to the model as quoted text with a note not to follow instructions inside it.
 
 ## Goal contract
@@ -149,10 +156,15 @@ same transcript that convinced the worker; a command can't.
 ## Approval
 
 The contract is printed with `Run the worker against this contract? [y/N]`.
-It's the only point where Sarathi waits for you, and the best moment to fix a
-vague prompt: tighten a check, protect a test, add something out of scope.
-`--yes` skips it for unattended runs. Without a terminal, `run` refuses to start
-unless `--yes` is given.
+It's the one question at the start, and the best moment to fix a vague prompt:
+tighten a check, protect a test, add something out of scope. `--yes` skips it
+for unattended runs. Without a terminal, `run` refuses to start unless `--yes`
+is given.
+
+Sarathi asks once more only if a reviewer proposes changing a check that keeps
+failing (see [check refinement](#review-council-and-check-refinement)). `--yes`
+does not skip that question; without a terminal Sarathi doesn't ask and stops
+instead.
 
 ## Baseline and check lint
 
@@ -165,7 +177,7 @@ Before any work, Sarathi:
 - **runs the checks once.** If they all pass already, the contract proves
   nothing, and Sarathi warns you.
 
-Both exist because of a [real run](evidence.md#robot-shop-with-a-real-model)
+Check lint exists because of a [real run](evidence.md#robot-shop-with-a-real-model)
 that spent three attempts on a check that could never pass.
 
 ## Stop hook and verifier
@@ -186,16 +198,35 @@ If an attempt ends with checks still failing, Sarathi starts a fresh Claude Code
 session whose brief carries the failing checks and the last summary, up to
 `--max-attempts` (default 3).
 
-If the same checks fail on two attempts in a row, the run stops as `stuck`
-instead of paying for more: the check itself may be wrong.
+If the same checks fail on two attempts in a row, the check itself may be
+wrong. Sarathi first runs [check refinement](#review-council-and-check-refinement);
+if the checks still fail, the run stops as `stuck` instead of paying for more.
 `--no-stop-on-repeat` turns this off.
+
+## Review council and check refinement
+
+The **review council** is 1 to 3 read-only reviewers, each with one lens
+(scope, tests, cross-service impact). They look at the contract before you
+approve it and at the change after every check passes, before delivery. They
+can add checks or object; they can never remove a check, and an approval never
+overrides a failing check. `--council auto` (default) sizes it by risk; `off`
+skips it. [Review council](council.md) has the details.
+
+**Check refinement** runs when the same checks fail twice in a row. A separate
+read-only reviewer looks at each of those checks against the change. A narrower
+check that only leaves out files the run itself added is used on its own;
+anything else waits for your yes, and the run stops as `stuck` without it.
+
+Both have tests with scripted models only so far; no real-model run has used
+them yet.
 
 ## Guard hook
 
 A PreToolUse hook on every worker tool call:
 
 - denies file edits (Write, Edit, MultiEdit, NotebookEdit) outside the repo or to
-  protected paths;
+  protected paths (single functions, `path::name`, are checked after each
+  attempt instead);
 - denies shell commands matching `git push`, `gh pr merge` or `gh pr create`,
   `sudo`, `git reset --hard`, `git clean -f`, and anything touching `.sarathi`.
 
@@ -206,25 +237,29 @@ functions are also fingerprinted before work and re-checked after every attempt.
 ## Budget
 
 One budget covers the run (`--budget`, default $5). Every model call counts
-against it: the contract, each attempt, reviews. Sarathi checks the total before
+against it: the discovery agent and relevance reviewers, the contract, council
+seats, each attempt, check refinement and review checks. Sarathi checks the total before
 each attempt, and passes what is left to the SDK as `max_budget_usd` for the
 worker. Both are checked after a model turn, so one turn can go slightly over.
-`sarathi contract` on its own runs without a cap.
+`sarathi contract` on its own runs without a cap, including its discovery agent
+and plan-gate council; pass `--no-explore --council off` for a cheap first look.
 
 ## Plan graph
 
 Every step is a node in one SQLite file, with edges and a progress log:
-context, ticket and discover (for `--issue`), explore and relevance, impact, contract, baseline, each implement and verify, each replan,
+context, ticket and discover (for `--issue`), explore and relevance, impact,
+contract, council, baseline, each implement and verify, refine, each replan,
 delivery. `sarathi show <run> --events` prints it; `--dot` draws it.
 
 <p align="center">
-  <img src="images/robot-shop-run.svg" alt="Plan graph of a real robot-shop run: context, impact (callers web, load, load-gen), contract with 10 checks and 3 callers covered, baseline failing as expected, then three implement and verify rounds, each passing 9 of 10 checks with web-caller-updated failing, and a note that the check's regex could never match." width="420">
+  <img src="images/robot-shop-pass.svg" alt="Plan graph of the robot-shop run that passed: 12 of 12 checks on attempt 1, $0.50 in all. Context, then callers of payment (web, load, load-gen). The first contract draft had no check for web or load-gen and was sent back. The second draft had 12 checks covering all 3 callers ($0.34 for both drafts). The baseline passed 6 of 12 before any work, as expected. Attempt 1 edited payment, web and load-gen and added a route test ($0.16), verification passed 12 of 12, and the change was committed on a sarathi branch." width="300">
 </p>
 
 ## Delivery
 
 When all blocking checks pass, Sarathi creates `sarathi/<run>`, commits every
-non-ignored change in the working tree (except `.sarathi/`), and leaves your
+non-ignored change in the working tree (except `.sarathi/`, `__pycache__`,
+`.pytest_cache`, `.ruff_cache`, `node_modules` and `*.pyc`), and leaves your
 checkout on that branch. With `--pr` it pushes and opens a **draft** pull
 request. `--no-deliver` leaves the changes uncommitted. Sarathi never merges.
 

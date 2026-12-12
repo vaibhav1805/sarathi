@@ -27,12 +27,16 @@ python examples/demo.py
 
 The demo copies `examples/sample-repo`, a tiny slugify library whose slugs drop
 accented letters, into a temporary folder. A scripted model plays both the
-contract writer and the worker, so nothing is billed. What happens:
+contract writer and the worker, so nothing is billed (the `$0.05` it prints is
+the scripted model's fake figure). The first line, `explore: 0 items`, is the
+discovery agent finding nothing to look at in the temporary folder. What
+happens:
 
 1. Sarathi derives a contract: the existing tests still pass, a regression test
    for accents exists, `'Crème Brûlée'` becomes `'creme-brulee'`, the whole suite
    passes, and `tests/test_slugify.py` must not be edited.
-2. The baseline run fails, as it should before any work.
+2. Sarathi runs the checks once before any work. They fail, as they should; the
+   plan graph marks that step `done` because it ran.
 3. The worker stops after a half fix. The Stop hook runs the checks and sends it
    back: `worker sent back: accents-fixed, full-suite`.
 4. The second stop passes, and Sarathi commits on `sarathi/<run>`.
@@ -70,17 +74,21 @@ sarathi run "slugs break for accented titles, fix it" --budget 2
 
 What you will see:
 
-1. The contract, then `Run the worker against this contract? [y/N]`. This is the
-   only time Sarathi waits for you. Without a terminal, `run` refuses to start
-   unless you pass `--yes`.
-2. The run, attempt by attempt, until the checks pass, the run is `stuck`, the
+1. Before the contract, the discovery agent looks around read-only (your MCP
+   servers, local tools such as `git`, `gh` or `kubectl`) and the review council
+   may check the draft. `--no-explore` and `--council off` skip them.
+2. The contract, then `Run the worker against this contract? [y/N]`. Without a
+   terminal, `run` refuses to start unless you pass `--yes`. Sarathi asks again
+   only if a reviewer wants to change a check that keeps failing.
+3. The run, attempt by attempt, until the checks pass, the run is `stuck`, the
    attempts (`--max-attempts`, default 3) or the budget (`--budget`, default $5)
    run out.
-3. The plan graph, and the branch `sarathi/<run>` with one commit. Your checkout
+4. The plan graph, and the branch `sarathi/<run>` with one commit. Your checkout
    is left on that branch. Add `--pr` to push it and open a **draft** pull
    request; Sarathi never merges.
 
-The exit code is 0 only when the run is `done`.
+The exit code is 0 only when the run is `done`. To throw a run away:
+`git checkout - && git branch -D sarathi/<run>`.
 
 To start from a ticket instead, pass it with `--issue`:
 
@@ -89,6 +97,10 @@ sarathi discover --issue acme/shop#42          # what Sarathi finds for it, no m
 sarathi run --issue https://github.com/acme/shop/issues/42 --budget 2
 sarathi run --issue SHOP-123                    # Jira: set JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN
 ```
+
+No tracker handy? `sarathi discover --issue examples/issues/robot-shop-pay-to-checkout.json`
+shows the JSON format an exported issue uses. Ticket input has tests with
+scripted models only so far.
 
 ## Set up a folder of repos
 
@@ -123,7 +135,8 @@ The demos use their own temporary database, so their runs don't show up here.
 To read and edit the contract before any code changes, split the run:
 
 ```bash
-sarathi contract "slugs break for accented titles, fix it" --out contract.json
+sarathi contract "slugs break for accented titles, fix it" --out contract.json \
+  --no-explore --council off            # cheapest look; `contract` has no budget cap
 # read contract.json, tighten a check, protect another test
 sarathi run "slugs break for accented titles, fix it" --contract contract.json
 ```

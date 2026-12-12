@@ -15,7 +15,7 @@ Sarathi takes those jobs so one prompt is enough.
 | Baseline | Checks run before work; if all blocking checks already pass, Sarathi warns that the contract proves nothing. | `commander.py` |
 | Worker | Claude Code via the Agent SDK, `acceptEdits`, inside the repo, with the run's remaining budget as `max_budget_usd`. | `backends.py` |
 | Stop hook | Runs the deterministic checks when the worker tries to stop and sends it back with the failing lines, up to a limit. | `hooks.py` |
-| Guard hook | Denies file-tool edits outside the repo or to protected paths, and shell commands matching push, merge, sudo and hard resets. Pattern-based: a guard rail, not a sandbox. | `hooks.py`, `policy.py` |
+| Guard hook | Denies file-tool edits outside the repo or to protected paths, and shell commands matching `git push`, `gh pr merge`/`create`, sudo and hard resets. Single protected functions (`path::name`) are checked after each attempt instead. Pattern-based: a guard rail, not a sandbox. | `hooks.py`, `policy.py` |
 | Verifier | Runs checks in a subprocess with model credentials stripped, a command deny list and timeouts. Review questions go to a fresh read-only model; they are advisory by default, never run in the Stop hook, and can never be the only blocking check. | `verifier.py` |
 | Replan | A failed attempt becomes a fresh session whose brief carries the failing checks and the last summary. | `commander.py` |
 | Plan graph | Nodes, edges, costs and a progress log in one SQLite file, behind a small interface. | `store.py` |
@@ -137,9 +137,8 @@ src/sarathi/
 1. **Learned habits.** Per task, pick which sources of the developer's habits to
    use (repo conventions, past corrections, a rules file, review feedback),
    record the choice in the plan, and confirm new habits before they become rules.
-2. **Review council.** Several fresh reviewers, one lens each, at two gates: plan
-   review and pre-PR. Objections trigger a replan; deterministic checks still
-   decide done.
+2. **Real-model runs of the new parts.** Ticket input, the discovery agent, the
+   review council and check refinement have tests with scripted models only.
 3. **Richer plan graph.** Subagents as nodes with their own checks, and
    replanning that edits the graph instead of restarting the attempt.
 4. **Stronger caller checks.** Contract templates per edge kind (HTTP route,

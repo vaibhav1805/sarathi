@@ -4,8 +4,10 @@
 
 ## Is it really autonomous?
 
-After one approval, yes. You write a prompt and approve the contract; from then
-on Sarathi asks nothing more of you. It drives Claude Code, checks the
+After one approval, yes. You write a prompt (or point it at a ticket) and approve
+the contract; from then on Sarathi asks nothing more of you, with one exception:
+if a reviewer proposes changing a check that keeps failing, it asks before
+using it. It drives Claude Code, checks the
 result, sends the agent back, replans, and delivers or stops on its own.
 `--yes` skips the approval too, for unattended runs. We recommend keeping it:
 approval is where a vague prompt gets corrected, and it costs you one read.
@@ -36,7 +38,10 @@ merge.
 ## What runs on my machine?
 
 Claude Code (with edits accepted inside the repo), the contract's checks (shell
-commands a model wrote, run with `shell=True`), and git. Run Sarathi in a
+commands a model wrote, run with `shell=True`), git, and the discovery agent's
+read-only lookups with your local tools (`kubectl`, `gh`, `aws` and others on an
+allowlist) and the MCP servers you already set up. `--no-explore` turns the
+lookups off. Run Sarathi in a
 disposable container with only the repo mounted, start from a clean checkout,
 and keep unrelated credentials out of the environment. See
 [SECURITY.md](../SECURITY.md).
@@ -85,5 +90,7 @@ an example.
 ## What does a run cost?
 
 The model's tokens, nothing else. Real runs so far: $0.27 for a small bug fix,
-$0.19 for a cross-service contract, $0.80 for a failed three-attempt run. See
-[evidence](evidence.md). `--budget` caps it (default $5).
+$0.50 for the robot-shop rename that passed on its first attempt, and $2.15 over
+all four robot-shop runs, failures included. See [evidence](evidence.md). Those
+runs had no discovery agent or review council, which are now on by default and
+add model calls. `--budget` caps the whole run (default $5).
