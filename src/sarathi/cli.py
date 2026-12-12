@@ -94,6 +94,16 @@ def _context_cfg(args: argparse.Namespace) -> dict:
         "mcp_configs": args.mcp_config or [],
         "explore_budget_usd": args.explore_budget,
         "relevance": not args.no_relevance,
+        "loop": args.loop,
+        "research": args.research,
+        "design": args.design,
+        "security": args.security,
+        "research_web": args.research_web,
+        "research_budget_usd": args.research_budget,
+        "design_budget_usd": args.design_budget,
+        "security_budget_usd": args.security_budget,
+        "security_rounds": args.security_rounds,
+        "scanners": not args.no_scanners,
     }
 
 
@@ -132,9 +142,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     print(store.render(out.run_id))
     for w in out.warnings:
         print(f"warning: {w}")
+    if out.answer:
+        print(f"\nanswer:\n{out.answer}")
+    for n in out.security_notes:
+        print(f"security note [{n.get('level', 'low')}]: {n.get('issue', '')} ({n.get('evidence', '')})")
     if out.delivery:
         print(f"delivery: {out.delivery.note}" + (f" {out.delivery.pr_url}" if out.delivery.pr_url else ""))
-    return 0 if out.status == "done" else 1
+    return 0 if out.status in ("done", "answered") else 1
 
 
 def _run_job(args: argparse.Namespace) -> int:
@@ -190,12 +204,13 @@ def _run_job(args: argparse.Namespace) -> int:
         job.run_id = out.run_id
         job.cost_usd = out.cost_usd
         job.warnings = list(out.warnings)
+        job.answer = out.answer or ""
         if out.delivery:
             job.delivery, job.pr_url = out.delivery.note, out.delivery.pr_url or ""
         if job.status not in ("rejected", "expired"):
             job.status = out.status
         job.save()
-        return 0 if out.status == "done" else 1
+        return 0 if out.status in ("done", "answered") else 1
     except BaseException as exc:  # record why, whatever it was, then re-raise
         job.status, job.error = "failed", f"{type(exc).__name__}: {exc}"
         job.save()
@@ -218,6 +233,10 @@ def cmd_contract(args: argparse.Namespace) -> int:
     )
     for w in out.warnings:
         print(f"warning: {w}", file=sys.stderr)
+    if out.status == "answered":  # a question: the research stage answered it, no contract needed
+        print(out.answer)
+        print(f"\n(cost ${out.cost_usd:.4f})", file=sys.stderr)
+        return 0
     if out.contract is None or out.status == "council_blocked":  # council_blocked: see the warnings
         return 1
     if args.out:
@@ -449,6 +468,35 @@ def main(argv: list[str] | None = None) -> int:
         )
         sp.add_argument("--explore-budget", type=float, default=0.5, help="cost cap for the discovery agent in USD (default 0.5)")
         sp.add_argument("--no-relevance", action="store_true", help="keep everything discovery found (no relevance review)")
+        loop_flags(sp)
+
+    def loop_flags(sp: argparse.ArgumentParser) -> None:
+        modes = ["auto", "off", "always"]
+        sp.add_argument(
+            "--loop",
+            choices=["auto", "rules", "full"],
+            default="auto",
+            help="how the run picks its stages: auto (a small model call, rules if it fails), rules (free), full (every stage)",
+        )
+        sp.add_argument("--research", choices=modes, default="auto", help="research stage: requirements or an answer")
+        sp.add_argument("--design", choices=modes, default="auto", help="design stage: how this repo should make the change")
+        sp.add_argument(
+            "--security",
+            choices=modes,
+            default="auto",
+            help="security review of the change; part of the floor for code changes, off only by your choice",
+        )
+        sp.add_argument("--research-web", action="store_true", help="let the research stage search the web (off by default)")
+        sp.add_argument("--research-budget", type=float, default=0.30, help="cost cap for the research stage in USD")
+        sp.add_argument("--design-budget", type=float, default=0.30, help="cost cap for the design stage in USD")
+        sp.add_argument("--security-budget", type=float, default=0.25, help="cost cap per security review round in USD")
+        sp.add_argument(
+            "--security-rounds",
+            type=int,
+            default=2,
+            help="times high or critical findings may send the work back before the run stops as stuck (default 2)",
+        )
+        sp.add_argument("--no-scanners", action="store_true", help="don't run bandit, gitleaks or semgrep even when installed")
 
     issue_help = (
         "work on a ticket: a GitHub issue URL or owner/repo#N, a Jira key (needs JIRA_BASE_URL, JIRA_EMAIL, "

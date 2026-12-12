@@ -71,7 +71,7 @@ def update_readme(repo: Path, _turn: int) -> None:
     (repo / "README.md").write_text("Call new_name() to get one.\n")
 
 
-def _run(repo, tmp_path, answers, steps=(rename,), contract=None, size="auto", fb=None, **cfg):
+def _run(repo, tmp_path, answers, steps=(rename,), contract=None, size="1", fb=None, **cfg):
     fb = fb or FakeBackend(CONTRACT, steps=list(steps))
     fc = FakeCouncil(answers)
     store = Store(tmp_path / "state.db")
@@ -148,7 +148,7 @@ def test_merge_keeps_every_existing_check():
 
 def test_schema_and_lenses():
     assert COUNCIL_SCHEMA["required"] == ["verdict", "reason", "findings", "add_checks"]
-    assert set(LENSES) == set(ORDER)
+    assert set(LENSES) == {*ORDER, "security"}  # the security seat is the loop's own stage
     assert reviewed_by_council({"criteria": [{"id": "council-tests-a"}]}) and not reviewed_by_council(CONTRACT)
 
 
@@ -181,7 +181,7 @@ def test_plan_gate_adds_a_check_the_worker_then_has_to_meet(repo, tmp_path):
     assert "council-scope-readme-updated" in stops[0]  # without the council the first stop would have passed
     kinds = [n.kind for n in store.nodes(out.run_id)]
     assert kinds.index("council") < kinds.index("verify")  # baseline comes after the plan gate
-    assert [a["key"] for a in fc.asked] == ["plan:scope", "change:scope"]
+    assert [a["key"] for a in fc.asked] == ["plan:scope", "change:scope", "change:security"]
 
 
 def test_plan_objection_sends_the_contract_back_once(repo, tmp_path):
@@ -222,7 +222,7 @@ def test_a_contract_the_council_already_reviewed_skips_the_plan_gate(repo, tmp_p
     given = {**CONTRACT, "criteria": [*CONTRACT["criteria"], {"id": "council-tests-a", "description": "d",
              "kind": "command", "run": "true", "blocking": True}]}  # fmt: skip
     out, _, fc, _ = _run(repo, tmp_path, {"plan:scope": [obj("never asked")]}, contract=given)
-    assert out.status == "done" and [a["key"] for a in fc.asked] == ["change:scope"]
+    assert out.status == "done" and [a["key"] for a in fc.asked] == ["change:scope", "change:security"]
 
 
 # --------------------------------------------------------------------------- change gate

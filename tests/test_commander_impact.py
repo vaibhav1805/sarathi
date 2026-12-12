@@ -75,7 +75,7 @@ def test_narrow_contract_is_sent_back_then_accepted(minishop, minishop_graph, tm
     assert "web-calls-new-route" in stops[0]["message"] and "loadgen-calls-new-route" in stops[0]["message"]
     assert "route" not in stops[0]["message"].replace("calls-new-route", "")
     kinds = [n.kind for n in store.nodes(out.run_id)]
-    assert kinds[:3] == ["context", "impact", "contract"]
+    assert kinds[:4] == ["context", "loop", "impact", "contract"]
 
 
 def test_contract_that_never_covers_callers_is_rejected(minishop, minishop_graph, tmp_path):
@@ -174,7 +174,7 @@ def test_given_contract_skips_derivation(minishop, minishop_graph, tmp_path):
     assert "derive" not in fb.calls
     ids = [c.id for c in out.contract.criteria]
     assert ids.count("keep-health") == 1 and ids.count("impact-scope") == 1  # re-added once, not duplicated
-    assert store.nodes(out.run_id)[2].title == "Check the given contract"
+    assert next(n for n in store.nodes(out.run_id) if n.kind == "contract").title == "Check the given contract"
 
 
 def test_given_contract_with_gaps_is_rejected(minishop, minishop_graph, tmp_path):

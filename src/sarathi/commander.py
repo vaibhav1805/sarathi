@@ -6,6 +6,12 @@
 
 Each step is a node in the run's plan graph (SQLite). Re-planning adds nodes,
 so the graph grows to show what actually happened.
+
+The loop shapes itself (stages.py): before any paid stage, a planner picks the
+fewest stages this request needs (discovery, research, design, reviewers), on
+top of a floor every code change keeps (contract, worker, Sarathi's own checks,
+a security review, a cost cap). Evidence found during the run adds stages, and
+the run records which stages changed its outcome.
 """
 
 from __future__ import annotations
@@ -15,7 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import checklint, discover, explore, impact, protect, refine, relevance
+from . import checklint, discover, explore, impact, protect, refine, relevance, scan, stages
 from . import council as council_mod
 from .backends import Backend, Hooks
 from .config import lag_text, workspace_lag
@@ -53,6 +59,18 @@ class RunConfig:
     explore_items: int = 12
     relevance: bool = True  # reviewers drop discovered items the request does not need
     relevance_threshold: float = 4.0  # dropped only when every reviewer scores an item below this (0-10)
+    # The self-shaping loop (stages.py).
+    loop: str = "auto"  # auto: model planner, rules when it fails | rules | full (every stage)
+    research: str = "auto"  # auto | off | always
+    design: str = "auto"
+    security: str = "auto"  # part of the floor for code changes; off only by a person's choice
+    research_budget_usd: float = 0.30
+    design_budget_usd: float = 0.30
+    security_budget_usd: float = 0.25  # per review round
+    security_rounds: int = 2  # high or critical findings send the work back at most this many times
+    research_web: bool = False  # let the research stage search the web
+    floor_cap_usd: float = 5.0  # the cap a code change gets when none was set
+    scanners: bool = True  # run bandit, gitleaks, semgrep on the change when already installed
 
 
 @dataclass
@@ -67,6 +85,10 @@ class Outcome:
     delivery: Delivery | None = None
     warnings: list[str] = field(default_factory=list)
     discovery: discover.Discovery | None = None  # what Sarathi found for a ticket
+    loop: stages.LoopPlan | None = None  # the stages this run chose, and why
+    answer: str = ""  # for a question (an analysis run): the answer
+    effects: list[stages.Effect] = field(default_factory=list)  # which stages changed the outcome
+    security_notes: list[dict[str, str]] = field(default_factory=list)  # medium and low findings, for the PR
 
 
 class _BackendReviewer:
@@ -100,12 +122,17 @@ class Commander:
         self.echo = echo or (lambda s: None)
         self.graph = graph
         self.run_id: str | None = None  # the current run, for callers that report on it while it runs
+        self._cap: float | None = self.cfg.budget_usd  # the run's cost cap (the floor sets one for code changes)
+        self._plan: stages.LoopPlan | None = None
+        self._fx: dict[str, dict] = {}  # stage -> {"changed": bool | None, "how": str}
+        self._security_blocks = 0
+        self._design_attempt = 0
 
     # -- helpers ------------------------------------------------------------
     def _remaining(self, run_id: str) -> float | None:
-        if self.cfg.budget_usd is None:
+        if self._cap is None:
             return None
-        return max(0.0, self.cfg.budget_usd - self.store.run(run_id)["cost_usd"])
+        return max(0.0, self._cap - self.store.run(run_id)["cost_usd"])
 
     def _over_budget(self, run_id: str) -> bool:
         rem = self._remaining(run_id)
@@ -113,6 +140,7 @@ class Commander:
 
     def _finish(self, out: Outcome, status: str) -> Outcome:
         out.status = status
+        self._record_effects(out)
         out.cost_usd = self.store.run(out.run_id)["cost_usd"]
         self.store.set_run(out.run_id, status=status)
         self.store.log(out.run_id, "run", f"finished: {status}")
@@ -130,13 +158,20 @@ class Commander:
         (for example by `sarathi contract`, so a person can read it before any code changes).
         It is still checked against the callers, and Sarathi's own checks are added again.
         With `ticket`, the ticket is the request (`prompt` adds extra instructions) and Sarathi
-        discovers the context it needs before deriving the contract."""
+        discovers the context it needs before deriving the contract.
+
+        A question that asks for no change (an analysis) ends with status "answered" and
+        `Outcome.answer`; nothing in the repo changes."""
         repo = Path(repo).resolve()
         if ticket is not None:
             prompt = ticket.as_prompt(prompt)
         given = contract
         run_id = self.run_id = self.store.create_run(prompt, str(repo), self.cfg.budget_usd)
         out = Outcome(run_id=run_id, status="running")
+        self._cap = self.cfg.budget_usd
+        self._plan = None
+        self._fx = {}
+        self._security_blocks = 0
         self.store.log(run_id, "run", "started", data={"prompt": prompt})
         if self._state_inside(repo):
             msg = (
@@ -167,11 +202,39 @@ class Commander:
 
         graph = self.graph or impact.graph_for(repo, ctx.crossdep_db, ctx.crossdep_bin)
         found: list[str] = []
-        if ticket is not None:
-            n_ctx, out.discovery = self._discover(run_id, n_ctx, repo, ticket, graph, ctx)
+        if ticket is not None:  # reading the ticket and the repo costs nothing, so it comes before the planner
+            n_ctx, out.discovery = self._ticket(run_id, n_ctx, repo, ticket, graph)
             found = [i.ref for i in out.discovery.of("service")]
-        elif self.cfg.explore and given is None:
+            ctx.gaps = list(out.discovery.gaps)
+
+        # 0. Plan the loop: the fewest stages this request needs (stages.py) --
+        named = impact.services_named(prompt, graph.services(), repo.name) or found if graph is not None else []
+        pre = impact.callers_of(graph, repo, named, self.cfg.impact_depth) if graph is not None and named else []
+        sig = stages.Signals(
+            prompt=prompt,
+            ticket=ticket is not None,
+            gaps=len(ctx.gaps),
+            services=list(named),
+            callers=len(pre),
+            given_contract=given is not None,
+            explore_available=self.cfg.explore,
+        )
+        n_ctx = self._plan_loop(out, run_id, n_ctx, sig)
+        plan = self._plan
+        assert plan is not None
+
+        if ticket is not None:
+            n_ctx = self._ticket_context(run_id, n_ctx, repo, ticket, out.discovery, ctx, plan.has("explore"))
+        elif plan.has("explore"):
             n_ctx, out.discovery = self._explore_prompt(run_id, n_ctx, repo, prompt, ctx)
+            if out.discovery is None:
+                self._fx["explore"] = {"changed": False, "how": "nothing set up beyond the repo to explore", "ran": False}
+            else:
+                self._fx["explore"] = {
+                    "changed": bool(out.discovery.items),
+                    "how": f"{len(out.discovery.items)} item(s) kept for "
+                    + ("the answer" if plan.kind == "analysis" else "the contract"),
+                }
         if graph is not None:
             n_imp0 = self.store.add_node(run_id, "impact", "Find callers of the services the request names", after=n_ctx)
             named = impact.services_named(prompt, graph.services(), repo.resolve().name) or found
@@ -184,6 +247,17 @@ class Commander:
                 {"services": named, "callers": [c.edge for c in pre], "set_aside": [a.edge for a in aside]},
             )
             n_ctx = n_imp0
+            if pre and not sig.callers and plan.kind == "change":
+                n_ctx = self._escalate_seat(
+                    run_id, n_ctx, "impact", f"discovery found {len(pre)} caller(s) of the services this touches", "discovery"
+                )
+
+        if plan.has("research"):
+            n_ctx = self._stage(out, run_id, n_ctx, "research", prompt, ctx)
+        if plan.kind == "analysis":
+            return self._answered(out, run_id, n_ctx)
+        if plan.has("design"):
+            n_ctx = self._stage(out, run_id, n_ctx, "design", prompt, ctx)
 
         # 1. Goal contract ---------------------------------------------------
         n_con = self.store.add_node(
@@ -212,11 +286,12 @@ class Commander:
             out.warnings.append(str(exc))
             return self._finish(out, "failed")
         out.warnings += self._add_auto_checks(contract, repo, graph is not None)
-        # --- review council, plan gate (council.py) ---
+        # --- review council, plan gate (council.py); the seats come from the loop plan ---
         n_plan = n_con
-        if self.council is not None:
+        lenses = self._seats(run_id, n_con, council_mod.PLAN, contract)
+        if lenses:
             contract, callers, n_plan, stop = self._council_plan(
-                out, run_id, prompt, ctx, graph, repo, contract, callers, given, n_con
+                out, run_id, prompt, ctx, graph, repo, contract, callers, given, n_con, lenses
             )
             if stop:
                 out.contract = contract
@@ -225,10 +300,18 @@ class Commander:
         out.contract = contract
         self.store.set_run(run_id, contract_json=contract.to_json())
         self.store.set_node(n_con, "done", {**contract.to_dict(), "callers": [c.edge for c in callers]})
+        self.echo(plan.render())
         self.echo(contract.render())
 
         if self.approve is not None and not self.approve(contract):
             return self._finish(out, "cancelled")
+
+        if self._cap is None:  # the floor: no code change runs without a cost cap
+            self._cap = self.cfg.floor_cap_usd
+            msg = f"no cost cap was set; this code change is capped at ${self._cap:.2f}"
+            out.warnings.append(msg)
+            self.store.log(run_id, "warning", msg, n_plan)
+            self.echo("warning: " + msg)
 
         verifier = Verifier(
             repo,
@@ -250,7 +333,7 @@ class Commander:
 
         # 3. Implement / verify / re-plan ------------------------------------
         guard = make_guard_hook(repo, contract.protected_paths)
-        brief = self._brief(contract, None)
+        brief = self._brief(contract, None, design=ctx.design)
         prev = n_base
         report: Report | None = None
         last_failing: list[str] | None = None
@@ -285,13 +368,15 @@ class Commander:
             report = verifier.verify(contract)
             self.store.set_node(n_ver, "done" if report.passed else "failed", report.to_dict())
             self.echo(f"attempt {attempt}:\n{report.summary()}")
-            if report.passed and self.council is not None:  # --- review council, change gate (council.py) ---
-                contract, report, n_ver, stop = self._council_change(
+            if not report.passed:
+                self._fx["verify"] = {"changed": True, "how": "sent the work back at least once"}
+            if report.passed:
+                contract, report, n_ver, stop_status = self._gates(
                     out, run_id, repo, verifier, contract, report, n_ver, attempt, before
                 )
-                if stop:
+                if stop_status:
                     out.report = report
-                    return self._finish(out, stop)
+                    return self._finish(out, stop_status)
             if report.passed:
                 return self._done(out, run_id, repo, contract, report, n_ver)
             if res.error and "budget" in res.error:
@@ -303,13 +388,13 @@ class Commander:
                 contract, report, n_ver = self._refine(
                     out, run_id, repo, verifier, contract, report, n_ver, attempt, refine.run_added(repo, before)
                 )
-                if report.passed and self.council is not None:  # --- review council, change gate (council.py) ---
-                    contract, report, n_ver, stop = self._council_change(
+                if report.passed:
+                    contract, report, n_ver, stop_status = self._gates(
                         out, run_id, repo, verifier, contract, report, n_ver, attempt, before
                     )
-                    if stop:
+                    if stop_status:
                         out.report = report
-                        return self._finish(out, stop)
+                        return self._finish(out, stop_status)
                 if report.passed:
                     return self._done(out, run_id, repo, contract, report, n_ver)
                 failing = sorted(f.id for f in report.failures)
@@ -327,8 +412,11 @@ class Commander:
                 return self._finish(out, "stuck")
             last_failing = failing
             if attempt < self.cfg.max_attempts:
+                # a failed attempt is evidence the change needed more thought: add the design stage once
+                if not plan.has("design") and not self._over_budget(run_id) and not self._only_reviewer_failures(report):
+                    n_ver = self._design_after_failure(out, run_id, n_ver, prompt, ctx, report, attempt)
                 n_rep = self.store.add_node(run_id, "replan", "Re-plan from the failing checks", after=n_ver, attempt=attempt)
-                brief = self._brief(contract, report, res.summary)
+                brief = self._brief(contract, report, res.summary, design=ctx.design)
                 self.store.set_node(n_rep, "done", {"failures": [f.id for f in report.failures]})
                 self.store.log(
                     run_id,
@@ -340,22 +428,384 @@ class Commander:
         out.report = report
         return self._finish(out, "failed")
 
-    def _discover(self, run_id: str, after: str, repo: Path, ticket: Ticket, graph, ctx) -> tuple[str, discover.Discovery]:
-        """Record the ticket and what discovery found on the plan graph; hand both to derivation."""
+    # -- the self-shaping loop (stages.py) -------------------------------------
+    def _plan_loop(self, out: Outcome, run_id: str, after: str, sig: stages.Signals) -> str:
+        """Pick the stages; record each choice and its reason on the plan graph."""
+        n = self.store.add_node(run_id, "loop", "Pick the stages this request needs", after=after)
+        mode = self.cfg.loop
+        plan: stages.LoopPlan | None = None
+        note = ""
+        if mode == "full":
+            plan = stages.full_plan(sig)
+        elif mode == "auto" and hasattr(self.backend, "plan_loop"):
+            try:
+                answer, cost = self.backend.plan_loop(sig.render())
+                self.store.add_cost(run_id, n, cost)
+                plan = stages.from_model(answer, sig)
+                if plan is not None:
+                    plan.planner_cost = cost
+                else:
+                    note = "the model planner's answer was not usable; the rules planned this run"
+            except Exception as exc:  # no model planner, or it failed: the rules plan
+                note = f"model planner unavailable ({str(exc)[:120]}); the rules planned this run" if mode == "auto" else ""
+        if plan is None:
+            plan = stages.rules_plan(sig)
+            if note and "fake planner" not in note:
+                plan.planner_note = note
+        size = self.council.size if self.council is not None else "off"
+        plan, warns = stages.finish(
+            plan,
+            sig,
+            {"explore": "auto", "research": self.cfg.research, "design": self.cfg.design, "security": self.cfg.security},
+            size,
+        )
+        self._plan = out.loop = plan
+        for w in warns:
+            out.warnings.append(w)
+            self.store.log(run_id, "warning", w, n)
+            self.echo("warning: " + w)
+        self.store.set_node(n, "done", plan.to_dict())
+        self.store.log(run_id, "loop", plan.render(), n, plan.to_dict())
+        self.echo(plan.render())
+        return n
+
+    def _escalate(self, run_id: str, after: str, what: str, reason: str, at: str) -> str:
+        n = self.store.add_node(run_id, "loop", f"Add {what}: {reason}", after=after)
+        self.store.set_node(n, "done", {"added": what, "reason": reason, "at": at})
+        self.store.log(run_id, "loop", f"added {what} at {at}: {reason}", n)
+        self.echo(f"loop: added {what} ({reason})")
+        return n
+
+    def _escalate_seat(self, run_id: str, after: str, lens: str, reason: str, at: str) -> str:
+        """Evidence found mid-run adds a reviewer seat (and its gate) unless the council is off."""
+        plan = self._plan
+        if plan is None or self.council is None or self.council.size != "auto":
+            return after
+        added = []
+        for gate, stage in (("plan", "plan_council"), ("change", "change_council")):
+            if lens == "security" and gate == "change":
+                continue  # the security stage already reviews every change
+            if plan.add_seat(gate, lens):
+                added.append(f"{lens} seat at the {gate} gate")
+            plan.add(stage, f"added: {reason}", "escalation", at)
+        return self._escalate(run_id, after, ", ".join(added), reason, at) if added else after
+
+    def _seats(self, run_id: str, after: str, gate: str, contract: GoalContract, changed: int = 0) -> list[str]:
+        """The council seats for a gate: what the planner chose, plus what the contract's risk shows."""
+        plan = self._plan
+        if self.council is None or plan is None or plan.kind != "change":
+            return []
+        stage = "plan_council" if gate == council_mod.PLAN else "change_council"
+        if self.council.size != "auto":  # --council N: the risk-sized default picks N seats
+            return council_mod.seats_for(self.council.size, contract, changed) if plan.has(stage) else []
+        planned = list(plan.plan_seats if gate == council_mod.PLAN else plan.change_seats) if plan.has(stage) else []
+        risk = council_mod.seats_for("auto", contract, changed)
+        risk = risk if len(risk) > 1 else []  # one seat is the default for any change, not a risk signal
+        extra = [r for r in risk if r not in planned]
+        if extra:
+            why = self._risk_reason(contract, changed)
+            for r in extra:
+                plan.add_seat("plan" if gate == council_mod.PLAN else "change", r)
+            plan.add(stage, f"added: {why}", "escalation", f"the {gate} gate")
+            self._escalate(run_id, after, f"{', '.join(extra)} seat(s) at the {gate} gate", why, f"the {gate} gate")
+        return planned + extra
+
+    @staticmethod
+    def _risk_reason(contract: GoalContract, changed: int) -> str:
+        if contract.services or contract.waivers or any(c.protects for c in contract.criteria):
+            return "the contract changes services that others call"
+        if changed > 5:
+            return f"the change touches {changed} files"
+        if contract.protected_paths:
+            return "the contract protects existing code"
+        return f"the contract has {len(contract.criteria)} checks"
+
+    def _stage(self, out: Outcome, run_id: str, after: str, stage: str, prompt: str, ctx, extra: str = "", at: str = "") -> str:
+        """Run the research or design stage (read-only) and hand its result to the contract and the worker."""
+        budget = self.cfg.research_budget_usd if stage == "research" else self.cfg.design_budget_usd
+        rem = self._remaining(run_id)
+        if rem is not None:
+            budget = min(budget, rem)
+        title = stages.STAGES[stage] + (f" ({at})" if at else "")
+        n = self.store.add_node(run_id, stage, title, after=after)
+        self.store.set_node(n, "running")
+        if not hasattr(self.backend, "stage_agent"):
+            self.store.set_node(n, "skipped", {"reason": "this backend has no stage agent"})
+            return n
+        ask = "\n\n".join(
+            p
+            for p in (
+                f"Request: {prompt}",
+                ctx.research if stage == "design" else "",
+                extra,
+                "Repo facts:\n" + ctx.render(),
+            )
+            if p
+        )
+        try:
+            answer, cost, error = self.backend.stage_agent(
+                stage, ask, ctx, budget, web=self.cfg.research_web and stage == "research"
+            )
+        except Exception as exc:  # a stage that cannot answer must not stop the run; the floor still holds
+            answer, cost, error = {}, 0.0, str(exc)[:300]
+        self.store.add_cost(run_id, n, cost)
+        if error or not answer:
+            msg = f"the {stage} stage gave no answer: {error or 'empty answer'}"
+            out.warnings.append(msg)
+            self.store.set_node(n, "failed", {"error": error or "empty answer"})
+            self.store.log(run_id, "warning", msg, n)
+            self.echo("warning: " + msg)
+            self._fx[stage] = {"changed": None, "how": "gave no answer"}
+            return n
+        if stage == "research":
+            open_q = [str(q) for q in answer.get("open_questions") or [] if str(q).strip()]
+            reqs = [str(r) for r in answer.get("requirements") or [] if str(r).strip()]
+            ctx.research = stages.render_research(answer)
+            ctx.gaps = [*ctx.gaps, *open_q]
+            out.answer = str(answer.get("answer", "")).strip()
+            changed = bool(out.answer or reqs or open_q)
+            how = (
+                "answered the question"
+                if out.answer
+                else f"{len(reqs)} requirement(s) and {len(open_q)} open point(s) went into the contract"
+            )
+        else:
+            ctx.design = stages.render_design(answer)
+            d = answer.get("decision")
+            if isinstance(d, dict) and d.get("question"):
+                ctx.gaps = [*ctx.gaps, f"{d['question']} (the design stage chose: {d.get('chosen')}; {d.get('why')})"]
+                msg = f"design decision to check at the plan gate: {d['question']} Chosen: {d.get('chosen')}."
+                out.warnings.append(msg)
+                self.store.log(run_id, "warning", msg, n)
+                self.echo(msg)
+            changed = None  # what the contract and worker would have done without it is not measured yet
+            how = "fed the contract and the worker" + (f" ({at})" if at else "")
+        self._fx[stage] = {"changed": changed, "how": how}
+        self.store.set_node(n, "done", answer)
+        if not (stage == "research" and out.answer):  # an answer is shown once, when the run ends
+            self.echo((ctx.research if stage == "research" else ctx.design) or f"{stage}: done")
+        return n
+
+    def _design_after_failure(self, out, run_id: str, after: str, prompt: str, ctx, report: Report, attempt: int) -> str:
+        """Escalation: an attempt failed and the plan had no design stage; work one out before trying again."""
+        plan = self._plan
+        if (
+            plan is None
+            or self.cfg.design == "off"
+            or not plan.add("design", f"attempt {attempt} failed", "escalation", f"attempt {attempt}")
+        ):
+            return after
+        n = self._escalate(run_id, after, "the design stage", f"attempt {attempt} failed its checks", f"attempt {attempt}")
+        failures = "Attempt {} failed these checks:\n{}".format(attempt, "\n".join(r.line() for r in report.failures))
+        n = self._stage(out, run_id, n, "design", prompt, ctx, extra=failures, at=f"after attempt {attempt}")
+        if ctx.design:
+            self._design_attempt = attempt
+        return n
+
+    @staticmethod
+    def _only_reviewer_failures(report: Report) -> bool:
+        """Failures that only reviewers raised are fixed by the worker, not by a new design."""
+        return bool(report.failures) and all(f.id.startswith("council-") for f in report.failures)
+
+    def _answered(self, out: Outcome, run_id: str, after: str) -> Outcome:
+        """An analysis run ends after research: an answer, no change."""
+        if not out.answer:
+            msg = "this request asks a question, and no answer came back" + (
+                " (the research stage is off)" if self.cfg.research == "off" else ""
+            )
+            out.warnings.append(msg)
+            self.store.log(run_id, "warning", msg, after)
+            return self._finish(out, "failed")
+        n = self.store.add_node(run_id, "answer", "Answer the question", after=after)
+        self.store.set_node(n, "done", {"answer": out.answer})
+        self.echo(f"answer:\n{out.answer}")
+        return self._finish(out, "answered")
+
+    def _record_effects(self, out: Outcome) -> None:
+        """Which stages changed this run's outcome. Recorded only; nothing learns from it yet."""
+        plan = self._plan
+        if plan is None or self.run_id is None:
+            return
+        effects = []
+        costs: dict[str, float] = {}
+        for node in self.store.nodes(out.run_id):
+            key = None if node.kind in ("council", "relevance") else node.kind
+            if node.kind == "council":
+                key = "plan_council" if "plan" in node.title else "change_council"
+            if key:
+                costs[key] = costs.get(key, 0.0) + (node.cost_usd or 0.0)
+        for stage in stages.ORDER:
+            if stage in ("contract", "work"):
+                continue
+            ran = stage in costs or stage in self._fx
+            if not plan.has(stage) and not ran:
+                continue
+            fx = self._fx.get(stage)
+            if fx is None:
+                fx = {"changed": None, "how": "did not run" if not ran else "no effect recorded"}
+                if stage == "verify" and ran:
+                    fx = self._verify_effect(out.run_id)
+            ran = fx.get("ran", ran)
+            effects.append(stages.Effect(stage, ran, round(costs.get(stage, 0.0), 6), fx["changed"], fx["how"]))
+        out.effects = effects
+        n = self.store.add_node(out.run_id, "loop", "Record which stages changed the outcome")
+        self.store.set_node(n, "done", {"effects": [e.__dict__ for e in effects], "status": out.status})
+        if effects:
+            self.echo("stage effects:\n" + "\n".join("  " + e.line() for e in effects))
+
+    def _verify_effect(self, run_id: str) -> dict:
+        """Verification changed the outcome when it sent the worker back, mid-attempt or between attempts."""
+        sent_back = sum(1 for e in self.store.events(run_id) if e["kind"] == "stop-check" and "sent back" in e["message"])
+        failed = sum(
+            1
+            for n in self.store.nodes(run_id)
+            if n.kind == "verify" and n.status == "failed" and n.title == "Independent verification"
+        )
+        if sent_back or failed:
+            return {"changed": True, "how": f"sent the worker back {sent_back + failed} time(s) on failing checks"}
+        return {"changed": False, "how": "every check passed the first time"}
+
+    # -- review gates once every check passes ------------------------------------
+    def _gates(self, out, run_id, repo, verifier, contract, report, n_ver, attempt, before):
+        """The change council (when the plan has one), then the security stage (the floor)."""
+        changed = council_mod.changed_files(repo, refine.run_added(repo, before))
+        lenses = self._seats(run_id, n_ver, council_mod.CHANGE, contract, changed)
+        if lenses:
+            contract, report, n_ver, stop = self._council_change(
+                out, run_id, repo, verifier, contract, report, n_ver, attempt, before, lenses
+            )
+            if stop or not report.passed:
+                return contract, report, n_ver, stop
+        if self._plan is not None and self._plan.has("security"):
+            return self._security(out, run_id, repo, verifier, contract, report, n_ver, attempt, before)
+        return contract, report, n_ver, None
+
+    def _security(self, out, run_id, repo: Path, verifier, contract, report, after: str, attempt: int, before):
+        """The security stage: one reviewer on the finished change, with local scanners' output when installed.
+
+        Critical and high findings send the work back (at most `security_rounds` times); medium and
+        low findings go into the pull request description."""
+        reviewer = self.council.backend if self.council is not None else self.backend
+        if not hasattr(reviewer, "council_review"):
+            msg = "no reviewer could run the security review on this backend; the change was not reviewed for security"
+            out.warnings.append(msg)
+            self.store.log(run_id, "warning", msg, after)
+            self._fx["security"] = {"changed": None, "how": "could not run"}
+            return contract, report, after, None
+        if self._over_budget(run_id):
+            msg = "the budget ran out before the security review; nothing was delivered"
+            out.warnings.append(msg)
+            self.store.log(run_id, "warning", msg, after)
+            return contract, report, after, "over_budget"
+        added = refine.run_added(repo, before)
+        files = self._changed_list(repo, added)
+        n = self.store.add_node(run_id, "security", "Security review of the change", after=after, attempt=attempt)
+        self.store.set_node(n, "running")
+        found = scan.scan(repo, files) if self.cfg.scanners else scan.ScanResult([], [], [])
+        budget = self.cfg.security_budget_usd
+        rem = self._remaining(run_id)
+        if rem is not None:
+            budget = min(budget, rem)
+        facts = "\n\n".join(
+            p
+            for p in (
+                found.render(),
+                "Scanner output can be wrong; judge each finding against the code." if found.findings else "",
+            )
+            if p
+        )
+        v = council_mod.Council(reviewer, size="auto").review(
+            council_mod.CHANGE,
+            contract,
+            repo,
+            facts=facts,
+            change=refine.change_text(repo, added),
+            report=report,
+            changed_files=len(files),
+            lenses=["security"],
+            budget_usd=budget,
+        )
+        self.store.add_cost(run_id, n, v.cost_usd)
+        notes = council_mod.security_notes(v)
+        seen = {(x.get("issue"), x.get("evidence")) for x in out.security_notes}
+        out.security_notes += [x for x in notes if (x.get("issue"), x.get("evidence")) not in seen]
+        self.store.set_node(n, "failed" if v.objections else "done", {**v.to_dict(), "scan": found.to_dict()})
+        self.store.log(run_id, "security", v.summary(), n, v.to_dict())
+        self.echo(v.summary().replace("council (change gate", "security review (change gate", 1))
+        for s in v.seats:
+            if s.verdict == "error":
+                out.warnings.append(f"the security reviewer gave no answer: {s.reason}")
+        if v.objections:
+            self._security_blocks += 1
+            self._fx["security"] = {
+                "changed": True,
+                "how": f"sent the work back {self._security_blocks} time(s) over high or critical findings",
+            }
+            if self._security_blocks > self.cfg.security_rounds:
+                msg = (
+                    f"stopped: the security review still finds high or critical problems after "
+                    f"{self.cfg.security_rounds} round(s) of fixes:\n" + v.feedback()
+                )
+                out.warnings.append(msg)
+                self.store.log(run_id, "warning", msg, n)
+                self.echo(msg)
+                return contract, Report(results=[*report.results, *v.failures()]), n, "stuck"
+        elif "security" not in self._fx:
+            self._fx["security"] = {
+                "changed": bool(notes),
+                "how": f"{len(notes)} note(s) for the pull request" if notes else "found nothing to fix",
+            }
+        if v.added:
+            contract = council_mod.merge(contract, v.added)
+            out.contract = contract
+            self.store.set_run(run_id, contract_json=contract.to_json())
+        if not v.added and not v.objections:
+            return contract, report, n, None
+        n_ver = self.store.add_node(run_id, "verify", "Check again with the security findings", after=n, attempt=attempt)
+        if v.added:
+            report = verifier.verify(contract)
+        report = Report(results=[*report.results, *v.failures()])
+        self.store.set_node(n_ver, "done" if report.passed else "failed", report.to_dict())
+        self.echo(f"after the security review:\n{report.summary()}")
+        return contract, report, n_ver, None
+
+    @staticmethod
+    def _changed_list(repo: Path, added: set[str]) -> list[str]:
+        import subprocess
+
+        try:
+            res = subprocess.run(["git", "diff", "--name-only", "HEAD"], cwd=repo, capture_output=True, text=True, timeout=60)
+            tracked = {f for f in res.stdout.splitlines() if f} if res.returncode == 0 else set()
+        except (OSError, subprocess.TimeoutExpired):
+            tracked = set()
+        return sorted(tracked | set(added))
+
+    def _ticket(self, run_id: str, after: str, repo: Path, ticket: Ticket, graph) -> tuple[str, discover.Discovery]:
+        """Record the ticket and what discovery found in the repo (no model, no cost)."""
         n_t = self.store.add_node(run_id, "ticket", f"Read ticket {ticket.key}", after=after)
         self.store.set_node(n_t, "done", ticket.to_dict())
         n_d = self.store.add_node(run_id, "discover", "Find the code, docs and history the ticket touches", after=n_t)
         found = discover.discover(repo, ticket, graph)
         self.store.set_node(n_d, "done", found.to_dict())
         self.echo(f"discovery: {len(found.items)} items for {', '.join(found.terms) or 'no terms'}")
+        return n_d, found
+
+    def _ticket_context(self, run_id: str, after: str, repo: Path, ticket: Ticket, found, ctx, explore_on: bool) -> str:
+        """The discovery agent when the plan has it, then relevance; hand both to derivation."""
         request = ticket.as_prompt("")
-        if self.cfg.explore:
+        n_d = after
+        if explore_on:
+            before = len(found.items)
             n_d = self._explore(run_id, n_d, repo, request, found)
+            self._fx["explore"] = {
+                "changed": len(found.items) > before,
+                "how": f"{len(found.items) - before} item(s) added to what the repo search found",
+            }
         if self.cfg.relevance and found.items:
             n_d = self._relevance(run_id, n_d, request, found)
         ctx.discovery = found.render()
-        ctx.gaps = found.gaps
-        return n_d, found
+        ctx.gaps = list(dict.fromkeys([*found.gaps, *ctx.gaps]))
+        return n_d
 
     def _explore_prompt(self, run_id: str, after: str, repo: Path, prompt: str, ctx) -> tuple[str, discover.Discovery | None]:
         """A plain prompt: only the agent's findings (the worker reads the repo itself), pruned the same way."""
@@ -434,6 +884,11 @@ class Commander:
 
     def _done(self, out: Outcome, run_id: str, repo: Path, contract: GoalContract, report: Report, after: str) -> Outcome:
         out.report = report
+        if self._design_attempt:
+            self._fx["design"] = {
+                "changed": True,
+                "how": f"added after attempt {self._design_attempt} failed; a later attempt passed",
+            }
         if self.cfg.deliver:
             n_del = self.store.add_node(
                 run_id,
@@ -441,7 +896,8 @@ class Commander:
                 "Commit on a branch" + (" and open a draft PR" if self.cfg.open_pr else ""),
                 after=after,
             )
-            d = deliver(repo, run_id, self._title(contract), self._pr_body(contract, report, run_id), open_pr=self.cfg.open_pr)
+            body = self._pr_body(contract, report, run_id, loop=self._plan, notes=out.security_notes)
+            d = deliver(repo, run_id, self._title(contract), body, open_pr=self.cfg.open_pr)
             out.delivery = d
             self.store.set_node(n_del, "done", d.__dict__)
         return self._finish(out, "done")
@@ -506,7 +962,7 @@ class Commander:
         return contract, report, n_ver
 
     # -- review council (council.py) -----------------------------------------
-    def _council_plan(self, out, run_id, prompt, ctx, graph, repo: Path, contract, callers, given, after: str):
+    def _council_plan(self, out, run_id, prompt, ctx, graph, repo: Path, contract, callers, given, after: str, lenses=None):
         """Plan gate. Returns (contract, callers, last node, stop status or None).
 
         Added checks are kept. Objections send a derived contract back once; if the same seats still
@@ -517,7 +973,6 @@ class Commander:
             return contract, callers, after, None
         known = set(graph.services()) if graph is not None else None
         kept: list[Criterion] = []
-        lenses = None
         for round_ in (1, 2):
             if self._over_budget(run_id):
                 msg = "the budget ran out before the council could review the plan"
@@ -539,6 +994,13 @@ class Commander:
             self.store.add_cost(run_id, n, v.cost_usd)
             contract = council_mod.merge(contract, v.added)
             kept += v.added
+            if v.added or v.objections:
+                self._fx["plan_council"] = {
+                    "changed": True,
+                    "how": f"added {len(kept)} check(s)" + (", sent the contract back" if v.objections else ""),
+                }
+            else:
+                self._fx.setdefault("plan_council", {"changed": False, "how": "approved the contract as written"})
             self.store.set_node(n, "failed" if v.objections else "done", v.to_dict())
             self.store.log(run_id, "council", v.summary(), n, v.to_dict())
             self.echo(v.summary())
@@ -570,17 +1032,22 @@ class Commander:
             after = n2
         return contract, callers, after, None  # not reached
 
-    @staticmethod
-    def _council_facts(ctx) -> str:
+    def _council_facts(self, ctx) -> str:
         parts = [ctx.impact or ""]
+        if self._plan is not None:
+            parts.append(self._plan.render())
+        if getattr(ctx, "research", ""):
+            parts.append(ctx.research)
+        if getattr(ctx, "design", ""):
+            parts.append(ctx.design)
         if getattr(ctx, "gaps", None):
             parts.append(
-                "The ticket leaves these open (the contract should state its assumptions):\n"
+                "The request leaves these open (the contract should state its assumptions):\n"
                 + "\n".join(f"- {g}" for g in ctx.gaps)
             )
         return "\n\n".join(p for p in parts if p)
 
-    def _council_change(self, out, run_id, repo: Path, verifier, contract, report, after: str, attempt: int, before):
+    def _council_change(self, out, run_id, repo: Path, verifier, contract, report, after: str, attempt: int, before, lenses=None):
         """Change gate, once every check passes. Returns (contract, report, last node, stop status or None).
 
         Checks a seat adds join the contract and run now. Objections become failing lines in the
@@ -601,9 +1068,17 @@ class Commander:
             change=refine.change_text(repo, added),
             report=report,
             changed_files=council_mod.changed_files(repo, added),
+            lenses=lenses,
             budget_usd=self._remaining(run_id),
         )
         self.store.add_cost(run_id, n, v.cost_usd)
+        if v.added or v.objections:
+            self._fx["change_council"] = {
+                "changed": True,
+                "how": "objected to the change" if v.objections else f"added {len(v.added)} check(s)",
+            }
+        else:
+            self._fx.setdefault("change_council", {"changed": False, "how": "approved the change"})
         self.store.set_node(n, "failed" if v.objections else "done", v.to_dict())
         self.store.log(run_id, "council", v.summary(), n, v.to_dict())
         self.echo(v.summary())
@@ -642,7 +1117,7 @@ class Commander:
                     raise ContractError("these checks can never pass: " + "; ".join(bad))
                 if ctx.gaps and not contract.assumptions:
                     raise ContractError(
-                        "the ticket leaves these open and the contract states no assumptions about them: " + "; ".join(ctx.gaps)
+                        "the request leaves these open and the contract states no assumptions about them: " + "; ".join(ctx.gaps)
                     )
             except ContractError as exc:
                 # a malformed answer gets one more try with the reason, like a coverage gap
@@ -733,8 +1208,10 @@ class Commander:
         return f"worker sent back: {failing}" if blocked else f"worker stopped with failing checks: {failing}"
 
     @staticmethod
-    def _brief(contract: GoalContract, report: Report | None, last_summary: str = "") -> str:
+    def _brief(contract: GoalContract, report: Report | None, last_summary: str = "", design: str = "") -> str:
         parts = [f"Request: {contract.prompt}", "", contract.render()]
+        if design:
+            parts += ["", design, "(The contract decides done; the design is how this repo should get there.)"]
         if report is not None:
             parts += [
                 "",
@@ -752,5 +1229,22 @@ class Commander:
         return (t[:69] + "…") if len(t) > 70 else t
 
     @staticmethod
-    def _pr_body(contract: GoalContract, report: Report, run_id: str) -> str:
-        return f"{contract.render()}\n\nVerification (run by Sarathi, not the worker):\n{report.summary()}\n\nRun: {run_id}"
+    def _pr_body(
+        contract: GoalContract,
+        report: Report,
+        run_id: str,
+        loop: stages.LoopPlan | None = None,
+        notes: list[dict[str, str]] | None = None,
+    ) -> str:
+        parts = [contract.render(), f"Verification (run by Sarathi, not the worker):\n{report.summary()}"]
+        if notes:
+            lines = []
+            for f in notes:
+                level = f.get("level") or "note"
+                ev = f" ({f['evidence']})" if f.get("evidence") else ""
+                lines.append(f"- [{level}] {f.get('issue', '').strip()}{ev}")
+            parts.append("Security notes (medium and low; nothing blocking):\n" + "\n".join(lines))
+        if loop is not None:
+            parts.append(loop.render())
+        parts.append(f"Run: {run_id}")
+        return "\n\n".join(parts)

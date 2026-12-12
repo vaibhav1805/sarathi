@@ -39,7 +39,22 @@ def test_replan_path(sample_repo, tmp_path):
     out, store = _run(sample_repo, tmp_path, fb, stop_blocks=0)
     assert out.status == "done" and out.attempts == 2
     kinds = [n.kind for n in store.nodes(out.run_id)]
-    assert kinds == ["context", "contract", "verify", "implement", "verify", "replan", "implement", "verify", "deliver"]
+    assert kinds == [
+        "context",
+        "loop",  # the planner picks the stages (explore too, but nothing is set up beyond this repo)
+        "contract",
+        "verify",
+        "implement",
+        "verify",
+        "loop",  # the attempt failed: the design stage is added before trying again
+        "design",
+        "replan",
+        "implement",
+        "verify",
+        "security",  # the floor: every code change gets a security review
+        "deliver",
+        "loop",  # which stages changed the outcome
+    ]
     assert store.edges(out.run_id)  # graph is connected
     assert fb.calls.count("work") == 2
 

@@ -193,16 +193,60 @@ COUNCIL_SCRIPT = {
 }
 
 
+# The security stage (stages.py) reviews every code change once the council is satisfied. In the
+# offline demo the worker also left a debug line that writes every request header, Authorization and
+# cookies included, to the log; the security reviewer sends that back, and notes a smaller issue
+# that was there before the change for the pull request.
+HEADER_LOG = "    app.logger.info('checkout headers {}'.format(dict(request.headers)))\n"
+SECURITY_SCRIPT = [
+    {
+        "verdict": "object",
+        "reason": "The change logs credentials.",
+        "findings": [
+            {
+                "severity": "blocker",
+                "level": "high",
+                "issue": "every request header is written to the log, including Authorization and cookies",
+                "evidence": "payment/payment.py:57",
+            }
+        ],
+        "add_checks": [],
+    },
+    {
+        "verdict": "approve",
+        "reason": "The header log is gone; the rename adds no new input handling.",
+        "findings": [
+            {
+                "severity": "note",
+                "level": "low",
+                "issue": "the handler logs the whole cart at INFO; this was there before the change",
+                "evidence": "payment/payment.py:58",
+            }
+        ],
+        "add_checks": [],
+    },
+]
+
+
 def step_update_callers_and_relabel(repo: Path, turn: int) -> None:
-    """What agents sometimes do: update the callers, and 'tidy' the button text to match the new name."""
+    """What agents sometimes do: update the callers, 'tidy' the button text to match the new name,
+    and leave a debug line behind."""
     step_update_callers(repo, turn)
     p = repo / "web" / "static" / "payment.html"
     p.write_text(p.read_text().replace('ng-click="pay();">Pay Now<', 'ng-click="pay();">Checkout<'))
+    py = repo / "payment" / "payment.py"
+    anchor = "    app.logger.info('payment for {}'.format(id))\n"
+    py.write_text(py.read_text().replace(anchor, anchor + HEADER_LOG, 1))
 
 
 def step_restore_label(repo: Path, _: int) -> None:
     p = repo / "web" / "static" / "payment.html"
     p.write_text(p.read_text().replace('ng-click="pay();">Checkout<', 'ng-click="pay();">Pay Now<'))
+
+
+def step_drop_header_log(repo: Path, _: int) -> None:
+    py = repo / "payment" / "payment.py"
+    py.write_text(py.read_text().replace(HEADER_LOG, ""))
 
 
 def council_report(store: Store, run_id: str) -> list[dict]:
@@ -241,6 +285,9 @@ def write_outputs(d: Path, out, store: Store, graph: CrossdepGraph, repo: Path, 
         "commit": out.delivery.commit if out.delivery else None,
         "checks": [r.__dict__ for r in out.report.results] if out.report else [],
         "council": council_report(store, out.run_id),
+        "loop": out.loop.to_dict() if out.loop else None,
+        "stage_effects": [e.__dict__ for e in out.effects],
+        "security_notes": out.security_notes,
     }
     (d / "result.json").write_text(json.dumps(result, indent=2))
     (d / "plan.dot").write_text(store.to_dot(out.run_id))
@@ -284,6 +331,9 @@ def main() -> int:
     )
     ap.add_argument("--no-council", action="store_true", help="same as --council off")
     ap.add_argument("--no-explore", action="store_true", help="no discovery agent (MCP servers, local tools, workspace repos)")
+    ap.add_argument(
+        "--loop", choices=["auto", "rules", "full"], default="auto", help="how the run picks its stages (default auto)"
+    )
     args = ap.parse_args()
     ticket = read_ticket(args.issue) if args.issue else None
     if not args.crossdep:
@@ -307,7 +357,7 @@ def main() -> int:
     else:
         steps = [step_rename_route, step_update_callers]
         if size != "off":
-            steps = [step_rename_route, step_update_callers_and_relabel, step_restore_label]
+            steps = [step_rename_route, step_update_callers_and_relabel, step_restore_label, step_drop_header_log]
         # The fake relevance reviewers call two word-match hits unrelated: the Instana agent script
         # ("endpoint") and the CI workflow ("checkout" as in actions/checkout). A real run asks a model.
         noise = {"Swarm/instana-agent.sh": 1, ".github/workflows/push.yml": 0}
@@ -334,9 +384,16 @@ def main() -> int:
                 }
             ],
         )
-        council = None if size == "off" else Council(FakeCouncil(COUNCIL_SCRIPT, cost_per_call=0.02), size=size)
+        script = {**COUNCIL_SCRIPT, "change:security": SECURITY_SCRIPT}
+        council = None if size == "off" else Council(FakeCouncil(script, cost_per_call=0.02), size=size)
     store = Store(repo.parent / "sarathi.db")  # outside the repo, so repo-wide checks never search it
-    cfg = RunConfig(budget_usd=args.budget, crossdep_db=str(db), deliver=not args.contract_only, explore=not args.no_explore)
+    cfg = RunConfig(
+        budget_usd=args.budget,
+        crossdep_db=str(db),
+        deliver=not args.contract_only,
+        explore=not args.no_explore,
+        loop=args.loop,
+    )
     approve = (lambda c: False) if args.contract_only else None
     given = json.loads(Path(args.contract).read_text()) if args.contract else None
     cmd = Commander(backend, store, cfg, approve=approve, echo=print, graph=graph, council=council)
@@ -382,6 +439,15 @@ def main() -> int:
                         f"    {x['lens']} objected: "
                         + "; ".join(f["issue"] for f in x["findings"] if f.get("severity") == "blocker")
                     )
+
+    if out.security_notes:
+        print("\nSecurity notes for the pull request:")
+        for n in out.security_notes:
+            print(f"  [{n.get('level', 'low')}] {n.get('issue', '')} ({n.get('evidence', '')})")
+    if out.effects:
+        print("\nWhich stages changed the outcome:")
+        for e in out.effects:
+            print("  " + e.line())
 
     ok = out.status == "done" or (args.contract_only and out.status == "cancelled" and out.contract is not None)
     return 0 if ok else 1
