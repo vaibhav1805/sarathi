@@ -10,7 +10,7 @@ written.
 ## Setup
 
 The short way: `sarathi init --workspace <folder of repos>` downloads crossdep
-(the release Sarathi pins, 0.2.3, checksum checked), scans every repo and points
+(the release Sarathi pins, 0.2.4, checksum checked), scans every repo and points
 Sarathi at the graph ([details](claude-code.md)). By hand:
 
 1. Install crossdep and scan your repos: `crossdep scan ~/src/shop --db crossdep.db`.
@@ -28,9 +28,9 @@ and warns about repos behind their upstream; it never pulls, merges or checks
 out. Neither calls a model. See
 [keep the graph fresh](claude-code.md#keep-the-graph-fresh).
 
-**crossdep version.** Sarathi pins crossdep 0.2.3: `sarathi init` downloads it
+**crossdep version.** Sarathi pins crossdep 0.2.4: `sarathi init` downloads it
 unless you pass `--crossdep-version` or your own binary. CI and the "Real model
-demo" workflow install v0.2.3 too.
+demo" workflow install v0.2.4 too.
 
 ## The three steps
 
@@ -53,7 +53,7 @@ demo" workflow install v0.2.3 too.
    changed files to services; a changed service that has direct callers, and
    that the contract neither declares nor protects as a caller, fails the run.
 
-**Same service name in two repos.** crossdep 0.2.3 keeps them apart.
+**Same service name in two repos.** crossdep 0.2.3 and later keep them apart.
 When two scanned repos both deploy a `user` service, the graph holds
 `robot-shop/user` and `sock-shop/user`; a name only one repo uses stays plain
 (`web`). Sarathi works with those ids directly. A request or ticket that says
@@ -137,7 +137,7 @@ A Graphify `graph.json` in `graphify-out/` is mentioned in the context too.
   that use a generated client or a message queue are found only through
   crossdep's edges, without line-level call sites.
 - crossdep can have two names for one service: v0.2.1 lists robot-shop's
-  `load` and `load-gen` apart, and v0.2.3 folds them into `load-gen`. When
+  `load` and `load-gen` apart, and v0.2.3 and later fold them into `load-gen`. When
   both show up, the contract needs a check or waiver for each.
 - `impact-scope` looks one hop deep and compares against HEAD, so changes
   already in the working tree count as the worker's.

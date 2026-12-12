@@ -149,7 +149,7 @@ Every push to `main` and every pull request runs:
 - **Tests:** ruff and about 310 offline tests (314 today) on Python 3.10 to
   3.13, the textkit demo on both paths (send-back and replan), and
   `sarathi discover` on a vague ticket.
-- **Cross-service:** crossdep v0.2.3 (installed with `go install`), then the
+- **Cross-service:** crossdep v0.2.4 (installed with `go install`), then the
   scripted robot-shop demo from a prompt and from a ticket (with a scripted
   review council and security reviewer), and `examples/business_demo.py` (a
   business request).

@@ -16,7 +16,7 @@ python examples/business_demo.py   # a business request, scripted
 
 CI runs the lint, the tests and `demo.py` on Python 3.10 to 3.13, and on one
 Python version the business demo, the scripted robot-shop demo with crossdep
-v0.2.3, and a setup job (`sarathi init`, `refresh` and an MCP handshake). See
+v0.2.4, and a setup job (`sarathi init`, `refresh` and an MCP handshake). See
 [evidence](docs/evidence.md#ci).
 
 Tests never call a model. Use `FakeBackend` (see `tests/test_commander.py`) and

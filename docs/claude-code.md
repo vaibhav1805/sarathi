@@ -20,7 +20,7 @@ Example output (your paths and versions will differ):
 
 ```
 [ok  ] workspace: /home/you/code: 3 repos under it (payments, web, loadgen)
-[ok  ] crossdep: crossdep 0.2.3 at ~/.local/state/sarathi/bin/crossdep (downloaded release v0.2.3, checksum verified)
+[ok  ] crossdep: crossdep 0.2.4 at ~/.local/state/sarathi/bin/crossdep (downloaded release v0.2.4, checksum verified)
 [skip] model pass: offline readers only. Structure docs and semantic search need a model: run `sarathi init --docs` to add them
 [ok  ] crossdep scan: 3 repo(s): 6 services, 15 edges (1 flagged) in 0.4s -> ~/.local/state/sarathi/workspaces/code-1a2b3c4d/crossdep.db
 [ok  ] Claude Code: /usr/local/bin/claude 2.1.346 (Claude Code)

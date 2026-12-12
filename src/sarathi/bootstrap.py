@@ -38,7 +38,7 @@ from pathlib import Path
 from .config import Config, Workspace, behind_upstream, fetch, home, lag_text, repo_state, workspace_dir
 
 # The crossdep release this Sarathi version is tested with. `--crossdep-version latest` asks GitHub.
-CROSSDEP_VERSION = "0.2.3"
+CROSSDEP_VERSION = "0.2.4"
 MIN_CROSSDEP = (0, 2, 0)
 CROSSDEP_REPO = "vaibhav1805/crossdep"
 SPLIT_NAMES_SHOWN = 30  # names listed in the init/refresh line before "and N more"

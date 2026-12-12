@@ -70,9 +70,9 @@ detail. All of this has tests with scripted models only.
 
 | Part | What it does | Where |
 | --- | --- | --- |
-| `sarathi init` | Finds the repos in a workspace, gets crossdep (downloads release 0.2.3 with a checksum check when none is found), scans the workspace into one service map and adds the Sarathi MCP server for Claude Code. A one-repo workspace's `.mcp.json` is listed in `.git/info/exclude` so a run's delivery never commits it. | `bootstrap.py`, `config.py` |
+| `sarathi init` | Finds the repos in a workspace, gets crossdep (downloads release 0.2.4 with a checksum check when none is found), scans the workspace into one service map and adds the Sarathi MCP server for Claude Code. A one-repo workspace's `.mcp.json` is listed in `.git/info/exclude` so a run's delivery never commits it. | `bootstrap.py`, `config.py` |
 | `sarathi refresh` | Runs `git fetch` in each repo (never pull, merge or checkout; uses your git credentials). Rescans when HEAD moved, edits are uncommitted, or repos were added or removed. Warns for repos behind upstream. No model call. Every run checks freshness the same way without fetching. | `bootstrap.py`, `config.py` |
-| crossdep 0.2.3 | The pinned version. It keeps services with the same name in two repos apart (repo-qualified ids). CI and the real-model workflow install it too. | `bootstrap.py`, `impact.py` |
+| crossdep 0.2.4 | The pinned version. Since 0.2.3 it keeps services with the same name in two repos apart (repo-qualified ids). CI and the real-model workflow install it too. | `bootstrap.py`, `impact.py` |
 | Claude Code entry | `sarathi mcp` lets Claude Code start and follow runs in the background; you approve the contract in a dialog. A plugin hook stops the agent from approving its own run. | `mcp_server.py`, `jobs.py`, `guard.py` |
 | Secret guard, widened | Secret-looking files are also refused to the research and design stages and the security reviewer, besides the worker's tools and shell, council reviewers and discovery. | `secretfiles.py`, `hooks.py`, `backends.py`, `council.py` |
 
@@ -123,7 +123,7 @@ review, and the Stop hook only runs deterministic checks.
   that use a generated client or a message queue are found only through
   crossdep's edges, without line-level call sites.
 - crossdep sometimes has two names for one service: v0.2.1 lists robot-shop's
-  `load` and `load-gen` apart, and v0.2.3 folds them into `load-gen`. When
+  `load` and `load-gen` apart, and v0.2.3 and later fold them into `load-gen`. When
   both show up, the contract needs a check or a waiver for each name.
 - Discovery matches words, not meaning. A ticket written in the users'
   language ("the button says Checkout") finds code only where the same words
