@@ -1,6 +1,13 @@
 #!/usr/bin/env python3
-"""Stand-in for the crossdep CLI: canned --json answers for the minishop fixture."""
+"""Stand-in for the crossdep CLI: canned --json answers for the minishop fixture.
+
+With FAKE_CROSSDEP_CLASH=1 it also plays crossdep 0.2.2's name-collision bug
+(vaibhav1805/crossdep#2): another scanned repo, other-shop, deploys its own
+`payment`, and its manifests attach edges to minishop's payment node. A mobile
+app in a third repo calls payment for real.
+"""
 import json
+import os
 import sys
 
 args = [a for a in sys.argv[1:]]
@@ -9,9 +16,26 @@ EDGES = {
     ("web", "payment"): [{"source": "shop/docker-compose.yaml", "line": 12, "detail": "compose depends_on", "reader": "compose"}],
     ("loadgen", "web"): [{"source": "shop/docker-compose.yaml", "line": 20, "detail": "http address in HOST", "reader": "compose"}],
 }
+DEPS = {}
+SERVICES = ["payment", "web", "loadgen"]
+if os.environ.get("FAKE_CROSSDEP_CLASH"):
+    EDGES[("front-end", "payment")] = [
+        {"source": "other-shop/deploy/docker-compose.yml", "line": 40, "detail": "compose depends_on", "reader": "compose"}
+    ]
+    EDGES[("mobile", "payment")] = [
+        {"source": "mobile-app/src/api.ts", "line": 7, "detail": "literal \"http://payment:8080\"", "reader": "code-literals"}
+    ]
+    EDGES[("payment", "payment-db")] = [
+        {"source": "other-shop/deploy/docker-compose.yml", "line": 52, "detail": "compose depends_on", "reader": "compose"}
+    ]
+    DEPS["payment"] = ["payment-db"]
+    SERVICES += ["front-end", "mobile"]
 OWNERS = {"payment": "payment", "web": "web", "gateway": "web", "loadgen": "loadgen"}
+REPOS = {"payment": "shop", "web": "shop", "loadgen": "shop", "mobile": "mobile-app"}
 if cmd == "services":
-    out = [{"id": s, "kind": "service"} for s in ("payment", "web", "loadgen")]
+    out = [{"id": s, "kind": "service", **({"repo": REPOS[s]} if s in REPOS else {})} for s in SERVICES]
+elif cmd == "deps":
+    out = {"service": args[1], "deps": [{"node": d, "kind": "database", "depth": 1} for d in DEPS.get(args[1], [])]}
 elif cmd == "owner":
     top = args[1].split("/")[0]
     out = {"query": args[1], "service": OWNERS.get(top)}

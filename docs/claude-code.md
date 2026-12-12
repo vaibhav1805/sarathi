@@ -31,7 +31,10 @@ What it does, in order:
 
 1. **Finds the repos.** The folder itself if it is a repo, otherwise every git
    repo up to two levels down (`--depth`). It skips hidden folders,
-   `node_modules`, `vendor` and build output.
+   `node_modules`, `vendor` and build output, and a clone of Sarathi itself
+   (the quick start puts it next to your code; its examples would add fake
+   services). `--exclude NAME` leaves out another repo; `init` prints what it
+   left out, and `refresh` keeps the list.
 2. **Gets crossdep.** It uses `--crossdep PATH`, then a `crossdep` on your `PATH`
    (0.2.0 or newer), then a copy it downloaded before. Otherwise it downloads the
    release this Sarathi version is tested with (`--crossdep-version`, or `latest`)
@@ -67,9 +70,12 @@ afterwards without another model call.
 | `none` | Nothing | Use `sarathi run` from a terminal |
 
 Pick one mode. With two, Claude Code sees two copies of the same tools. The
-plugin starts `sarathi mcp` by name, so `sarathi` must be on the `PATH` Claude
-Code starts with (`pipx install -e .` does that); `project` and `user` write the
-full path instead.
+plugin starts `sarathi mcp` and its approval hook by name, so `sarathi` must be
+on the `PATH` Claude Code starts with (`pipx install sarathi-agent` or
+`pipx install -e .` does that). After a `pip install` into a virtualenv you have
+not activated, `init --claude-code plugin` stops and says so instead of
+installing a plugin that cannot start. `project` and `user` write the full path
+of the Python that runs `init`, so they work from a virtualenv as is.
 
 Then, in Claude Code, ask in your own words:
 

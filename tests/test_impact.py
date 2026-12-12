@@ -113,3 +113,30 @@ def test_crossdep_cli_failure_is_empty(tmp_path):
 def test_fake_cli_is_valid_json():
     out = subprocess.run([FAKE_CROSSDEP, "services", "--json"], capture_output=True, text=True, env=os.environ)
     assert json.loads(out.stdout)
+
+
+def test_callers_evidenced_only_in_a_same_named_service_repo_are_set_aside(minishop, monkeypatch):
+    # crossdep#2: other-shop deploys its own payment; its compose file says front-end -> payment.
+    monkeypatch.setenv("FAKE_CROSSDEP_CLASH", "1")
+    g = impact.CrossdepGraph(FAKE_CROSSDEP, "unused.db", minishop)
+    assert g.shadow_repos("payment") == {"other-shop"}
+    assert g.shadow_repos("web") == set()
+    callers = impact.callers_of(g, minishop, ["payment"], 2)
+    edges = [c.edge for c in callers]
+    # the real cross-repo caller (mobile app) stays; other-shop's front-end is set aside
+    assert "mobile->payment" in edges and "web->payment" in edges and "front-end->payment" not in edges
+    assert [(a.edge, a.repos) for a in g.set_aside] == [("front-end->payment", ["other-shop"])]
+    text = impact.render(callers, g.set_aside)
+    assert "Set aside, unverified" in text and "front-end->payment (evidence only in other-shop)" in text
+    note = impact.collision_note(g, ["payment", "web"])
+    assert "other-shop also deploys a service called payment" in note and "- web:" not in note
+    assert g.name_collisions() == {"payment": ["other-shop"]}
+    # the set-aside caller is never required to be checked
+    c = contract()
+    assert "front-end->payment" not in impact.coverage_gaps(c, callers)
+
+
+def test_scope_check_ignores_set_aside_callers(minishop, monkeypatch):
+    monkeypatch.setenv("FAKE_CROSSDEP_CLASH", "1")
+    g = impact.CrossdepGraph(FAKE_CROSSDEP, "unused.db", minishop)
+    assert [n for n, _, _ in g.dependents("payment", 1)] == ["web", "mobile"]

@@ -76,6 +76,19 @@ def test_find_repos_on_a_single_repo(workspace):
     assert bootstrap.find_repos(workspace / "web") == [(workspace / "web").resolve()]
 
 
+def test_find_repos_leaves_out_a_sarathi_clone_and_excluded_repos(workspace):
+    # issue #6: the quick start clones Sarathi next to your code
+    _git_repo(workspace / "sarathi", {"pyproject.toml": '[project]\nname = "sarathi-agent"\n'})
+    skipped: list[Path] = []
+    names = [p.name for p in bootstrap.find_repos(workspace, skipped=skipped)]
+    assert names == ["payments", "loadgen", "web"] and [p.name for p in skipped] == ["sarathi"]
+    skipped = []
+    names = [p.name for p in bootstrap.find_repos(workspace, exclude=["web", "team/loadgen/"], skipped=skipped)]
+    assert names == ["payments"] and sorted(p.name for p in skipped) == ["loadgen", "sarathi", "web"]
+    # pointed straight at a Sarathi clone (working on Sarathi itself): it is the repo
+    assert bootstrap.find_repos(workspace / "sarathi") == [(workspace / "sarathi").resolve()]
+
+
 # ----------------------------------------------------------------------------- download
 
 
@@ -184,6 +197,22 @@ def test_init_on_a_parent_folder(home, workspace, tmp_path):
     assert any("model pass" in ln and "offline" in ln for ln in lines)
 
 
+def test_init_exclude_is_reported_and_kept_for_refresh(home, workspace, tmp_path):
+    _git_repo(workspace / "sarathi", {"pyproject.toml": '[project]\nname = "sarathi-agent"\n'})
+    lines: list[str] = []
+    rep = bootstrap.init(workspace, crossdep=str(FAKE), claude_code="none", exclude=["web"], echo=lines.append)
+    assert rep.ok
+    assert any("left out: sarathi (Sarathi itself), web (--exclude)" in ln for ln in lines)
+    ws = Config.load().workspaces[0]
+    assert sorted(Path(r).name for r in ws.repos) == ["loadgen", "payments"] and ws.exclude == ["web"]
+    # refresh and a plain rerun keep the exclusion
+    rep = bootstrap.refresh(workspace, echo=lambda m: None)
+    assert rep.ok and sorted(Path(r).name for r in Config.load().workspaces[0].repos) == ["loadgen", "payments"]
+    assert bootstrap.init(workspace, crossdep=str(FAKE), claude_code="none", echo=lambda m: None).ok
+    assert "web" not in {Path(r).name for r in Config.load().workspaces[0].repos}
+    assert all(str((workspace / "sarathi").resolve()) not in a for s in _scans(tmp_path) for a in s)
+
+
 def test_init_is_safe_to_rerun_and_keeps_other_mcp_servers(home, workspace):
     (workspace / ".mcp.json").write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}}))
     assert bootstrap.init(workspace, crossdep=str(FAKE), echo=lambda m: None).ok
@@ -205,6 +234,7 @@ def test_user_and_plugin_entries_ask_first(home, workspace, monkeypatch):
         bootstrap.subprocess, "run", lambda cmd, **k: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")
     )
     monkeypatch.setattr(bootstrap, "claude_cli", lambda: "claude")
+    monkeypatch.setattr(bootstrap.shutil, "which", lambda n, *a, **k: f"/usr/local/bin/{n}")
     asked: list[str] = []
 
     def no(q):
@@ -217,6 +247,21 @@ def test_user_and_plugin_entries_ask_first(home, workspace, monkeypatch):
     assert st.status == "skipped" and len(asked) == 2 and calls == []
     st = bootstrap.install_plugin(lambda q: True)
     assert st.status == "ok" and calls[-1][:3] == ["claude", "plugin", "install"]
+
+
+def test_plugin_needs_sarathi_on_path(home, monkeypatch):
+    # issue #7: the plugin's MCP server and hook run a bare `sarathi`
+    calls: list[list[str]] = []
+    monkeypatch.setattr(bootstrap.subprocess, "run", lambda cmd, **k: calls.append(cmd))
+    monkeypatch.setattr(bootstrap, "claude_cli", lambda: "claude")
+    monkeypatch.setattr(bootstrap.shutil, "which", lambda n, *a, **k: None)
+    asked: list[str] = []
+    st = bootstrap.install_plugin(lambda q: asked.append(q) or True)
+    assert st.status == "failed" and "pipx install sarathi-agent" in st.detail and "--claude-code project" in st.detail
+    assert asked == [] and calls == []
+    # the project entry still works from an unactivated virtualenv: it uses this interpreter's full path
+    cmd = bootstrap.mcp_command()
+    assert cmd[1:] == ["-m", "sarathi", "mcp"] and Path(cmd[0]).is_absolute()
 
 
 # ----------------------------------------------------------------------------- refresh
@@ -241,3 +286,12 @@ def test_refresh_rescans_when_code_moved_and_picks_up_new_repos(home, workspace,
 
 def test_crossdep_for_outside_any_workspace(home, tmp_path):
     assert bootstrap.crossdep_for(tmp_path, echo=lambda m: None) is None
+
+
+def test_init_warns_about_same_named_services_across_repos(home, workspace, monkeypatch):
+    from sarathi import impact
+
+    monkeypatch.setattr(impact.CrossdepGraph, "name_collisions", lambda self: {"user": ["sock-shop"]})
+    rep = bootstrap.init(workspace, crossdep=str(FAKE), claude_code="none", echo=lambda m: None)
+    warn = [s.detail for s in rep.steps if s.status == "warn"]
+    assert any("user (also in sock-shop)" in w and "--exclude" in w for w in warn)

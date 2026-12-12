@@ -94,11 +94,28 @@ def _vs(v: tuple[int, int, int]) -> str:
 # --------------------------------------------------------------------------- repos
 
 
-def find_repos(root: str | Path, depth: int = 2) -> list[Path]:
-    """ROOT itself if it is a git repo; otherwise git repos up to DEPTH levels below it."""
+def is_sarathi_checkout(path: Path) -> bool:
+    """A clone of Sarathi itself (its pyproject names the sarathi-agent package)."""
+    try:
+        text = (path / "pyproject.toml").read_text(errors="replace")
+    except OSError:
+        return False
+    return re.search(r'(?m)^\s*name\s*=\s*["\']sarathi-agent["\']', text) is not None
+
+
+def find_repos(
+    root: str | Path, depth: int = 2, exclude: list[str] | None = None, skipped: list[Path] | None = None
+) -> list[Path]:
+    """ROOT itself if it is a git repo; otherwise git repos up to DEPTH levels below it.
+
+    Below ROOT, a clone of Sarathi itself is left out (the quick start clones it next to
+    your code, and its examples would add fake services), and so is any repo whose folder
+    name or path relative to ROOT is in EXCLUDE. Left-out repos are appended to SKIPPED.
+    """
     root = Path(root).resolve()
     if (root / ".git").exists():
         return [root]
+    excluded = {e.strip("/") for e in exclude or [] if e.strip("/")}
     found: list[Path] = []
 
     def walk(d: Path, level: int) -> None:
@@ -112,7 +129,12 @@ def find_repos(root: str | Path, depth: int = 2) -> list[Path]:
             if k.name.startswith(".") or k.name in SKIP:
                 continue
             if (k / ".git").exists():
-                found.append(k)
+                rel = k.relative_to(root).as_posix()
+                if k.name in excluded or rel in excluded or is_sarathi_checkout(k):
+                    if skipped is not None:
+                        skipped.append(k)
+                else:
+                    found.append(k)
             else:
                 walk(k, level + 1)
 
@@ -405,6 +427,16 @@ def install_plugin(confirm: Confirm, marketplace: str = "vaibhav1805/sarathi") -
     cli = claude_cli()
     if not cli:
         return Step("Claude Code plugin", "failed", "`claude` is not on PATH")
+    if not shutil.which("sarathi"):
+        # The plugin's MCP server and approval hook run a bare `sarathi`, so it must be on PATH
+        # when Claude Code starts. A virtualenv that is not activated does not put it there.
+        return Step(
+            "Claude Code plugin",
+            "failed",
+            "the plugin runs `sarathi` from your PATH, and it is not there (a virtualenv that is not activated?). "
+            "Install it with `pipx install sarathi-agent` and run init again, or use `--claude-code project` or "
+            "`--claude-code user`, which point Claude Code at this install's full path",
+        )
     if not confirm(f"Install the Sarathi plugin for Claude Code from {marketplace} into your user settings?"):
         return Step("Claude Code plugin", "skipped", "you said no to changing global settings")
     out = subprocess.run([cli, "plugin", "install", "sarathi", "--marketplace", marketplace], capture_output=True, text=True)
@@ -436,6 +468,21 @@ def _scan_workspace(cfg: Config, ws: Workspace, report: Report, echo: Callable[[
     )
     for w in s.get("warnings") or []:
         report.add(Step("crossdep scan", "warn", w), echo)
+    if len(roots) > 1:
+        from .impact import CrossdepGraph
+
+        clashes = CrossdepGraph(cfg.crossdep_bin or "crossdep", ws.crossdep_db, roots[0]).name_collisions()
+        if clashes:
+            names = ", ".join(f"{svc} (also in {', '.join(r)})" for svc, r in sorted(clashes.items())[:8])
+            report.add(
+                Step(
+                    "crossdep scan",
+                    "warn",
+                    f"same service names in more than one repo: {names}. crossdep may join their edges; Sarathi "
+                    "sets aside callers evidenced only in the other repo. Use --exclude to leave a repo out",
+                ),
+                echo,
+            )
 
 
 def init(
@@ -447,6 +494,7 @@ def init(
     docs: bool = False,
     depth: int = 2,
     claude_code: str = "project",
+    exclude: list[str] | None = None,
     confirm: Confirm = lambda q: False,
     echo: Callable[[str], None] = print,
     fetch: Callable[[str], bytes] = _fetch,
@@ -459,7 +507,12 @@ def init(
     cfg = Config.load()
 
     # 1. repos
-    repos = find_repos(root, depth)
+    cfg_prev = next((w for w in cfg.workspaces if w.root == str(root)), None)
+    exclude = list(exclude) if exclude is not None else list(cfg_prev.exclude if cfg_prev else [])
+    skipped: list[Path] = []
+    repos = find_repos(root, depth, exclude, skipped)
+    if skipped:
+        report.add(Step("workspace", "ok", _skipped_note(skipped)), echo)
     if not repos:
         report.add(Step("workspace", "failed", f"no git repos in {root} (looked {depth} levels down; try --depth)"), echo)
         return report
@@ -484,6 +537,8 @@ def init(
         repos=[str(r) for r in repos],
         crossdep_db=str(wdir / "crossdep.db"),
         docs_dir=prev.docs_dir if prev else None,
+        exclude=exclude,
+        depth=depth,
     )
     if docs:
         try:
@@ -532,6 +587,11 @@ def init(
     return report
 
 
+def _skipped_note(skipped: list[Path]) -> str:
+    parts = [f"{p.name} (Sarathi itself)" if is_sarathi_checkout(p) else f"{p.name} (--exclude)" for p in skipped]
+    return "left out: " + ", ".join(parts)
+
+
 def _next_steps(root: Path, repos: list[Path], mode: str) -> list[str]:
     out = []
     if mode == "project":
@@ -556,7 +616,8 @@ def refresh(path: str | Path = ".", echo: Callable[[str], None] = print, only_if
         report.add(Step("workspace", "failed", f"{Path(path).resolve()} is in no workspace; run `sarathi init` first"), echo)
         return report
     report.workspace = ws
-    current = [str(r) for r in find_repos(ws.root)] or ws.repos
+    skipped: list[Path] = []
+    current = [str(r) for r in find_repos(ws.root, ws.depth, ws.exclude, skipped)] or ws.repos
     stale = ws.stale_repos()
     if only_if_stale and not stale and current == ws.repos and Path(ws.crossdep_db).exists():
         return report
@@ -570,6 +631,8 @@ def refresh(path: str | Path = ".", echo: Callable[[str], None] = print, only_if
     else:
         why = f"{len(stale)} repo(s) changed" if stale else "rescan"
     report.add(Step("workspace", "ok", f"{ws.root} ({why})"), echo)
+    if skipped:
+        report.add(Step("workspace", "ok", _skipped_note(skipped)), echo)
     try:
         _scan_workspace(cfg, ws, report, echo)
     except SetupError as exc:
