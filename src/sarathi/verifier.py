@@ -143,6 +143,8 @@ class Verifier:
         for k in list(env):
             if k.startswith(("ANTHROPIC_", "CLAUDE_CODE_", "AWS_SECRET", "OPENROUTER")):
                 env.pop(k)
+        # Checks must not leave files behind (python -m py_compile writes __pycache__).
+        env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
         try:
             proc = subprocess.run(
                 cmd,

@@ -94,6 +94,12 @@ def test_state_inside_repo_is_never_committed(sample_repo):
     assert out.status == "done"
     files = _git(sample_repo, "show", "--name-only", "--format=", "HEAD").split()
     assert sorted(files) == ["tests/test_unicode.py", "textkit/slug.py"]
+    assert any("state file is inside the repo" in w for w in out.warnings)
+
+
+def test_state_outside_repo_gives_no_warning(sample_repo, tmp_path):
+    out, _ = _run(sample_repo, tmp_path, FakeBackend(FAKE_CONTRACT, steps=[step_partial, step_right]), deliver=False)
+    assert not any("state file" in w for w in out.warnings)
 
 
 def test_malformed_contract_gets_one_more_try(sample_repo, tmp_path):

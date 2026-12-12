@@ -208,7 +208,7 @@ def main() -> int:
         backend = FakeBackend(
             contract=NARROW, revisions=[WIDE], steps=[step_rename_route, step_update_callers], cost_per_call=0.02
         )
-    store = Store(repo / ".sarathi" / "sarathi.db")
+    store = Store(repo.parent / "sarathi.db")  # outside the repo, so repo-wide checks never search it
     cfg = RunConfig(budget_usd=args.budget, crossdep_db=str(db), deliver=not args.contract_only)
     approve = (lambda c: False) if args.contract_only else None
     given = json.loads(Path(args.contract).read_text()) if args.contract else None

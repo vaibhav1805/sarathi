@@ -96,6 +96,11 @@ class Commander:
         self.echo(f"run {out.run_id}: {status} (cost ${out.cost_usd:.4f})")
         return out
 
+    def _state_inside(self, repo: Path) -> bool:
+        if self.store.path == ":memory:":
+            return False
+        return Path(self.store.path).resolve().is_relative_to(repo)
+
     # -- main ---------------------------------------------------------------
     def run(self, prompt: str, repo: str | Path, contract: dict | None = None) -> Outcome:
         """Run one request. `contract` skips derivation and uses a contract written earlier
@@ -106,6 +111,14 @@ class Commander:
         run_id = self.store.create_run(prompt, str(repo), self.cfg.budget_usd)
         out = Outcome(run_id=run_id, status="running")
         self.store.log(run_id, "run", "started", data={"prompt": prompt})
+        if self._state_inside(repo):
+            msg = (
+                "Sarathi's state file is inside the repo, so repo-wide checks (grep -r and the like) also search it "
+                "and can match the contract's own text. Keep it outside the repo (the CLI default is $SARATHI_HOME)."
+            )
+            out.warnings.append(msg)
+            self.store.log(run_id, "warning", msg)
+            self.echo("warning: " + msg)
 
         n_ctx = self.store.add_node(run_id, "context", "Gather repo context")
         ctx = gather(repo, crossdep_db=self.cfg.crossdep_db)
