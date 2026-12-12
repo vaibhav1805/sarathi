@@ -321,7 +321,7 @@ def cmd_init(args: argparse.Namespace) -> int:
 def cmd_refresh(args: argparse.Namespace) -> int:
     from .bootstrap import refresh
 
-    rep = refresh(args.path)
+    rep = refresh(args.path, fetch_remotes=not args.no_fetch)
     return 0 if rep.ok else 1
 
 
@@ -531,8 +531,16 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("--json", action="store_true", help="print the result as JSON")
     i.set_defaults(func=cmd_init)
 
-    rf = sub.add_parser("refresh", help="rescan the crossdep database of the workspace that holds PATH (no model)")
+    rf = sub.add_parser(
+        "refresh",
+        help="git fetch each repo, then rescan the crossdep database of the workspace that holds PATH (no model)",
+    )
     rf.add_argument("path", nargs="?", default=".")
+    rf.add_argument(
+        "--no-fetch",
+        action="store_true",
+        help="skip `git fetch` (it only updates remote-tracking branches; nothing is pulled or checked out)",
+    )
     rf.set_defaults(func=cmd_refresh)
 
     m = sub.add_parser("mcp", help="MCP server over stdio, so Claude Code can start and follow runs")

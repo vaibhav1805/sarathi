@@ -36,7 +36,7 @@ deliver.
 | `--model` | `$SARATHI_MODEL` or Claude Code's default | Model id |
 | `--claude-cli` | `$SARATHI_CLAUDE_CLI` or the SDK's bundled CLI | Path to a `claude` binary to use |
 | `--crossdep-db` | `$CROSSDEP_DB`, else the workspace graph from `sarathi init`, else `crossdep.db` in the repo | crossdep database for caller checks |
-| `--no-refresh` | off | Don't rescan the workspace graph when the code moved since the last scan |
+| `--no-refresh` | off | Don't rescan the workspace graph when the code changed since the last scan (commits, uncommitted edits, new or removed repos) |
 | `--impact-depth` | `2` | How many hops of callers to include |
 | `--council` | `auto` | Review council at the plan and change gates: `auto` sizes it by risk (1 to 3 reviewers), `1`/`2`/`3` fixes the size, `off` skips it. See [review council](../council.md) |
 | `--council-model` | `$SARATHI_COUNCIL_MODEL`, else `--model` | Model for the reviewers |
@@ -111,8 +111,15 @@ Safe to run again. See [Set up once, start from Claude Code](../claude-code.md).
 
 ## `sarathi refresh [path]`
 
-Rescan the workspace that holds PATH (default `.`), picking up new repos. No
-model call. Runs also rescan on their own when a repo's `HEAD` moved.
+Run `git fetch` in each repo of the workspace that holds PATH (default `.`), then
+rescan it, picking up new repos and dropping removed ones. No model call. The fetch
+only updates remote-tracking branches; repos behind their upstream are reported, never
+pulled. Runs also rescan on their own (without fetching) when a repo has new commits,
+edits not committed yet, or the folder has new or removed repos.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--no-fetch` | off | Skip `git fetch` |
 
 ## `sarathi mcp`
 

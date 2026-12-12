@@ -140,16 +140,38 @@ sarathi approve <job>        # read the contract, then approve or reject
 
 ## Keep the graph fresh
 
-Before a run, Sarathi compares each repo's `HEAD` with the one it scanned. If the
-code moved, it rescans first (offline, a second or two). New repos under the
-folder are picked up by `sarathi refresh`:
+Before every run, Sarathi checks whether the map still matches your code, with no
+network and no model:
+
+- **Commits and checkouts.** A repo whose `HEAD` moved since the scan.
+- **Edits you haven't committed.** Changed tracked files, staged or not, and new
+  files git doesn't ignore. Sarathi keeps only a digest of the diff, on your
+  machine; it never reads the contents of untracked files.
+- **New or removed repos.** A repo cloned into the folder later is added, and one
+  you deleted is dropped. Repos left out with `--exclude` stay out.
+
+If anything changed, it rescans first (offline readers, seconds for a few repos).
+crossdep has no per-repo rescan yet, so the whole workspace is rescanned; cross-repo
+edges and repo-qualified names depend on every repo anyway.
+
+`sarathi refresh` does the same, and first runs `git fetch` in each repo:
 
 ```bash
-sarathi refresh ~/code       # rescan now, picking up new repos; no model call
+sarathi refresh ~/code             # git fetch each repo, then rescan if anything changed; no model call
+sarathi refresh ~/code --no-fetch  # skip the fetch
 ```
 
+The fetch only updates remote-tracking branches such as `origin/main`. It never
+pulls, merges, checks out or touches your files, and it never prompts for a
+password (a remote that needs one is reported and skipped). The map always shows
+your local code, so when a repo is behind its upstream Sarathi warns at refresh and
+at the start of each run, and records the counts in the run's plan graph. Pull
+yourself when you want teammates' changes in.
+
 `--no-refresh` on `run`, `contract` or `verify` skips the automatic rescan.
-`--crossdep-db` or `$CROSSDEP_DB` still override the workspace's graph.
+`--crossdep-db` or `$CROSSDEP_DB` still override the workspace's graph. Structure
+docs from `sarathi init --docs` are not rewritten by a rescan, because that calls a
+model; run `sarathi init --docs` again when services change a lot.
 
 ## Where things live
 
