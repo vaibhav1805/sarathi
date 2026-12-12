@@ -307,8 +307,25 @@ def test_init_lists_names_crossdep_keeps_apart(home, workspace, monkeypatch):
     monkeypatch.setattr(impact.CrossdepGraph, "name_collisions", lambda self: {"user": ["sock-shop"]})
     rep = bootstrap.init(workspace, crossdep=str(FAKE), claude_code="none", echo=lambda m: None)
     ok = [s.detail for s in rep.steps if s.status == "ok" and s.name == "crossdep scan"]
-    assert any("kept apart: robot-shop/user and sock-shop/user" in d for d in ok)
+    assert any("1 name(s)" in d and "robot-shop/user and sock-shop/user" in d and d.endswith(": user") for d in ok)
     assert not any("same service names" in s.detail for s in rep.steps if s.status == "warn")
+
+
+def test_split_names_notice_counts_and_names_every_one(home, workspace, monkeypatch):
+    # sarathi#13: the count and the list agree, however many names there are
+    from sarathi import impact
+
+    names = [f"svc{i:02d}" for i in range(9)]
+    split = {n: [f"robot-shop/{n}", f"sock-shop/{n}"] for n in names}
+    monkeypatch.setattr(impact.CrossdepGraph, "qualified_names", lambda self: split)
+    rep = bootstrap.init(workspace, crossdep=str(FAKE), claude_code="none", echo=lambda m: None)
+    line = next(s.detail for s in rep.steps if s.name == "crossdep scan" and "kept apart" in s.detail)
+    assert line.startswith("9 name(s)") and all(n in line for n in names) and line.endswith("svc08")
+
+    monkeypatch.setattr(bootstrap, "SPLIT_NAMES_SHOWN", 4)
+    rep = bootstrap.init(workspace, crossdep=str(FAKE), claude_code="none", echo=lambda m: None)
+    line = next(s.detail for s in rep.steps if s.name == "crossdep scan" and "kept apart" in s.detail)
+    assert line.startswith("9 name(s)") and line.endswith("svc03 and 5 more")
 
 
 def test_init_on_one_repo_keeps_its_mcp_json_out_of_git(home, tmp_path):
@@ -430,6 +447,27 @@ def test_refresh_fetches_and_reports_repos_behind_without_touching_them(home, wo
     # a run sees the same, from local refs only
     lag, fetched_at = workspace_lag(web)
     assert lag == {"web": 1} and fetched_at == ws.fetched_at
+
+
+def test_refresh_fetches_a_repo_on_the_same_run_that_adds_it(home, workspace, tmp_path):
+    # sarathi#14: a repo cloned in after init is fetched by the refresh that picks it up
+    _init(workspace)
+    origin = tmp_path / "billing.git"
+    seed = _git_repo(tmp_path / "seed")
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+    _git(seed, "remote", "add", "origin", str(origin))
+    _git(seed, "push", "-q", "-u", "origin", "main")
+    billing = workspace / "billing"
+    subprocess.run(["git", "clone", "-q", str(origin), str(billing)], check=True)
+    _commit(seed, "later.txt")
+    _git(seed, "push", "-q", "origin", "main")  # billing's clone is now one commit behind
+    before = len(Config.load().workspaces[0].repos)
+    rep = bootstrap.refresh(workspace, echo=lambda m: None)
+    assert rep.ok
+    fetch = next(s.detail for s in rep.steps if s.name == "git fetch")
+    assert fetch.startswith(f"{before + 1} repo(s)")
+    ws = Config.load().workspaces[0]
+    assert str(billing.resolve()) in ws.repos and ws.behind.get(str(billing.resolve())) == 1
 
 
 def test_refresh_no_fetch_skips_the_network(home, workspace, tmp_path):

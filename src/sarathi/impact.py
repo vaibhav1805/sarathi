@@ -238,12 +238,18 @@ class CrossdepGraph:
         return {s: sorted(self.shadow_repos(s)) for s in self.services() if self.home_repo(s) and self.shadow_repos(s)}
 
     def qualified_names(self) -> dict[str, list[str]]:
-        """Names crossdep 0.2.3+ split per repo: `user` -> [`robot-shop/user`, `sock-shop/user`]."""
+        """Names crossdep 0.2.3+ split per repo: `user` -> [`robot-shop/user`, `sock-shop/user`].
+
+        Covers every node kind (services, databases, caches, brokers), since a shared
+        `redis` or `rabbitmq` is split the same way.
+        """
+        rows = self._q("services")
+        ids = [r["id"] for r in rows if isinstance(r, dict) and r.get("id")] if isinstance(rows, list) else []
         out: dict[str, list[str]] = {}
-        for s in self.services():
+        for s in ids:
             if "/" in s:
                 out.setdefault(short_name(s), []).append(s)
-        return {k: sorted(v) for k, v in out.items()}
+        return {k: sorted(v) for k, v in out.items() if len(v) > 1}
 
 
 @dataclass
