@@ -53,3 +53,10 @@ def minishop_graph():
 def _no_personal_mcp_config(tmp_path_factory, monkeypatch):
     """Runs must not pick up the MCP servers of whoever runs the tests."""
     monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
+
+
+@pytest.fixture(autouse=True)
+def _no_local_tools(monkeypatch):
+    """Runs must not use the command-line tools installed where the tests run; tests that want
+    local tools give the discovery agent their own (see test_explore.py)."""
+    monkeypatch.setattr("sarathi.localtools.available", lambda *a, **k: {})

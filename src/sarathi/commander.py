@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import checklint, discover, impact, mcpctx, protect, refine, relevance
+from . import checklint, discover, explore, impact, protect, refine, relevance
 from . import council as council_mod
 from .backends import Backend, Hooks
 from .context import gather
@@ -39,10 +39,18 @@ class RunConfig:
     impact_depth: int = 2  # how many hops of callers the contract must cover
     stop_on_repeat: bool = True  # stop when the same checks fail on two attempts in a row
     refine: bool = True  # before stopping, ask a separate reviewer whether those checks are wrong
-    mcp: bool = True  # with a ticket, ask the MCP servers already set up for context (read-only tools only)
+    # The discovery agent (explore.py): explores what is set up here, read-only, before the contract.
+    explore: bool = True  # off = no agent at all
+    mcp: bool = True  # let it ask the MCP servers already set up (read-only lookups only)
+    local_tools: bool = True  # let it run read-only commands of local tools (kubectl, helm, gh, ...)
+    workspace: bool = True  # let it read the other repos of the workspace `sarathi init` set up
     mcp_home: str | None = None  # where ~/.claude.json lives (default $HOME)
     mcp_configs: list[str] = field(default_factory=list)  # more MCP config files to read
-    relevance: bool = True  # with a ticket, reviewers drop discovered items the ticket does not need
+    workspace_repos: list[str] | None = None  # default: the workspace from `sarathi init` that holds the repo
+    explore_budget_usd: float = 0.5  # the agent's own cap, inside the run's budget
+    explore_turns: int = 30
+    explore_items: int = 12
+    relevance: bool = True  # reviewers drop discovered items the request does not need
     relevance_threshold: float = 4.0  # dropped only when every reviewer scores an item below this (0-10)
 
 
@@ -151,6 +159,8 @@ class Commander:
         if ticket is not None:
             n_ctx, out.discovery = self._discover(run_id, n_ctx, repo, ticket, graph, ctx)
             found = [i.ref for i in out.discovery.of("service")]
+        elif self.cfg.explore and given is None:
+            n_ctx, out.discovery = self._explore_prompt(run_id, n_ctx, repo, prompt, ctx)
         if graph is not None:
             n_imp0 = self.store.add_node(run_id, "impact", "Find callers of the services the request names", after=n_ctx)
             named = impact.services_named(prompt, graph.services()) or found
@@ -322,41 +332,84 @@ class Commander:
         found = discover.discover(repo, ticket, graph)
         self.store.set_node(n_d, "done", found.to_dict())
         self.echo(f"discovery: {len(found.items)} items for {', '.join(found.terms) or 'no terms'}")
-        if self.cfg.mcp:
-            n_d = self._mcp_context(run_id, n_d, repo, ticket, found)
+        request = ticket.as_prompt("")
+        if self.cfg.explore:
+            n_d = self._explore(run_id, n_d, repo, request, found)
         if self.cfg.relevance and found.items:
-            n_d = self._relevance(run_id, n_d, ticket, found)
+            n_d = self._relevance(run_id, n_d, request, found)
         ctx.discovery = found.render()
         ctx.gaps = found.gaps
         return n_d, found
 
-    def _mcp_context(self, run_id: str, after: str, repo: Path, ticket: Ticket, found: discover.Discovery) -> str:
-        """Ask the MCP servers already set up for context; only read-only tools, every call recorded."""
-        servers = mcpctx.find_servers(repo, self.cfg.mcp_home, self.cfg.mcp_configs)
-        if not servers:
-            return after
-        n = self.store.add_node(run_id, "mcp", "Ask connected tools for context", after=after)
-        res = mcpctx.McpResult(servers=servers)
+    def _explore_prompt(self, run_id: str, after: str, repo: Path, prompt: str, ctx) -> tuple[str, discover.Discovery | None]:
+        """A plain prompt: only the agent's findings (the worker reads the repo itself), pruned the same way."""
+        found = discover.Discovery(about="request")
+        n = self._explore(run_id, after, repo, prompt, found)
+        if n == after:
+            return after, None
+        if self.cfg.relevance and found.items:
+            n = self._relevance(run_id, n, prompt, found)
+        if found.items:
+            ctx.discovery = found.render()
+        return n, found
+
+    def _explore(self, run_id: str, after: str, repo: Path, request: str, found: discover.Discovery) -> str:
+        """The discovery agent explores what is set up here, read-only; every call is recorded on the plan graph."""
+        cfg = self.cfg
+        sources = explore.survey(
+            repo,
+            mcp=cfg.mcp,
+            local_tools=cfg.local_tools,
+            files=cfg.workspace,
+            mcp_home=cfg.mcp_home,
+            mcp_configs=cfg.mcp_configs,
+            workspace_repos=cfg.workspace_repos,
+        )
+        if not sources.outside_repo():
+            return after  # nothing beyond the repo itself, which the worker reads anyway
+        n = self.store.add_node(run_id, "explore", "Explore connected tools, local tools and workspace repos", after=after)
+        self.store.set_node(n, "running")
+        res = explore.ExploreResult(sources=sources)
+        budget = cfg.explore_budget_usd
+        rem = self._remaining(run_id)
+        if rem is not None:
+            budget = min(budget, rem)
+        box = explore.Toolbox(sources, res.calls)
         try:
-            raw, res.cost_usd, res.error = self.backend.gather_mcp_context(
-                mcpctx.ask_for(ticket.as_prompt(""), found.render()), servers, repo, res.calls
+            raw, res.cost_usd, res.error = self.backend.explore(
+                explore.ask_for(request, found.render() if found.items else ""),
+                box,
+                max_items=cfg.explore_items,
+                max_turns=cfg.explore_turns,
+                budget_usd=budget,
             )
-            res.items = mcpctx.clean_items(raw, servers, 8)
-        except Exception as e:  # a broken server must not stop the run
+            res.items = explore.clean_items(raw, sources, cfg.explore_items)
+        except Exception as e:  # a broken server or tool must not stop the run
             res.error = str(e)[:300]
         self.store.add_cost(run_id, n, res.cost_usd)
         for it in res.items:
             found.items.append(
-                discover.Item("mcp", f"{it['server']}: {it['ref']}", f"{it['why']} (via {it['tool']})", 0.0, [it["summary"]])
+                discover.Item(
+                    explore.kind_of(it["source"]),
+                    f"{it['source']}: {it['ref']}",
+                    f"{it['why']} (via {it['via']})",
+                    0.0,
+                    [it["summary"]],
+                )
             )
         self.store.set_node(n, "failed" if res.error and not res.items else "done", res.to_dict())
-        self.echo(f"mcp: {len(res.items)} items from {', '.join(s.name for s in servers)}")
+        denied = sum(1 for c in res.calls if not c.get("allowed"))
+        self.echo(
+            f"explore: {len(res.items)} items from {len(res.calls)} calls"
+            + (f" ({denied} refused)" if denied else "")
+            + (f"; error: {res.error}" if res.error else "")
+        )
         return n
 
-    def _relevance(self, run_id: str, after: str, ticket: Ticket, found: discover.Discovery) -> str:
-        """Separate reviewers drop what the ticket does not need; the dropped items stay on the plan graph."""
-        n = self.store.add_node(run_id, "relevance", "Drop context the ticket does not need", after=after)
-        res = relevance.review(self.backend, ticket.as_prompt(""), found, self.cfg.relevance_threshold)
+    def _relevance(self, run_id: str, after: str, request: str, found: discover.Discovery) -> str:
+        """Separate reviewers drop what the request does not need; the dropped items stay on the plan graph."""
+        n = self.store.add_node(run_id, "relevance", "Drop context the request does not need", after=after)
+        res = relevance.review(self.backend, request, found, self.cfg.relevance_threshold)
         self.store.add_cost(run_id, n, res.cost_usd)
         relevance.apply(found, res)
         self.store.set_node(n, "done", res.to_dict())

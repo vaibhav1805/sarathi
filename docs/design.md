@@ -42,7 +42,7 @@ Sarathi takes those jobs so one prompt is enough.
 | Review council | Independent read-only reviewers, one lens each (scope, tests, impact), sized by risk. At the plan gate they can add checks or object (the contract is derived again once, then the run stops as `council_blocked`); at the change gate objections become failing report lines and drive a re-plan. They can only make the contract stricter; deterministic checks still decide done. See [review council](council.md). | `council.py` |
 | Saved contracts | `sarathi contract --out` and `run --contract`: read and edit the contract before any code changes. | `cli.py` |
 | Ticket input | `--issue` reads a GitHub issue or Jira issue; discovery finds code, docs, Graphify nodes, commits and services with a reason for each, records them in the plan graph, and lists what the ticket leaves open. The contract must state assumptions for those. | `ticket.py`, `discover.py` |
-| MCP context | With a ticket, a tool-less agent asks the MCP servers already set up (repo `.mcp.json`, `~/.claude.json`) for context; a hook allows only lookup tools and records every call. | `mcpctx.py` |
+| Discovery agent | Before the contract, for a ticket or a plain prompt, an agent with no built-in tools explores the MCP servers already set up (repo `.mcp.json`, `~/.claude.json`), installed local tools and the workspace's other repos. Local commands go through a per-tool read-only allowlist; files through Sarathi's own masked readers; MCP tools only when lookup-named. Own budget; every call recorded with what it found. | `explore.py`, `localtools.py`, `mcpctx.py` |
 | Relevance review | Two reviewers (change, risk) score each discovered item; items both score below 4 are dropped and recorded with reasons. Services and ticket-named items are kept. | `relevance.py` |
 | Secret guard | Discovery skips secret-looking files and masks credential-looking lines; read-only agents are refused reads of those files. | `secretfiles.py`, `hooks.py` |
 
@@ -88,6 +88,11 @@ review, and the Stop hook only runs deterministic checks.
   language ("the button says Checkout") finds code only where the same words
   appear; the contract writer then reads further on its own. Confluence and
   other wikis are read only through MCP servers you have set up.
+- The local-tool allowlist reads output that can still hold sensitive values
+  it does not recognize: a ConfigMap with a password under an unusual key, or a
+  custom resource that embeds credentials. Environment variable values and
+  credential-shaped lines are hidden; other values are not. Run discovery with
+  `--no-local-tools` against clusters where that matters.
 - MCP tools are judged read-only by name, not by what they do. A lookup-named
   tool with side effects would be allowed; a read tool with an unusual name is
   refused. Tool annotations (`readOnlyHint`) are not read yet.
@@ -114,7 +119,9 @@ src/sarathi/
   context.py    repo context (files, README, conventions, test commands)
   ticket.py     GitHub and Jira ticket readers; what a ticket leaves open
   discover.py   finds code, docs, history and services for a ticket, with reasons
-  mcpctx.py     finds MCP servers already set up; read-only guard for the MCP context agent
+  explore.py    the discovery agent: sources, its read-only file tools, guard, answer cleanup
+  localtools.py read-only allowlist per local tool (kubectl, helm, docker, git, gh, aws, ...)
+  mcpctx.py     finds MCP servers already set up; judges MCP tools read-only by name
   relevance.py  change and risk reviewers that drop unrelated discovered items
   secretfiles.py  files and lines that never reach a model
   impact.py     callers of changed services, via crossdep; coverage and scope checks

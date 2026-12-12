@@ -44,8 +44,8 @@ class Backend(Protocol):
     def refine_check(
         self, check: Criterion, failure: str, change: str, repo: Path, contract: GoalContract
     ) -> tuple[dict[str, Any], float]: ...
-    def gather_mcp_context(
-        self, ask: str, servers: list[Any], repo: Path, calls: list[dict[str, Any]], max_items: int = 8
+    def explore(
+        self, ask: str, box: Any, max_items: int = 12, max_turns: int = 30, budget_usd: float | None = None
     ) -> tuple[list[Any], float, str]: ...
     def rate_context(self, ticket_text: str, listing: str, lens: str, question: str) -> tuple[list[Any], float]: ...
 
@@ -268,27 +268,30 @@ class ClaudeBackend:
         res, cost, _ = self._run(prompt, opts)
         return dict(res["structured"] or {"verdict": "unsure", "reason": res["error"] or "no answer"}), cost
 
-    def gather_mcp_context(
-        self, ask: str, servers: list[Any], repo: Path, calls: list[dict[str, Any]], max_items: int = 8
+    def explore(
+        self, ask: str, box: Any, max_items: int = 12, max_turns: int = 30, budget_usd: float | None = None
     ) -> tuple[list[Any], float, str]:
-        """A tool-less agent that may call only read-only tools of the given MCP servers."""
+        """The discovery agent: no built-in tools; Sarathi's own read-only tools plus read-only MCP lookups."""
         from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
 
-        from .mcpctx import MCP_SCHEMA, MCP_SYSTEM, make_mcp_guard
+        from .explore import EXPLORE_SCHEMA, EXPLORE_SYSTEM, LOCAL_SERVER, make_guard, sdk_server
 
+        servers = {s.name: s.config for s in box.sources.servers}
+        servers[LOCAL_SERVER] = sdk_server(box)
         opts = ClaudeAgentOptions(
-            cwd=str(repo),
+            cwd=str(box.sources.repo),
             model=self.model,
             cli_path=self.cli_path,
-            system_prompt=MCP_SYSTEM.format(max_items=max_items),
-            tools=[],  # no file, shell or web tools at all
-            mcp_servers={s.name: s.config for s in servers},
+            system_prompt=EXPLORE_SYSTEM.format(max_items=max_items),
+            tools=[],  # no built-in file, shell or web tools at all
+            mcp_servers=servers,
             strict_mcp_config=True,  # only these servers, not whatever else is configured
-            allowed_tools=[f"mcp__{s.name}" for s in servers],
+            allowed_tools=[f"mcp__{name}" for name in servers],
             setting_sources=[],
-            max_turns=20,
-            output_format={"type": "json_schema", "schema": MCP_SCHEMA},
-            hooks={"PreToolUse": [HookMatcher(matcher=".*", hooks=[make_mcp_guard(calls)])]},
+            max_turns=max_turns,
+            max_budget_usd=budget_usd,
+            output_format={"type": "json_schema", "schema": EXPLORE_SCHEMA},
+            hooks={"PreToolUse": [HookMatcher(matcher=".*", hooks=[make_guard(box.calls)])]},
         )
         res, cost, _ = self._run(ask, opts)
         s = res["structured"] if isinstance(res["structured"], dict) else {}
@@ -340,8 +343,9 @@ class FakeBackend:
     review_verdict: bool = True
     refine_answer: dict[str, Any] | None = None
     refine_asked: list[dict[str, str]] = field(default_factory=list)
-    mcp_items: list[dict[str, str]] = field(default_factory=list)  # what the MCP agent "finds"
-    mcp_tool_calls: list[str] = field(default_factory=list)  # tools the fake MCP agent tries, run through the guard
+    explore_items: list[dict[str, str]] = field(default_factory=list)  # what the discovery agent "finds"
+    explore_calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)  # (tool, input) it tries
+    explore_asked: list[str] = field(default_factory=list)
     ratings: dict[str, dict[str, float]] = field(default_factory=dict)  # lens -> item ref -> score (default 7)
     rating_fails: bool = False
     calls: list[str] = field(default_factory=list)
@@ -385,18 +389,23 @@ class FakeBackend:
         answer = self.refine_answer or {"verdict": "unsure", "reason": "fake reviewer has no answer"}
         return dict(answer), self.cost_per_call
 
-    def gather_mcp_context(
-        self, ask: str, servers: list[Any], repo: Path, calls: list[dict[str, Any]], max_items: int = 8
+    def explore(
+        self, ask: str, box: Any, max_items: int = 12, max_turns: int = 30, budget_usd: float | None = None
     ) -> tuple[list[Any], float, str]:
+        """Plays back `explore_calls` through the same guard and Toolbox a real agent goes through."""
         import anyio
 
-        from .mcpctx import make_mcp_guard
+        from .explore import LOCAL_SERVER, make_guard
 
-        self.calls.append("mcp")
-        guard = make_mcp_guard(calls)
-        for tool in self.mcp_tool_calls:
-            anyio.run(guard, {"tool_name": tool, "tool_input": {"query": "fake"}}, None, None)
-        return [dict(i) for i in self.mcp_items], self.cost_per_call, ""
+        self.calls.append("explore")
+        self.explore_asked.append(ask)
+        guard = make_guard(box.calls)
+        own = f"mcp__{LOCAL_SERVER}__"
+        for name, args in self.explore_calls:
+            out = anyio.run(guard, {"tool_name": name, "tool_input": args}, None, None)
+            if not out and name.startswith(own):
+                box.handle(name[len(own) :], args)
+        return [dict(i) for i in self.explore_items], self.cost_per_call, ""
 
     def rate_context(self, ticket_text: str, listing: str, lens: str, question: str) -> tuple[list[Any], float]:
         import re

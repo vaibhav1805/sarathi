@@ -85,8 +85,16 @@ def _ticket(args: argparse.Namespace):
 
 
 def _context_cfg(args: argparse.Namespace) -> dict:
-    """Ticket context switches shared by run and contract."""
-    return {"mcp": not args.no_mcp, "mcp_configs": args.mcp_config or [], "relevance": not args.no_relevance}
+    """Discovery switches shared by run (in the terminal and from Claude Code) and contract."""
+    return {
+        "explore": not args.no_explore,
+        "mcp": not args.no_mcp,
+        "local_tools": not args.no_local_tools,
+        "workspace": not args.no_workspace,
+        "mcp_configs": args.mcp_config or [],
+        "explore_budget_usd": args.explore_budget,
+        "relevance": not args.no_relevance,
+    }
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -151,6 +159,7 @@ def _run_job(args: argparse.Namespace) -> int:
             impact_depth=args.impact_depth,
             stop_on_repeat=not args.no_stop_on_repeat,
             refine=not args.no_refine,
+            **_context_cfg(args),
         )
         holder: dict = {}
 
@@ -221,26 +230,32 @@ def cmd_contract(args: argparse.Namespace) -> int:
 def cmd_discover(args: argparse.Namespace) -> int:
     """Read a ticket and show the context Sarathi would hand the model. No model is called."""
     from .discover import discover
+    from .explore import survey
     from .impact import graph_for
-    from .mcpctx import find_servers
 
     ticket = _ticket(args)
     _workspace_crossdep(args)
     ctx = gather(args.repo, crossdep_db=args.crossdep_db)
     graph = graph_for(Path(args.repo).resolve(), ctx.crossdep_db, ctx.crossdep_bin)
     found = discover(args.repo, ticket, graph)
-    servers = [s.describe() for s in find_servers(args.repo)]
+    sources = survey(args.repo).describe()
     if args.json:
-        print(json.dumps({"ticket": ticket.to_dict(), "discovery": found.to_dict(), "mcp_servers": servers}, indent=2))
+        print(json.dumps({"ticket": ticket.to_dict(), "discovery": found.to_dict(), **sources}, indent=2))
         return 0
     print(f"{ticket.key}: {ticket.title}" + (f"\n{ticket.url}" if ticket.url else ""))
     print()
     print(found.render())
     if found.skipped_secret:
         print(f"\n({found.skipped_secret} files that look like secrets were skipped)")
-    if servers:
-        names = ", ".join(f"{s['name']} ({s['source']})" for s in servers)
-        print(f"\nA run would also ask these MCP servers, read-only, and then drop unrelated items: {names}")
+    servers = ", ".join(f"{s['name']} ({s['source']})" for s in sources["mcp_servers"])
+    tools = ", ".join(sources["local_tools"])
+    repos = ", ".join(sources["repos"][1:])
+    if servers or tools or repos:
+        print("\nA run would also send the discovery agent, read-only, to:")
+        for label, val in (("MCP servers", servers), ("local tools", tools), ("other workspace repos", repos)):
+            if val:
+                print(f"- {label}: {val}")
+        print("and then drop what reviewers judge unrelated.")
     return 0
 
 
@@ -419,14 +434,20 @@ def main(argv: list[str] | None = None) -> int:
 
     def ticket_flags(sp: argparse.ArgumentParser) -> None:
         sp.add_argument(
-            "--no-mcp", action="store_true", help="with --issue, do not ask the MCP servers already set up for context"
+            "--no-explore",
+            action="store_true",
+            help="no discovery agent: do not explore MCP servers, local tools or workspace repos before the contract",
         )
+        sp.add_argument("--no-mcp", action="store_true", help="discovery agent: do not ask the MCP servers already set up")
+        sp.add_argument(
+            "--no-local-tools", action="store_true", help="discovery agent: do not run local tools (kubectl, helm, gh, ...)"
+        )
+        sp.add_argument("--no-workspace", action="store_true", help="discovery agent: do not read the workspace's other repos")
         sp.add_argument(
             "--mcp-config", action="append", help="another MCP config file to read (JSON with mcpServers); repeatable"
         )
-        sp.add_argument(
-            "--no-relevance", action="store_true", help="with --issue, keep everything discovery found (no relevance review)"
-        )
+        sp.add_argument("--explore-budget", type=float, default=0.5, help="cost cap for the discovery agent in USD (default 0.5)")
+        sp.add_argument("--no-relevance", action="store_true", help="keep everything discovery found (no relevance review)")
 
     issue_help = (
         "work on a ticket: a GitHub issue URL or owner/repo#N, a Jira key (needs JIRA_BASE_URL, JIRA_EMAIL, "

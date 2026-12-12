@@ -283,6 +283,7 @@ def main() -> int:
         help="review council size (default: auto offline, off with --real so real runs only pay for it when asked)",
     )
     ap.add_argument("--no-council", action="store_true", help="same as --council off")
+    ap.add_argument("--no-explore", action="store_true", help="no discovery agent (MCP servers, local tools, workspace repos)")
     args = ap.parse_args()
     ticket = read_ticket(args.issue) if args.issue else None
     if not args.crossdep:
@@ -310,22 +311,46 @@ def main() -> int:
         # The fake relevance reviewers call two word-match hits unrelated: the Instana agent script
         # ("endpoint") and the CI workflow ("checkout" as in actions/checkout). A real run asks a model.
         noise = {"Swarm/instana-agent.sh": 1, ".github/workflows/push.yml": 0}
+        # The fake discovery agent runs one read-only git command and tries one that writes (refused in code).
+        own = "mcp__sarathi_discovery__"
         backend = FakeBackend(
             contract=NARROW,
             revisions=[WIDE],
             steps=steps,
             cost_per_call=0.02,
             ratings={"change": noise, "risk": noise},
+            explore_calls=[
+                (own + "list_sources", {}),
+                (own + "run_command", {"tool": "git", "args": ["log", "-3", "--oneline", "--", "payment"]}),
+                (own + "run_command", {"tool": "git", "args": ["push", "origin", "HEAD"]}),
+            ],
+            explore_items=[
+                {
+                    "source": "local:git",
+                    "via": "git log -3 --oneline -- payment",
+                    "ref": "payment history",
+                    "summary": "payment's routes have not changed in the pinned history",
+                    "why": "no recent rename to build on or conflict with",
+                }
+            ],
         )
         council = None if size == "off" else Council(FakeCouncil(COUNCIL_SCRIPT, cost_per_call=0.02), size=size)
     store = Store(repo.parent / "sarathi.db")  # outside the repo, so repo-wide checks never search it
-    cfg = RunConfig(budget_usd=args.budget, crossdep_db=str(db), deliver=not args.contract_only)
+    cfg = RunConfig(budget_usd=args.budget, crossdep_db=str(db), deliver=not args.contract_only, explore=not args.no_explore)
     approve = (lambda c: False) if args.contract_only else None
     given = json.loads(Path(args.contract).read_text()) if args.contract else None
     cmd = Commander(backend, store, cfg, approve=approve, echo=print, graph=graph, council=council)
     out = cmd.run("" if ticket else PROMPT, repo, contract=given, ticket=ticket)
+    explored = next((n.detail for n in store.nodes(out.run_id) if n.kind == "explore"), None)
+    if explored:
+        print("\n--- discovery agent: every call, read-only ---")
+        for c in explored["calls"]:
+            print(
+                f"  {'allowed' if c['allowed'] else 'refused'}: {c['tool']} {c['args']}"
+                + (f" ({c['denied']})" if not c["allowed"] else "")
+            )
     if out.discovery is not None:
-        print("\n--- what Sarathi found for the ticket ---")
+        print(f"\n--- what Sarathi found for the {out.discovery.about} ---")
         print(out.discovery.render())
         for d in out.discovery.dropped:
             why = "; ".join(f"{lens} {r['score']:g}: {r['reason']}" for lens, r in d["reviews"].items())
