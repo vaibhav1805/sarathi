@@ -1,36 +1,72 @@
+// How a run goes, in the order commander.py runs it (Commander.run). Shown at width=760.
+// Blue = Sarathi's steps, purple = review council (council.py), amber = you,
+// green = checks and delivery, red = stops.
 digraph loop {
-  graph [rankdir=TB, fontname="Helvetica", bgcolor="white", pad=0.4, nodesep=0.6, ranksep=0.5];
-  node  [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", color="#3367d6", fillcolor="#e8f0fe", margin="0.18,0.08"];
-  edge  [fontname="Helvetica", fontsize=9, color="#5f6368", fontcolor="#5f6368", arrowsize=0.7];
+  graph [rankdir=TB, fontname="Helvetica", bgcolor="white", pad=0.25, nodesep=0.3, ranksep=0.28, newrank=true];
+  node  [fontname="Helvetica", fontsize=12.5, shape=box, style="filled,rounded", color="#3367d6", fillcolor="#e8f0fe", margin="0.12,0.05"];
+  edge  [fontname="Helvetica", fontsize=11, color="#5f6368", fontcolor="#5f6368", arrowsize=0.7];
 
-  prompt   [label="Your prompt\none line, even a vague one", fillcolor="#f1f3f4", color="#5f6368"];
-  context  [label="Repo context\nfiles · conventions · test commands\n+ callers, if crossdep is present"];
-  contract [label="Goal contract\ncriteria · out of scope · protected paths\nat least one blocking deterministic check\ncheck lint refuses checks that can never pass"];
-  approve  [label="You approve it\n(or edit contract.json first)", style="filled,rounded,bold", fillcolor="#fef7e0", color="#b06000"];
-  baseline [label="Baseline\nthe checks should fail before any work"];
-  budget   [label="One budget per run (default $5)\nevery model call counts;\nchecked before each attempt;\nworker turns also capped by the SDK", shape=note, fillcolor="#fce8e6", color="#c5221f"];
+  input [fillcolor="#f1f3f4", color="#5f6368",
+         label=<<B>Your prompt, or a ticket</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">--issue: a GitHub issue or Jira key<BR/>from a terminal or from Claude Code</FONT>>];
+  context [label=<<B>Repo context</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">files · conventions · test commands</FONT>>];
+
+  subgraph cluster_discover {
+    label=<<B>Discovery</B> · read-only>; labeljust=l; style="rounded,dashed"; color="#3367d6"; fontname="Helvetica"; fontsize=11.5; fontcolor="#3367d6"; margin=8;
+    ticket [label=<<B>Ticket search</B> <FONT POINT-SIZE="11" COLOR="#5f6368">(tickets only)</FONT><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">code, docs, history it touches</FONT>>];
+    agent  [label=<<B>Discovery agent</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">MCP servers (Jira, Confluence),<BR/>local tools (kubectl, helm, gh),<BR/>other workspace repos<BR/>lookups only · own budget</FONT>>];
+    relev  [label=<<B>Relevance</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">reviewers drop what<BR/>the request doesn't need</FONT>>];
+  }
+  impact [label=<<B>Callers</B> <FONT POINT-SIZE="11" COLOR="#5f6368">(with crossdep)</FONT><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">services that call the named ones</FONT>>];
+
+  contract [label=<<B>Goal contract</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">checks · out of scope · protected paths<BR/>sent back once if a caller has no check<BR/>or lint finds a check that can't pass</FONT>>];
+  plangate [fillcolor="#f3e8ff", color="#7c3aed", penwidth=1.5,
+            label=<<B>Council: plan gate</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">1 to 3 reviewers · may add<BR/>checks, never remove one</FONT>>];
+  blocked  [fillcolor="#fce8e6", color="#c5221f",
+            label=<<B>Stop: council_blocked</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">objects again;<BR/>no code changed</FONT>>];
+  approve  [fillcolor="#fef7e0", color="#b06000", penwidth=1.8,
+            label=<<B>You approve the contract</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">terminal, or a Claude Code dialog</FONT>>];
+  budget [shape=note, fillcolor="#fce8e6", color="#c5221f", style=filled,
+          label=<<B>One budget per run</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">default $5; every model call<BR/>counts, reviewers too; checked<BR/>before each attempt and gate.<BR/>Spent: stop, nothing delivered</FONT>>];
+  baseline [label=<<B>Baseline</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">the checks should fail before any work</FONT>>];
 
   subgraph cluster_attempt {
-    label="One attempt"; labeljust=l; style="rounded,dashed"; color="#9aa0a6"; fontname="Helvetica"; fontsize=10; fontcolor="#5f6368"; margin=16;
-    implement [label="Claude Code implements\nguard hook on every tool call"];
-    verifier  [label="Independent verifier\nruns every check itself\nno credentials · deny list · timeouts", fillcolor="#e6f4ea", color="#137333", penwidth=1.4];
-    {rank=same; implement; verifier;}
+    label="One attempt"; labeljust=l; style="rounded,dashed"; color="#9aa0a6"; fontname="Helvetica"; fontsize=11.5; fontcolor="#5f6368"; margin=10;
+    implement [label=<<B>Claude Code implements</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">guard hook on every tool call</FONT>>];
+    verify    [fillcolor="#e6f4ea", color="#137333", penwidth=1.8,
+               label=<<B>Independent verifier</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">runs every check itself<BR/>no credentials · deny list · timeouts</FONT>>];
   }
 
-  deliver [label="Commit on sarathi/<run>\nor a draft PR (--pr)\nnever merges", fillcolor="#e6f4ea", color="#137333", penwidth=1.6];
-  replan  [label="Replan\nfresh session, failures in the brief"];
-  stuck   [label="Stop: stuck\nsame checks failed twice in a row\n(the check may be wrong)", fillcolor="#fce8e6", color="#c5221f"];
-  maxed   [label="Stop: out of attempts\n(--max-attempts, default 3)", fillcolor="#fce8e6", color="#c5221f"];
+  refine [label=<<B>Check refinement</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">a separate reviewer:<BR/>is the check wrong?<BR/>narrowed to skip files this<BR/>run added: applied; any<BR/>other change: your yes</FONT>>];
+  changegate [fillcolor="#f3e8ff", color="#7c3aed", penwidth=1.5,
+              label=<<B>Council: change gate</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">reads the diff;<BR/>added checks run now;<BR/>an objection counts<BR/>as a failing check</FONT>>];
+  replan [label=<<B>Replan</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">fresh session,<BR/>failures<BR/>in the brief</FONT>>];
 
-  prompt -> context -> contract -> approve -> baseline -> implement;
-  implement -> verifier [label="worker tries to stop:\nStop hook fires", color="#b06000", fontcolor="#b06000"];
-  verifier -> implement [label="fail: sent back with the failing\nchecks, same session (up to 3x)", color="#b06000", fontcolor="#b06000"];
-  verifier -> deliver [label="  all blocking checks pass", color="#137333", fontcolor="#137333", penwidth=1.4];
-  verifier -> replan  [label="  still failing", color="#c5221f", fontcolor="#c5221f"];
-  replan -> implement [label="next attempt", constraint=false];
-  replan -> stuck [color="#c5221f"];
+  stuck  [fillcolor="#fce8e6", color="#c5221f",
+          label=<<B>Stop: stuck</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">same checks or<BR/>objection again</FONT>>];
+  deliver [fillcolor="#e6f4ea", color="#137333", penwidth=1.8,
+           label=<<B>Commit on sarathi/&lt;run&gt;</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">or a draft PR (--pr)<BR/>never merges</FONT>>];
+  maxed  [fillcolor="#fce8e6", color="#c5221f",
+          label=<<B>Stop: failed</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">out of attempts<BR/>(default 3)</FONT>>];
+
+  input -> context -> ticket -> agent -> relev -> impact -> contract -> plangate;
+  plangate:e -> contract:e [label=" objection: derive\n again, once", color="#7c3aed", fontcolor="#7c3aed", constraint=false];
+  plangate -> blocked  [color="#c5221f"];
+  plangate -> approve  [label=" no objection", color="#7c3aed", fontcolor="#7c3aed"];
+  approve -> baseline -> implement;
+  implement -> verify [label=" tries to stop: the Stop\n hook runs the checks", color="#b06000", fontcolor="#b06000"];
+  implement -> verify [dir=back, label="fail: sent back,\nsame session\n(up to 3x) ", color="#b06000", fontcolor="#b06000"];
+  verify -> refine [label="same checks failed\ntwice in a row ", color="#c5221f", fontcolor="#c5221f"];
+  verify -> changegate [label=" all blocking\n checks pass", color="#137333", fontcolor="#137333", penwidth=1.5];
+  verify -> replan [label=" other\n failures", color="#c5221f", fontcolor="#c5221f"];
+  refine -> changegate [label="pass\nnow", color="#137333", fontcolor="#137333", style=dashed, constraint=false];
+  changegate -> replan [label="objection", color="#7c3aed", fontcolor="#7c3aed", style=dashed, constraint=false];
+  replan:e -> implement:e [label=" next\n attempt", constraint=false];
+  refine -> stuck [color="#c5221f"];
+  changegate -> deliver [label=" no objection", color="#137333", fontcolor="#137333", penwidth=1.5];
   replan -> maxed [color="#c5221f"];
 
+  {rank=same; plangate; blocked;}
   {rank=same; approve; budget;}
-  {rank=same; deliver; replan;}
+  {rank=same; refine; changegate; replan;}
+  {rank=same; stuck; deliver; maxed;}
 }

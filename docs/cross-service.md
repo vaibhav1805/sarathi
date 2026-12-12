@@ -28,7 +28,8 @@ Without crossdep, Sarathi still works; it just has no callers to check.
    `PAYMENT_HOST` variables. The model writing the contract sees each caller
    with file-and-line evidence, and can use crossdep's MCP tools
    (`get_dependents`, `get_edge_evidence`, `get_edge_code`, ...). Callers are
-   looked up when the prompt uses crossdep's name for the service.
+   looked up when the prompt uses crossdep's name for the service, or when
+   ticket discovery finds the service.
 2. **After the contract.** The contract lists the `services` it changes. Every
    caller of those services needs a blocking check marked
    `"protects": "caller->service"`, or a waiver with a reason. If one is missing,
@@ -65,7 +66,7 @@ In the real-model run that passed, the model's first draft left out web and
 load-gen, so Sarathi sent it back. The second draft checked every caller:
 
 <p align="center">
-  <img src="images/robot-shop-callers.svg" alt="robot-shop: payment is being changed. web calls it at one hop through the nginx /api/payment/ route; load and load-gen call it at two hops via web. The model wrote checks for every caller: web-calls-checkout and web-nginx-proxy-intact for web, load-k8s-intact for load, and loadgen-calls-checkout and loadgen-compose-intact for load-gen. A note says a caller with no check and no waiver sends the contract back to the model once, and if still missing the run stops before any code is written." width="900">
+  <img src="images/robot-shop-callers.svg" alt="Who calls payment in robot-shop when its /pay/<id> route is renamed to /checkout/<id>. web calls payment through nginx's /api/payment/ route (1 hop) and is covered by web-calls-checkout and web-nginx-proxy-intact. load, a Kubernetes deployment, and load-gen, the load generator script, call web (2 hops). load is covered by load-k8s-intact; load-gen by loadgen-calls-checkout and loadgen-compose-intact. A note: a caller with no check and no waiver sends the contract back to the model once, and if it is still missing, the run stops before any code is written." width="800">
 </p>
 
 The model also wrote its own test for the new route, because robot-shop has
@@ -73,8 +74,10 @@ none. The worker passed all 12 checks on its first attempt; the full story,
 including the three runs that failed first, is in
 [evidence](evidence.md#robot-shop-with-a-real-model).
 
-Try the scripted version (free, needs `crossdep` on `PATH` and network access
-to fetch robot-shop at a pinned commit):
+Try the scripted version (free, needs network access to fetch robot-shop at a
+pinned commit, and crossdep: on your `PATH`, or the checksum-checked copy
+`sarathi init` downloads to `~/.local/state/sarathi/bin/crossdep`, passed with
+`--crossdep`):
 
 ```bash
 python examples/robot_shop_demo.py              # scripted model

@@ -5,6 +5,10 @@ plan, before any code changes, and at the change, after every check passes and
 before anything is delivered. Each reviewer is a fresh, read-only model session
 with one lens. It did not write the contract or the code.
 
+The council is on by default (`--council auto`) and has tests with scripted
+reviewers only. No real-model run has used it yet, so its cost and usefulness
+on real repos are not measured.
+
 ## Gates
 
 | Gate | When | What a reviewer sees |

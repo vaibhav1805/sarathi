@@ -16,13 +16,15 @@ pip install -e .          # from a clone, until sarathi-agent is on PyPI
 sarathi init --workspace ~/code
 ```
 
+Example output (your paths and versions will differ):
+
 ```
 [ok  ] workspace: /home/you/code: 3 repos under it (payments, web, loadgen)
 [ok  ] crossdep: crossdep 0.2.2 at ~/.local/state/sarathi/bin/crossdep (downloaded release v0.2.2, checksum verified)
 [skip] model pass: offline readers only. Structure docs and semantic search need a model: run `sarathi init --docs` to add them
 [ok  ] crossdep scan: 3 repo(s): 6 services, 15 edges (1 flagged) in 0.4s -> ~/.local/state/sarathi/workspaces/code-1a2b3c4d/crossdep.db
 [ok  ] Claude Code: /usr/local/bin/claude 2.1.346 (Claude Code)
-[ok  ] model access: signed in to Claude Code
+[ok  ] model access: Claude Code is signed in (claude.ai)
 [ok  ] config: ~/.local/state/sarathi/config.json
 [ok  ] Claude Code entry: wrote the sarathi MCP server to /home/you/code/.mcp.json
 ```
@@ -122,9 +124,11 @@ The contract is yours to approve, not the agent's that asked for the run.
   not a sandbox, so keep runs in a container as [Safety](../README.md#safety-in-one-screen)
   says.
 
-A contract nobody answers expires after an hour and nothing runs. A reviewer's
-proposal to narrow a failing check also needs a person, so background runs don't
-apply it; they stop as `stuck` instead.
+A contract nobody answers expires after an hour and nothing runs. When the same
+checks fail twice, a background run still applies a narrower check that only
+leaves out files the run itself added. Any other change a reviewer proposes needs
+a person, so the run doesn't apply it and stops as `stuck` (or `failed` on its
+last attempt).
 
 From a terminal:
 
@@ -160,6 +164,13 @@ Everything is under `$SARATHI_HOME`, by default `~/.local/state/sarathi`:
 | `sarathi.db` | Every run's plan graph and costs |
 
 `.mcp.json` in the workspace folder holds the full path of the `sarathi` command,
-so commit it only if everyone's path matches.
+so commit it only if everyone's path matches. When the workspace is a single repo
+(`sarathi init` with no `--workspace`), `.mcp.json` lands inside that repo: add it
+to `.gitignore` or commit it before a run, because delivery commits every
+untracked file that isn't ignored.
+
+To undo `init`: remove the `sarathi` entry from `.mcp.json` (or run
+`claude mcp remove sarathi` for the `user` mode, or uninstall the plugin), and
+delete `$SARATHI_HOME` if you want the graphs and run history gone too.
 
 **Next:** [Concepts](concepts.md)
