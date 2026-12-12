@@ -125,8 +125,9 @@ review, and the Stop hook only runs deterministic checks.
 - Call-site detection is pattern-based (routes, URLs, host variables). Callers
   that use a generated client or a message queue are found only through
   crossdep's edges, without line-level call sites.
-- crossdep sometimes has two names for one service (robot-shop's `load` and
-  `load-gen`). The contract then needs a check or a waiver for each name.
+- crossdep sometimes has two names for one service: v0.2.1 lists robot-shop's
+  `load` and `load-gen` apart, and v0.2.3 folds them into `load-gen`. When
+  both show up, the contract needs a check or a waiver for each name.
 - Discovery matches words, not meaning. A ticket written in the users'
   language ("the button says Checkout") finds code only where the same words
   appear; the contract writer then reads further on its own. Confluence and

@@ -112,13 +112,22 @@ WIDE = {
             "protects": "load-gen->payment",
         },
     ],
-    "waivers": [
-        {
-            "edge": "load->payment",
-            "reason": "load is the Kubernetes deployment of the load-gen image; load-gen-calls-checkout covers its code",
-        }
-    ],
+    "waivers": [],
 }
+
+
+def wide_for(caller_names: set[str]) -> dict:
+    """WIDE, plus a waiver when crossdep lists the Kubernetes "load" deployment as its own caller.
+
+    Some crossdep versions fold that deployment into load-gen; others list it separately. Its code is
+    load-gen's, which load-gen-calls-checkout already covers."""
+    if "load" not in caller_names:
+        return WIDE
+    waiver = {
+        "edge": "load->payment",
+        "reason": "load is the Kubernetes deployment of the load-gen image; load-gen-calls-checkout covers its code",
+    }
+    return {**WIDE, "waivers": [waiver]}
 
 
 def step_rename_route(repo: Path, _: int) -> None:
@@ -347,7 +356,8 @@ def main() -> int:
     sh(crossdep, "scan", str(repo), "--db", str(db))
     graph = CrossdepGraph(crossdep, str(db), repo)
     print(f"robot-shop at {repo} ({PINNED[:12]}), crossdep db {db}")
-    print("payment's callers per crossdep:", ", ".join(f"{n} ({d} hop)" for n, d, _ in graph.dependents("payment", 2)))
+    callers = graph.dependents("payment", 2)
+    print("payment's callers per crossdep:", ", ".join(f"{n} ({d} hop)" for n, d, _ in callers))
     print()
 
     size = "off" if args.no_council else (args.council or ("off" if args.real else "auto"))
@@ -365,7 +375,7 @@ def main() -> int:
         own = "mcp__sarathi_discovery__"
         backend = FakeBackend(
             contract=NARROW,
-            revisions=[WIDE],
+            revisions=[wide_for({n for n, _, _ in callers})],
             steps=steps,
             cost_per_call=0.02,
             ratings={"change": noise, "risk": noise},

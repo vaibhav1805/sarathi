@@ -136,8 +136,9 @@ A Graphify `graph.json` in `graphify-out/` is mentioned in the context too.
 - Call-site detection is pattern-based (routes, URLs, host variables). Callers
   that use a generated client or a message queue are found only through
   crossdep's edges, without line-level call sites.
-- crossdep can have two names for one service (robot-shop's `load` and
-  `load-gen`); the contract then needs a check or waiver for each.
+- crossdep can have two names for one service: v0.2.1 lists robot-shop's
+  `load` and `load-gen` apart, and v0.2.3 folds them into `load-gen`. When
+  both show up, the contract needs a check or waiver for each.
 - `impact-scope` looks one hop deep and compares against HEAD, so changes
   already in the working tree count as the worker's.
 
