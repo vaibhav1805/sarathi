@@ -32,6 +32,8 @@ jobs:
         run: python examples/demo.py
       - name: Demo, replan path (mocked model)
         run: python examples/demo.py --stop-blocks 0
+      - name: Ticket discovery (no model)
+        run: sarathi discover --issue tests/fixtures/issues/gh-vague.json --repo tests/fixtures/minishop
 
   cross-service:
     # robot-shop at a pinned commit, scanned by crossdep, with the scripted model.
@@ -52,3 +54,7 @@ jobs:
           go install github.com/vaibhav1805/crossdep/cmd/crossdep@v0.2.1
       - name: robot-shop demo (mocked model)
         run: python -u examples/robot_shop_demo.py --crossdep "$(go env GOPATH)/bin/crossdep"
+      - name: robot-shop demo from a vague ticket (mocked model)
+        run: |
+          python -u examples/robot_shop_demo.py --crossdep "$(go env GOPATH)/bin/crossdep" \
+            --issue examples/issues/robot-shop-pay-to-checkout.json

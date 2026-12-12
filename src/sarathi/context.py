@@ -43,6 +43,8 @@ class RepoContext:
     crossdep_bin: str | None = None
     graphify_graph: str | None = None
     impact: str = ""  # callers of the services the request names, from crossdep
+    discovery: str = ""  # what Sarathi found for a ticket (see discover.py)
+    gaps: list[str] = field(default_factory=list)  # what the ticket leaves open; the contract must state assumptions
 
     def render(self) -> str:
         parts = [f"Repo root: {self.root}"]
@@ -57,6 +59,8 @@ class RepoContext:
             )
         if self.impact:
             parts.append(self.impact)
+        if self.discovery:
+            parts.append(self.discovery)
         if self.graphify_graph:
             parts.append(f"Graphify code graph: {self.graphify_graph}")
         listing = "\n".join(self.files) + ("\n... (truncated)" if self.truncated else "")

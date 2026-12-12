@@ -1,4 +1,4 @@
-"""Command line: `sarathi run "fix the flaky checkout test" --repo .`"""
+"""Command line: `sarathi run "fix the flaky checkout test" --repo .` or `sarathi run --issue acme/shop#42`."""
 
 from __future__ import annotations
 
@@ -44,8 +44,24 @@ def _approve_refinement(old, new, reason: str) -> bool:
     return ans in ("y", "yes")
 
 
+def _ticket(args: argparse.Namespace):
+    """The ticket named by --issue, or None. Exits with a message when it cannot be read."""
+    if not getattr(args, "issue", None):
+        if not args.prompt:
+            raise SystemExit("sarathi: give a request, or a ticket with --issue")
+        return None
+    from .ticket import TicketError, read
+
+    try:
+        return read(args.issue)
+    except TicketError as exc:
+        raise SystemExit(f"sarathi: could not read {args.issue}: {exc}") from None
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     from .commander import Commander, RunConfig
+
+    ticket = _ticket(args)
 
     store = Store(args.db)
     cfg = RunConfig(
@@ -67,7 +83,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         approve_refinement=_approve_refinement,
     )
     given = json.loads(Path(args.contract).read_text()) if args.contract else None
-    out = cmd.run(args.prompt, args.repo, contract=given)
+    out = cmd.run(args.prompt or "", args.repo, contract=given, ticket=ticket)
     print()
     print(store.render(out.run_id))
     for w in out.warnings:
@@ -81,9 +97,10 @@ def cmd_contract(args: argparse.Namespace) -> int:
     """Derive the contract the same way `run` does (callers checked, auto checks added), then stop."""
     from .commander import Commander, RunConfig
 
+    ticket = _ticket(args)
     store = Store(args.db)
     cfg = RunConfig(budget_usd=None, deliver=False, crossdep_db=args.crossdep_db, impact_depth=args.impact_depth)
-    out = Commander(_backend(args), store, cfg, approve=lambda c: False).run(args.prompt, args.repo)
+    out = Commander(_backend(args), store, cfg, approve=lambda c: False).run(args.prompt or "", args.repo, ticket=ticket)
     for w in out.warnings:
         print(f"warning: {w}", file=sys.stderr)
     if out.contract is None:
@@ -92,6 +109,26 @@ def cmd_contract(args: argparse.Namespace) -> int:
         Path(args.out).write_text(out.contract.to_json())
     print(out.contract.render())
     print(f"\n(cost ${out.cost_usd:.4f})", file=sys.stderr)
+    return 0
+
+
+def cmd_discover(args: argparse.Namespace) -> int:
+    """Read a ticket and show the context Sarathi would hand the model. No model is called."""
+    from .discover import discover
+    from .impact import graph_for
+
+    ticket = _ticket(args)
+    ctx = gather(args.repo, crossdep_db=args.crossdep_db)
+    graph = graph_for(Path(args.repo).resolve(), ctx.crossdep_db, ctx.crossdep_bin)
+    found = discover(args.repo, ticket, graph)
+    if args.json:
+        print(json.dumps({"ticket": ticket.to_dict(), "discovery": found.to_dict()}, indent=2))
+        return 0
+    print(f"{ticket.key}: {ticket.title}" + (f"\n{ticket.url}" if ticket.url else ""))
+    print()
+    print(found.render())
+    if found.skipped_secret:
+        print(f"\n({found.skipped_secret} files that look like secrets were skipped)")
     return 0
 
 
@@ -141,8 +178,13 @@ def main(argv: list[str] | None = None) -> int:
             "--impact-depth", type=int, default=2, help="hops of callers the contract must check or waive (default 2)"
         )
 
+    issue_help = (
+        "work on a ticket: a GitHub issue URL or owner/repo#N, a Jira key (needs JIRA_BASE_URL, JIRA_EMAIL, "
+        "JIRA_API_TOKEN), or a saved issue JSON file. The request text, if given, adds instructions."
+    )
     r = sub.add_parser("run", help="derive a contract, run the worker, verify, deliver")
-    r.add_argument("prompt")
+    r.add_argument("prompt", nargs="?", default="")
+    r.add_argument("--issue", help=issue_help)
     common(r)
     r.add_argument("--budget", type=float, default=5.0, help="cost cap for the whole run in USD (default 5)")
     r.add_argument("--max-attempts", type=int, default=3)
@@ -163,10 +205,18 @@ def main(argv: list[str] | None = None) -> int:
     r.set_defaults(func=cmd_run)
 
     c = sub.add_parser("contract", help="only derive and print the goal contract")
-    c.add_argument("prompt")
+    c.add_argument("prompt", nargs="?", default="")
+    c.add_argument("--issue", help=issue_help)
     common(c)
     c.add_argument("--out", help="write the contract JSON here")
     c.set_defaults(func=cmd_contract)
+
+    d = sub.add_parser("discover", help="read a ticket and show the context Sarathi finds for it (no model)")
+    d.add_argument("--issue", required=True, help=issue_help)
+    d.add_argument("--repo", default=".")
+    d.add_argument("--crossdep-db", default=None, help="crossdep database, to name the services that own the code")
+    d.add_argument("--json", action="store_true", help="print the ticket and discovery as JSON")
+    d.set_defaults(func=cmd_discover, prompt="")
 
     v = sub.add_parser("verify", help="run a contract's deterministic checks")
     v.add_argument("contract")

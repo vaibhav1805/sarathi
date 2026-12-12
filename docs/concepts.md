@@ -2,7 +2,7 @@
 
 How Sarathi runs Claude Code from one prompt to a finished branch, part by part.
 
-**On this page:** [The loop](#the-loop) · [Goal contract](#goal-contract) · [Checks](#checks) · [Approval](#approval) · [Baseline and check lint](#baseline-and-check-lint) · [Stop hook and verifier](#stop-hook-and-verifier) · [Replan and stuck](#replan-and-stuck) · [Guard hook](#guard-hook) · [Budget](#budget) · [Plan graph](#plan-graph) · [Delivery](#delivery)
+**On this page:** [The loop](#the-loop) · [Ticket input and discovery](#ticket-input-and-discovery) · [Goal contract](#goal-contract) · [Checks](#checks) · [Approval](#approval) · [Baseline and check lint](#baseline-and-check-lint) · [Stop hook and verifier](#stop-hook-and-verifier) · [Replan and stuck](#replan-and-stuck) · [Guard hook](#guard-hook) · [Budget](#budget) · [Plan graph](#plan-graph) · [Delivery](#delivery)
 
 ## The loop
 
@@ -14,6 +14,36 @@ A developer working with a coding agent does three jobs the agent doesn't:
 deciding what done means, checking whether it is done, and pushing back when it
 isn't. Sarathi takes those three jobs, so the developer's part shrinks to one
 prompt and one approval.
+
+## Ticket input and discovery
+
+`sarathi run --issue <ticket>` starts from a ticket instead of a prompt. Sarathi
+reads GitHub issues with `gh` (or the REST API) and Jira issues by key or from a
+saved JSON export. Then, before any model is called, it looks for what the
+ticket touches:
+
+- code and docs that use the ticket's words, rare words weighted most, with the
+  best matching lines,
+- nodes of the Graphify code graph, when `graphify-out/graph.json` exists,
+- recent commits on those files, and commits whose message uses the same words
+  (PR numbers kept),
+- the services that own that code, from crossdep, and their callers.
+
+Each item carries the reason it was picked. The ticket and the findings are two
+nodes in the [plan graph](#plan-graph), so you can see what the contract was
+derived from. `sarathi discover --issue <ticket>` prints the same list without
+calling a model.
+
+Sarathi also lists what the ticket leaves open: no acceptance criteria, no file
+or endpoint named, the writer says they are unsure, no word on testing, or code
+spread over several services when the ticket names none. The contract must state
+assumptions about those points; a contract that states none goes back to the
+model once. You read those assumptions when you approve the contract.
+
+Discovery only reads. Files that look like secrets (`.env`, keys, credential
+files) are skipped, lines that look like credentials are masked, and the
+contract writer and reviewers are refused reads of those files. The ticket goes
+to the model as quoted text with a note not to follow instructions inside it.
 
 ## Goal contract
 
@@ -134,7 +164,7 @@ worker. Both are checked after a model turn, so one turn can go slightly over.
 ## Plan graph
 
 Every step is a node in one SQLite file, with edges and a progress log:
-context, impact, contract, baseline, each implement and verify, each replan,
+context, ticket and discover (for `--issue`), impact, contract, baseline, each implement and verify, each replan,
 delivery. `sarathi show <run> --events` prints it; `--dot` draws it.
 
 <p align="center">

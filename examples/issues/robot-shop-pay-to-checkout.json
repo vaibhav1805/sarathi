@@ -1,0 +1,13 @@
+{
+  "repo": "example/robot-shop",
+  "issue": {
+    "url": "https://api.github.com/repos/example/robot-shop/issues/1",
+    "number": 1,
+    "title": "Payment step should say checkout",
+    "body": "In the shop the button says Checkout, but the payment call still goes to pay. Can we call it checkout so the API matches what users see? Not sure what else hits that endpoint.",
+    "labels": [{"name": "payments"}, {"name": "naming"}]
+  },
+  "comments": [
+    {"body": "The load tests might use it too."}
+  ]
+}

@@ -8,7 +8,11 @@
     python examples/robot_shop_demo.py --real --contract-only --out step1
     python examples/robot_shop_demo.py --real --contract step1/contract.json --out step2
 
---out writes contract.json, contract.txt, impact.dot (callers and what covers them),
+    # Start from a vague ticket instead of the one-line request: Sarathi reads it, finds the
+    # code, docs, history and services it touches, and turns what it leaves open into assumptions.
+    python examples/robot_shop_demo.py --issue examples/issues/robot-shop-pay-to-checkout.json
+
+--out writes contract.json, contract.txt, discovery.txt (with --issue), impact.dot (callers and what covers them),
 crossdep.dot (crossdep's own graph around the changed services), plan.dot (Sarathi's
 plan graph), result.json and change.diff (the commit, or what a failed run left in the tree).
 
@@ -38,6 +42,7 @@ from sarathi.backends import ClaudeBackend, FakeBackend
 from sarathi.commander import Commander, RunConfig
 from sarathi.impact import CrossdepGraph
 from sarathi.store import Store
+from sarathi.ticket import read as read_ticket
 
 ROBOT_SHOP = "https://github.com/instana/robot-shop.git"
 PINNED = "55292e2199f2fb00a165b1f7d3045fe7f8922038"
@@ -160,6 +165,9 @@ def write_outputs(d: Path, out, store: Store, graph: CrossdepGraph, repo: Path, 
     (d / "result.json").write_text(json.dumps(result, indent=2))
     (d / "plan.dot").write_text(store.to_dot(out.run_id))
     (d / "plan.txt").write_text(store.render(out.run_id) + "\n")
+    if out.discovery is not None:
+        (d / "discovery.txt").write_text(out.discovery.render() + "\n")
+        (d / "discovery.json").write_text(json.dumps(out.discovery.to_dict(), indent=2))
     if out.contract is None:
         return
     c = out.contract
@@ -187,7 +195,9 @@ def main() -> int:
     ap.add_argument("--crossdep", default=shutil.which("crossdep"), help="crossdep binary")
     ap.add_argument("--contract", default=None, help="use this contract JSON instead of deriving one")
     ap.add_argument("--out", default=None, help="write the contract, graphs and result to this directory")
+    ap.add_argument("--issue", default=None, help="start from this ticket (issue JSON file, GitHub URL or Jira key)")
     args = ap.parse_args()
+    ticket = read_ticket(args.issue) if args.issue else None
     if not args.crossdep:
         print("crossdep not found: go install github.com/vaibhav1805/crossdep/cmd/crossdep@latest", file=sys.stderr)
         return 2
@@ -212,7 +222,11 @@ def main() -> int:
     cfg = RunConfig(budget_usd=args.budget, crossdep_db=str(db), deliver=not args.contract_only)
     approve = (lambda c: False) if args.contract_only else None
     given = json.loads(Path(args.contract).read_text()) if args.contract else None
-    out = Commander(backend, store, cfg, approve=approve, echo=print, graph=graph).run(PROMPT, repo, contract=given)
+    cmd = Commander(backend, store, cfg, approve=approve, echo=print, graph=graph)
+    out = cmd.run("" if ticket else PROMPT, repo, contract=given, ticket=ticket)
+    if out.discovery is not None:
+        print("\n--- what Sarathi found for the ticket ---")
+        print(out.discovery.render())
     sys.stdout.flush()
     if args.out:
         write_outputs(Path(args.out), out, store, graph, repo, crossdep, db)

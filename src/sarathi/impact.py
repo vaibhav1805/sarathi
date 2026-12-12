@@ -110,7 +110,7 @@ class CrossdepGraph:
             return []
         return [
             (d["node"], int(d.get("depth", 1)), float(d.get("confidence", 0)))
-            for d in out.get("dependents", [])
+            for d in out.get("dependents") or []
             if d.get("kind", "service") == "service"
         ]
 

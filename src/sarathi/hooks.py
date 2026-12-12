@@ -19,6 +19,7 @@ from typing import Any
 
 from .contract import GoalContract
 from .policy import is_protected
+from .secretfiles import is_secret_path
 from .verifier import Report, Verifier
 
 _WORKER_DENY = [
@@ -84,6 +85,8 @@ def make_guard_hook(repo: Path, protected: list[str]):
                 reason = f"{target} is outside the repo"
             elif rel.startswith(".sarathi") or is_protected(rel, protected):
                 reason = f"{rel} is protected by the goal contract"
+        elif tool in ("Read", "Grep", "Glob"):
+            reason = _secret_reason(tool, args)
         elif tool == "Bash":
             cmd = str(args.get("command", ""))
             for pat, why in _WORKER_DENY:
@@ -99,5 +102,36 @@ def make_guard_hook(repo: Path, protected: list[str]):
                 }
             }
         return {}
+
+    return guard
+
+
+def _secret_reason(tool: str, args: dict[str, Any]) -> str | None:
+    # Grep's `pattern` is a regex over file contents, not a path; Glob's `pattern` is a path pattern
+    keys = {"Read": ("file_path",), "Grep": ("path", "glob"), "Glob": ("pattern", "path")}.get(tool, ())
+    for key in keys:
+        val = str(args.get(key) or "")
+        if val and is_secret_path(val.rstrip("/*")):
+            return f"{val} looks like a secrets file; Sarathi never sends those to a model"
+    return None
+
+
+def make_secret_guard():
+    """PreToolUse hook for read-only agents: refuse Read/Grep/Glob on files that look like secrets."""
+
+    async def guard(input_data: dict[str, Any], tool_use_id: str | None, context: Any) -> dict[str, Any]:
+        tool = input_data.get("tool_name", "")
+        if tool not in ("Read", "Grep", "Glob"):
+            return {}
+        reason = _secret_reason(tool, input_data.get("tool_input", {}) or {})
+        if not reason:
+            return {}
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            }
+        }
 
     return guard

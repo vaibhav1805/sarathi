@@ -82,6 +82,14 @@ What you will see:
 
 The exit code is 0 only when the run is `done`.
 
+To start from a ticket instead, pass it with `--issue`:
+
+```bash
+sarathi discover --issue acme/shop#42          # what Sarathi finds for it, no model
+sarathi run --issue https://github.com/acme/shop/issues/42 --budget 2
+sarathi run --issue SHOP-123                    # Jira: set JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN
+```
+
 ## Read a run afterwards
 
 Every run is kept in one SQLite file (`~/.local/state/sarathi/sarathi.db`, or

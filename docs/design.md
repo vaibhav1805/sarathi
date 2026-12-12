@@ -40,6 +40,8 @@ Sarathi takes those jobs so one prompt is enough.
 | Stuck stop | The same checks failing on two attempts in a row stops the run as `stuck`. `--no-stop-on-repeat` turns it off. | `commander.py` |
 | Check refinement | Before that stop, a separate read-only reviewer (never the worker) judges each failing check against the change. If it says the check is wrong it names paths to leave out; Sarathi then runs the same command on a copy of the repo without them. Used on its own only when every path is a file the run added and none is protected; a different check, or any other path, needs a yes. Every proposal is a `refine` node in the plan graph. `--no-refine` turns it off. | `refine.py` |
 | Saved contracts | `sarathi contract --out` and `run --contract`: read and edit the contract before any code changes. | `cli.py` |
+| Ticket input | `--issue` reads a GitHub issue or Jira issue; discovery finds code, docs, Graphify nodes, commits and services with a reason for each, records them in the plan graph, and lists what the ticket leaves open. The contract must state assumptions for those. | `ticket.py`, `discover.py` |
+| Secret guard | Discovery skips secret-looking files and masks credential-looking lines; read-only agents are refused reads of those files. | `secretfiles.py`, `hooks.py` |
 
 See [evidence](evidence.md) for the runs behind these.
 
@@ -79,6 +81,11 @@ review, and the Stop hook only runs deterministic checks.
   crossdep's edges, without line-level call sites.
 - crossdep sometimes has two names for one service (robot-shop's `load` and
   `load-gen`). The contract then needs a check or a waiver for each name.
+- Discovery matches words, not meaning. A ticket written in the users'
+  language ("the button says Checkout") finds code only where the same words
+  appear; the contract writer then reads further on its own. Confluence and
+  other wikis are not read yet.
+- The Jira reader was tested against recorded API answers, not a live Jira.
 - `impact-scope` compares against HEAD, so changes that were already in the
   working tree before the run count as the worker's.
 
@@ -96,6 +103,9 @@ src/sarathi/
   commander.py  the loop: context, contract, attempts, replan, delivery
   store.py      SQLite plan graph, costs and progress log
   context.py    repo context (files, README, conventions, test commands)
+  ticket.py     GitHub and Jira ticket readers; what a ticket leaves open
+  discover.py   finds code, docs, history and services for a ticket, with reasons
+  secretfiles.py  files and lines that never reach a model
   impact.py     callers of changed services, via crossdep; coverage and scope checks
   protect.py    function-level protection (path::name)
   delivery.py   branch, commit, optional draft PR
@@ -115,4 +125,5 @@ src/sarathi/
 4. **Stronger caller checks.** Contract templates per edge kind (HTTP route,
    queue topic, shared table) and, where a compose file exists, a check that
    starts the caller and the changed service together.
-5. **Ticket input.** Start from a Jira or GitHub issue instead of a prompt.
+5. **Wider discovery.** Confluence and other wikis through MCP readers, and
+   matching by meaning as well as by words.

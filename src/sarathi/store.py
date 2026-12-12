@@ -248,6 +248,13 @@ def _node_note(n: Node) -> str:
         return note + (
             "\napplied" + (" on its own" if d.get("auto") else " with your yes") if d.get("applied") else "\nnot applied"
         )
+    if n.kind == "ticket" and d.get("key"):
+        return f"\n{d['key']}" + (f"\n{len(d['gaps'])} open points" if d.get("gaps") else "")
+    if n.kind == "discover" and "items" in d:
+        kinds: dict[str, int] = {}
+        for i in d["items"]:
+            kinds[i["kind"]] = kinds.get(i["kind"], 0) + 1
+        return "\n" + ", ".join(f"{v} {k}" for k, v in kinds.items()) if kinds else "\nnothing matched"
     if n.kind == "implement" and d.get("stop_blocks"):
         return f"\nsent back {d['stop_blocks']}x at stop"
     return ""

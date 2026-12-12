@@ -20,6 +20,8 @@ on:
           - textkit
           - robot-shop
           - robot-shop-contract-only
+          - robot-shop-issue
+          - robot-shop-issue-contract-only
 
 permissions:
   contents: read
@@ -78,10 +80,13 @@ jobs:
           SECRET_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
           MODEL: ${{ inputs.model }}
           BUDGET: ${{ inputs.budget }}
+          DEMO: ${{ inputs.demo }}
         run: |
-          .github/scripts/with-model-env.sh python -u examples/robot_shop_demo.py --real --contract-only \
+          ISSUE=(); case "$DEMO" in *issue*) ISSUE=(--issue examples/issues/robot-shop-pay-to-checkout.json) ;; esac
+          .github/scripts/with-model-env.sh python -u examples/robot_shop_demo.py --real --contract-only "${ISSUE[@]}" \
             --budget "$BUDGET" --crossdep "$(go env GOPATH)/bin/crossdep" --out out/1-contract
           for f in out/1-contract/*.dot; do dot -Tsvg "$f" -o "${f%.dot}.svg"; done
+          [ -e out/1-contract/discovery.txt ] && cat out/1-contract/discovery.txt
           cat out/1-contract/contract.txt
       - name: Upload the contract and graphs
         if: always() && startsWith(inputs.demo, 'robot-shop')
@@ -91,32 +96,34 @@ jobs:
           path: out/1-contract
           if-no-files-found: ignore
       - name: "robot-shop step 2: the worker changes code against that contract"
-        if: inputs.demo == 'robot-shop'
+        if: inputs.demo == 'robot-shop' || inputs.demo == 'robot-shop-issue'
         env:
           SECRET_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SECRET_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
           SECRET_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
           MODEL: ${{ inputs.model }}
           BUDGET: ${{ inputs.budget }}
+          DEMO: ${{ inputs.demo }}
         run: |
+          ISSUE=(); case "$DEMO" in *issue*) ISSUE=(--issue examples/issues/robot-shop-pay-to-checkout.json) ;; esac
           LEFT=$(python -c "import json,os; s=json.load(open('out/1-contract/result.json'))['cost_usd']; print(round(float(os.environ['BUDGET'])-s, 4))")
           echo "budget left after the contract: \$$LEFT"
           python -c "import sys; sys.exit(0 if float('$LEFT') > 0.05 else 'no budget left for the worker')"
-          .github/scripts/with-model-env.sh python -u examples/robot_shop_demo.py --real \
+          .github/scripts/with-model-env.sh python -u examples/robot_shop_demo.py --real "${ISSUE[@]}" \
             --contract out/1-contract/contract.json --budget "$LEFT" \
             --crossdep "$(go env GOPATH)/bin/crossdep" --out out/2-run
       - name: Render the run's graphs
-        if: always() && inputs.demo == 'robot-shop'
+        if: always() && (inputs.demo == 'robot-shop' || inputs.demo == 'robot-shop-issue')
         run: for f in out/2-run/*.dot; do [ -e "$f" ] && dot -Tsvg "$f" -o "${f%.dot}.svg"; done; true
       - name: Print the run's plan graph and diff
         # artifacts are not always reachable, so the log carries them too
-        if: always() && inputs.demo == 'robot-shop'
+        if: always() && (inputs.demo == 'robot-shop' || inputs.demo == 'robot-shop-issue')
         run: |
           for f in out/2-run/result.json out/2-run/plan.dot out/2-run/change.diff; do
             [ -e "$f" ] && { echo "===== $f"; cat "$f"; }
           done; true
       - name: Upload the run's result, plan graph and diff
-        if: always() && inputs.demo == 'robot-shop'
+        if: always() && (inputs.demo == 'robot-shop' || inputs.demo == 'robot-shop-issue')
         uses: actions/upload-artifact@v4
         with:
           name: 2-run

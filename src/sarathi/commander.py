@@ -15,13 +15,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import checklint, impact, protect, refine
+from . import checklint, discover, impact, protect, refine
 from .backends import Backend, Hooks
 from .context import gather
 from .contract import AUTO_KINDS, ContractError, Criterion, GoalContract
 from .delivery import Delivery, deliver
 from .hooks import make_guard_hook, make_stop_hook
 from .store import Store
+from .ticket import Ticket
 from .verifier import Report, Verifier
 
 
@@ -50,6 +51,7 @@ class Outcome:
     cost_usd: float = 0.0
     delivery: Delivery | None = None
     warnings: list[str] = field(default_factory=list)
+    discovery: discover.Discovery | None = None  # what Sarathi found for a ticket
 
 
 class _BackendReviewer:
@@ -105,11 +107,15 @@ class Commander:
         return Path(self.store.path).resolve().is_relative_to(repo)
 
     # -- main ---------------------------------------------------------------
-    def run(self, prompt: str, repo: str | Path, contract: dict | None = None) -> Outcome:
+    def run(self, prompt: str, repo: str | Path, contract: dict | None = None, ticket: Ticket | None = None) -> Outcome:
         """Run one request. `contract` skips derivation and uses a contract written earlier
         (for example by `sarathi contract`, so a person can read it before any code changes).
-        It is still checked against the callers, and Sarathi's own checks are added again."""
+        It is still checked against the callers, and Sarathi's own checks are added again.
+        With `ticket`, the ticket is the request (`prompt` adds extra instructions) and Sarathi
+        discovers the context it needs before deriving the contract."""
         repo = Path(repo).resolve()
+        if ticket is not None:
+            prompt = ticket.as_prompt(prompt)
         given = contract
         run_id = self.store.create_run(prompt, str(repo), self.cfg.budget_usd)
         out = Outcome(run_id=run_id, status="running")
@@ -132,9 +138,13 @@ class Commander:
         )
 
         graph = self.graph or impact.graph_for(repo, ctx.crossdep_db, ctx.crossdep_bin)
+        found: list[str] = []
+        if ticket is not None:
+            n_ctx, out.discovery = self._discover(run_id, n_ctx, repo, ticket, graph, ctx)
+            found = [i.ref for i in out.discovery.of("service")]
         if graph is not None:
             n_imp0 = self.store.add_node(run_id, "impact", "Find callers of the services the request names", after=n_ctx)
-            named = impact.services_named(prompt, graph.services())
+            named = impact.services_named(prompt, graph.services()) or found
             pre = impact.callers_of(graph, repo, named, self.cfg.impact_depth)
             ctx.impact = impact.render(pre)
             self.store.set_node(n_imp0, "done", {"services": named, "callers": [c.edge for c in pre]})
@@ -271,6 +281,18 @@ class Commander:
         out.report = report
         return self._finish(out, "failed")
 
+    def _discover(self, run_id: str, after: str, repo: Path, ticket: Ticket, graph, ctx) -> tuple[str, discover.Discovery]:
+        """Record the ticket and what discovery found on the plan graph; hand both to derivation."""
+        n_t = self.store.add_node(run_id, "ticket", f"Read ticket {ticket.key}", after=after)
+        self.store.set_node(n_t, "done", ticket.to_dict())
+        n_d = self.store.add_node(run_id, "discover", "Find the code, docs and history the ticket touches", after=n_t)
+        found = discover.discover(repo, ticket, graph)
+        ctx.discovery = found.render()
+        ctx.gaps = found.gaps
+        self.store.set_node(n_d, "done", found.to_dict())
+        self.echo(f"discovery: {len(found.items)} items for {', '.join(found.terms) or 'no terms'}")
+        return n_d, found
+
     def _done(self, out: Outcome, run_id: str, repo: Path, contract: GoalContract, report: Report, after: str) -> Outcome:
         out.report = report
         if self.cfg.deliver:
@@ -357,6 +379,10 @@ class Commander:
                 bad = checklint.lint(contract)
                 if bad:
                     raise ContractError("these checks can never pass: " + "; ".join(bad))
+                if ctx.gaps and not contract.assumptions:
+                    raise ContractError(
+                        "the ticket leaves these open and the contract states no assumptions about them: " + "; ".join(ctx.gaps)
+                    )
             except ContractError as exc:
                 # a malformed answer gets one more try with the reason, like a coverage gap
                 feedback = f"the contract was rejected. Fix every point and answer again.\n{exc}"

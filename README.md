@@ -89,6 +89,7 @@ goes from here to a real model on your own repo.
 
 | | Part | What it does |
 | --- | --- | --- |
+| **Start** | Prompt or ticket | A one-line prompt, or `--issue` with a GitHub issue or Jira key. From a ticket, Sarathi finds the code, docs, past commits and services it touches, records why it picked each, and makes the contract state what the ticket leaves open as assumptions. [Ticket input](docs/concepts.md#ticket-input-and-discovery). |
 | **Decide done** | Goal contract | A model drafts it from your prompt and the repo. At least one blocking check must be a command, a file or a pattern, not a model's opinion. |
 | | Your approval | The only time Sarathi waits for you. Save the contract with `sarathi contract --out`, edit it, and run from the file; `--yes` skips approval for unattended runs. |
 | | Check lint, baseline | Refuses checks that can never pass. Runs the checks once before work and warns if they already pass. |
@@ -122,6 +123,10 @@ Honest numbers, including the run that failed. Full write-up: [evidence](docs/ev
 - **Checks run without model credentials** (`ANTHROPIC_*`, `CLAUDE_CODE_*`,
   `AWS_SECRET*`, `OPENROUTER*`). Other secrets in your environment are not
   removed; keep them out of the container.
+- **Secret files stay away from the model.** Discovery skips `.env`, keys and
+  credential files and masks credential-looking lines; the contract writer and
+  reviewers are refused reads of those files. Ticket text is passed as quoted
+  data, never as instructions.
 - **Never merges.** The furthest it goes is a draft PR with `--pr`.
 
 More in [SECURITY.md](SECURITY.md) and the [FAQ](docs/faq.md).

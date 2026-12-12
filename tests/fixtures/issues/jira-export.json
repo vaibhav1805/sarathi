@@ -1,0 +1,15 @@
+{
+  "key": "SHOP-123",
+  "fields": {
+    "summary": "Rename the pay route",
+    "labels": ["payments"],
+    "description": {
+      "type": "doc",
+      "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": "The route "}, {"type": "text", "text": "/pay/<id>"}, {"type": "text", "text": " should become /checkout/<id>."}]},
+        {"type": "paragraph", "content": [{"type": "text", "text": "Done when the payment tests pass."}]}
+      ]
+    },
+    "comment": {"comments": [{"body": "Frontend uses it too."}]}
+  }
+}
