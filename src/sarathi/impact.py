@@ -92,16 +92,22 @@ def _root_of(source: str) -> str:
     return parts[0] if parts else ""
 
 
+def short_name(service: str) -> str:
+    """`robot-shop/user` -> `user`. crossdep 0.2.3+ qualifies a name that several scanned repos use."""
+    return service.rsplit("/", 1)[-1]
+
+
 class CrossdepGraph:
     """crossdep's database, read through its CLI.
 
-    crossdep 0.2.2 stores one node per service name, so when two scanned repos both
-    deploy a service called `user`, the second repo's manifests attach their edges to
-    the first repo's `user` (vaibhav1805/crossdep#2). Until every pinned crossdep keeps
-    them apart, `dependents` sets aside a caller whose evidence comes only from a repo
-    that also declares a service of the same name (it lists that name's own
-    dependencies). Those edges are kept in `set_aside` and shown as unverified, never
-    required to be checked.
+    crossdep 0.2.3 and later give a service name that several scanned repos use one
+    node per repo (`robot-shop/user`, `sock-shop/user`). crossdep 0.2.2 and earlier
+    kept one node per name, so the second repo's manifests attached their edges to the
+    first repo's `user` (vaibhav1805/crossdep#2). For those older versions,
+    `dependents` still sets aside a caller whose evidence comes only from a repo that
+    also declares a service of the same name (it lists that name's own dependencies).
+    Those edges are kept in `set_aside` and shown as unverified, never required to be
+    checked. With 0.2.3 nothing is set aside, because no node mixes two repos.
     """
 
     def __init__(self, binary: str, db: str, repo: Path, min_confidence: float = 0.5, timeout: float = 60) -> None:
@@ -134,9 +140,23 @@ class CrossdepGraph:
         return [s["id"] for s in self._service_rows()]
 
     def owner(self, path: str) -> str | None:
+        """The service that owns PATH (relative to this repo).
+
+        A workspace scan holds several repos, so the path is asked about with this
+        repo's folder name in front first; an answer that names another repo is
+        ignored, so a file is never credited to another repo's same-named folder.
+        """
         if path not in self._owners:
-            out = self._q("owner", path)
-            self._owners[path] = out.get("service") if isinstance(out, dict) else None
+            found = None
+            for query in (f"{self.repo.name}/{path}", path):
+                out = self._q("owner", query)
+                if not isinstance(out, dict) or not out.get("service"):
+                    continue
+                if out.get("repo") and out["repo"] != self.repo.name:
+                    continue
+                found = out["service"]
+                break
+            self._owners[path] = found
         return self._owners[path]
 
     def _raw_edge(self, frm: str, to: str) -> list[dict]:
@@ -214,8 +234,16 @@ class CrossdepGraph:
         ]
 
     def name_collisions(self) -> dict[str, list[str]]:
-        """Services in one scanned repo that another scanned repo also declares, by name."""
+        """Services in one scanned repo that another scanned repo also declares, by name (crossdep 0.2.2 and earlier)."""
         return {s: sorted(self.shadow_repos(s)) for s in self.services() if self.home_repo(s) and self.shadow_repos(s)}
+
+    def qualified_names(self) -> dict[str, list[str]]:
+        """Names crossdep 0.2.3+ split per repo: `user` -> [`robot-shop/user`, `sock-shop/user`]."""
+        out: dict[str, list[str]] = {}
+        for s in self.services():
+            if "/" in s:
+                out.setdefault(short_name(s), []).append(s)
+        return {k: sorted(v) for k, v in out.items()}
 
 
 @dataclass
@@ -269,14 +297,37 @@ def graph_for(repo: Path, crossdep_db: str | None, crossdep_bin: str | None) -> 
     return None
 
 
-def services_named(prompt: str, services: list[str]) -> list[str]:
-    """Services the request mentions by name (word match, case-insensitive)."""
+def _mentions(low: str, name: str) -> bool:
+    return re.search(rf"(?<![\w-]){re.escape(name.lower())}(?![\w-])", low) is not None
+
+
+def services_named(prompt: str, services: list[str], repo_name: str | None = None) -> list[str]:
+    """Services the request mentions by name (word match, case-insensitive).
+
+    crossdep 0.2.3+ qualifies a name that several repos use (`robot-shop/user`).
+    The request may give the full id, or only `user`: then the id in REPO_NAME is
+    meant when there is one, otherwise every repo's service of that name.
+    """
     low = prompt.lower()
-    return [s for s in services if re.search(rf"(?<![\w-]){re.escape(s.lower())}(?![\w-])", low)]
+    hits = [s for s in services if _mentions(low, s)]
+    rest = low
+    for s in services:
+        if "/" in s:
+            rest = rest.replace(s.lower(), " ")  # `user` inside `robot-shop/user` is not a separate mention
+    by_short: dict[str, list[str]] = {}
+    for s in services:
+        if "/" in s and s not in hits and _mentions(rest, short_name(s)):
+            by_short.setdefault(short_name(s), []).append(s)
+    for short, ids in by_short.items():
+        if any(short_name(h) == short for h in hits):
+            continue  # the request already named one of them in full
+        mine = [i for i in ids if repo_name and i.startswith(f"{repo_name}/")]
+        hits += mine or ids
+    return [s for s in services if s in hits]
 
 
 def _route_patterns(service: str) -> list[re.Pattern[str]]:
-    s = re.escape(service)
+    s = re.escape(short_name(service))
     return [
         re.compile(rf"/api/{s}/"),  # gateway route, e.g. nginx /api/payment/
         re.compile(rf"https?://{s}[:/]"),  # direct URL

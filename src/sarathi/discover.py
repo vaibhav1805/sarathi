@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from .context import SKIP_DIRS
+from .impact import services_named
 from .secretfiles import is_secret_path, mask
 from .ticket import Ticket
 
@@ -296,7 +297,7 @@ def discover(
             if s:
                 services.setdefault(s, []).append(i.ref)
         text = (ticket.title + " " + ticket.body).lower()
-        named = [s for s in known if re.search(rf"\b{re.escape(s.lower())}\b", text)]
+        named = services_named(text, known, repo.name)
         for s in named:
             services.setdefault(s, [])
         svc_items = []

@@ -163,7 +163,7 @@ class Commander:
             n_ctx, out.discovery = self._explore_prompt(run_id, n_ctx, repo, prompt, ctx)
         if graph is not None:
             n_imp0 = self.store.add_node(run_id, "impact", "Find callers of the services the request names", after=n_ctx)
-            named = impact.services_named(prompt, graph.services()) or found
+            named = impact.services_named(prompt, graph.services(), repo.resolve().name) or found
             pre = impact.callers_of(graph, repo, named, self.cfg.impact_depth)
             aside = list(getattr(graph, "set_aside", []))
             ctx.impact = "\n\n".join(x for x in (impact.render(pre, aside), impact.collision_note(graph, named)) if x)

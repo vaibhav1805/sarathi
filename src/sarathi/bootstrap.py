@@ -38,7 +38,7 @@ from pathlib import Path
 from .config import Config, Workspace, git_head, home, workspace_dir
 
 # The crossdep release this Sarathi version is tested with. `--crossdep-version latest` asks GitHub.
-CROSSDEP_VERSION = "0.2.2"
+CROSSDEP_VERSION = "0.2.3"
 MIN_CROSSDEP = (0, 2, 0)
 CROSSDEP_REPO = "vaibhav1805/crossdep"
 RELEASES = f"https://github.com/{CROSSDEP_REPO}/releases/download"
@@ -511,7 +511,19 @@ def _scan_workspace(cfg: Config, ws: Workspace, report: Report, echo: Callable[[
     if len(roots) > 1:
         from .impact import CrossdepGraph
 
-        clashes = CrossdepGraph(cfg.crossdep_bin or "crossdep", ws.crossdep_db, roots[0]).name_collisions()
+        cg = CrossdepGraph(cfg.crossdep_bin or "crossdep", ws.crossdep_db, roots[0])
+        split = cg.qualified_names()
+        if split:
+            names = ", ".join(" and ".join(ids) for _, ids in sorted(split.items())[:4])
+            report.add(
+                Step(
+                    "crossdep scan",
+                    "ok",
+                    f"{len(split)} service name(s) appear in more than one repo and are kept apart: {names}",
+                ),
+                echo,
+            )
+        clashes = {} if split else cg.name_collisions()
         if clashes:
             names = ", ".join(f"{svc} (also in {', '.join(r)})" for svc, r in sorted(clashes.items())[:8])
             report.add(

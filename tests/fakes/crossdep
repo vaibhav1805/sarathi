@@ -5,6 +5,10 @@ With FAKE_CROSSDEP_CLASH=1 it also plays crossdep 0.2.2's name-collision bug
 (vaibhav1805/crossdep#2): another scanned repo, other-shop, deploys its own
 `payment`, and its manifests attach edges to minishop's payment node. A mobile
 app in a third repo calls payment for real.
+
+With FAKE_CROSSDEP_SPLIT=1 it plays crossdep 0.2.3+, which keeps the two apart:
+`shop/payment` and `other-shop/payment` are separate nodes, and an owner query
+for a bare `payment/...` path answers with other-shop's payment.
 """
 import json
 import os
@@ -32,6 +36,37 @@ if os.environ.get("FAKE_CROSSDEP_CLASH"):
     SERVICES += ["front-end", "mobile"]
 OWNERS = {"payment": "payment", "web": "web", "gateway": "web", "loadgen": "loadgen"}
 REPOS = {"payment": "shop", "web": "shop", "loadgen": "shop", "mobile": "mobile-app"}
+SPLIT = bool(os.environ.get("FAKE_CROSSDEP_SPLIT"))
+if SPLIT:
+    EDGES = {
+        ("web", "shop/payment"): EDGES[("web", "payment")],
+        ("loadgen", "web"): EDGES[("loadgen", "web")],
+        ("mobile", "shop/payment"): [
+            {"source": "mobile-app/src/api.ts", "line": 7, "detail": "literal \"http://payment:8080\"", "reader": "code-literals"}
+        ],
+        ("front-end", "other-shop/payment"): [
+            {"source": "other-shop/deploy/docker-compose.yml", "line": 40, "detail": "compose depends_on", "reader": "compose"}
+        ],
+    }
+    SERVICES = ["shop/payment", "other-shop/payment", "web", "loadgen", "front-end", "mobile"]
+    REPOS = {"shop/payment": "shop", "other-shop/payment": "other-shop", "web": "shop", "loadgen": "shop",
+             "front-end": "other-shop", "mobile": "mobile-app"}
+if cmd in ("deps", "dependents", "edge") and SPLIT and args[1] == "payment":
+    print('crossdep: "payment" matches several nodes: other-shop/payment, shop/payment; name one of them', file=sys.stderr)
+    sys.exit(1)
+if cmd == "owner" and SPLIT:
+    parts = args[1].split("/")
+    if parts[0] == "shop" and len(parts) > 1 and parts[1] in OWNERS:
+        svc = OWNERS[parts[1]]
+        out = {"query": args[1], "service": "shop/payment" if svc == "payment" else svc, "repo": "shop"}
+    elif parts[0] == "payment":
+        out = {"query": args[1], "service": "other-shop/payment", "repo": "other-shop"}
+    elif parts[0] in OWNERS:
+        out = {"query": args[1], "service": OWNERS[parts[0]], "repo": "shop"}
+    else:
+        sys.exit(1)
+    print(json.dumps(out))
+    sys.exit(0)
 if cmd == "services":
     out = [{"id": s, "kind": "service", **({"repo": REPOS[s]} if s in REPOS else {})} for s in SERVICES]
 elif cmd == "deps":
