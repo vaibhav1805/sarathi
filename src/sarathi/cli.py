@@ -443,7 +443,10 @@ def main(argv: list[str] | None = None) -> int:
             "--council",
             choices=["auto", "off", "1", "2", "3"],
             default="auto",
-            help="review council at the plan and change gates: auto sizes it by risk (1 to 3 reviewers), off skips it",
+            help=(
+                "review council at the plan and change gates: auto lets the loop planner pick the seats"
+                " (0 to 4, plus seats the risk adds), 1-3 sets the size, off skips it"
+            ),
         )
         sp.add_argument(
             "--council-model", default=None, help="model for the reviewers (default: $SARATHI_COUNCIL_MODEL, else --model)"

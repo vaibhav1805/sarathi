@@ -9,21 +9,33 @@ about a bigger change before you build it.
 python -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 ruff check . && ruff format --check .
-pytest -q
-python examples/demo.py
+pytest -q                          # about 310 tests, no model
+python examples/demo.py            # a bug fix, scripted
+python examples/business_demo.py   # a business request and a question, scripted
 ```
 
-Tests never call a model. Use `FakeBackend` (see `tests/test_commander.py`) or
-replace `ClaudeBackend._run` as `tests/test_cli_backend.py` does. A change that
-needs a real model to test goes through the manual "Real model" workflow, which
-only maintainers can run.
+CI runs the lint, the tests and `demo.py` on Python 3.10 to 3.13, and on one
+Python version the business demo, the scripted robot-shop demo with crossdep
+v0.2.3, and a setup job (`sarathi init`, `refresh` and an MCP handshake). See
+[evidence](docs/evidence.md#ci).
+
+Tests never call a model. Use `FakeBackend` (see `tests/test_commander.py`) and
+`FakeCouncil` (see `tests/test_council.py`), or replace `ClaudeBackend._run` as
+`tests/test_cli_backend.py` does. A change that needs a real model to test goes
+through the manual "Real model demo" workflow, which only maintainers can run.
 
 ## Rules of thumb
 
 - Keep "done" deterministic. New check kinds must run without a model.
 - Never read, print or store credentials. Checks run with model credentials stripped.
 - The worker must not be able to deliver, merge, or edit protected paths. If you
-  touch `hooks.py` or `policy.py`, add a test for the case you are closing.
+  touch `hooks.py`, `policy.py` or `secretfiles.py`, add a test for the case you
+  are closing.
+- Every code change keeps the floor: contract, work, independent verify,
+  security review and a cost cap. Optional stages are picked by the loop planner
+  (`stages.py`), each with its reason. See [the loop](docs/loop.md).
+- Docs say what ran with a real model and what ran only with scripted models.
+  Caps are caps, not measured costs.
 - Docs: diagrams are Graphviz `.dot` files in `docs/images/`, drawn to SVG with
   `bash docs/images/render.sh`. Commit both, and don't use Mermaid (GitHub's
   mobile app shows it as raw text).

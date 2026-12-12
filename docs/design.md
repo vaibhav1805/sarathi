@@ -4,7 +4,11 @@
 
 A developer using a coding agent does three jobs the agent does not: deciding
 what done means, checking whether it is done, and pushing back when it is not.
-Sarathi takes those jobs so one prompt is enough.
+Sarathi takes those jobs so one prompt is enough. Requests also differ: a
+question needs no contract, a one-line fix needs no design, and a vague business
+ask needs requirements before code. One fixed pipeline is too much for a
+question and too little for a vague business ask, so each run is sized to its
+request.
 
 ## First slice (v0.1)
 
@@ -39,14 +43,40 @@ Sarathi takes those jobs so one prompt is enough.
 | Check lint | Finds checks that can never pass, such as a `$` mid-pattern in `grep -E`. Derived contracts go back once; saved ones are refused. | `checklint.py` |
 | Stuck stop | The same checks failing on two attempts in a row stops the run as `stuck`. `--no-stop-on-repeat` turns it off. | `commander.py` |
 | Check refinement | Before that stop, a separate read-only reviewer (never the worker) judges each failing check against the change. If it says the check is wrong it names paths to leave out; Sarathi then runs the same command on a copy of the repo without them. Used on its own only when every path is a file the run added and none is protected; a different check, or any other path, needs a yes. Every proposal is a `refine` node in the plan graph. `--no-refine` turns it off. | `refine.py` |
-| Review council | Independent read-only reviewers, one lens each (scope, tests, impact), sized by risk. At the plan gate they can add checks or object (the contract is derived again once, then the run stops as `council_blocked`); at the change gate objections become failing report lines and drive a re-plan. They can only make the contract stricter; deterministic checks still decide done. See [review council](council.md). | `council.py` |
+| Review council | Independent read-only reviewers, one lens each (scope, tests, impact, and security at the plan gate). The loop planner picks the seats and the contract's risk can add more (up to four at the plan gate, three at the change gate). At the plan gate they can add checks or object (the contract is derived again once, then the run stops as `council_blocked`); at the change gate objections become failing report lines and drive a re-plan. They can only make the contract stricter; deterministic checks still decide done. See [review council](council.md). | `council.py` |
 | Saved contracts | `sarathi contract --out` and `run --contract`: read and edit the contract before any code changes. | `cli.py` |
 | Ticket input | `--issue` reads a GitHub issue or Jira issue; discovery finds code, docs, Graphify nodes, commits and services with a reason for each, records them in the plan graph, and lists what the ticket leaves open. The contract must state assumptions for those. | `ticket.py`, `discover.py` |
-| Discovery agent | Before the contract, for a ticket or a plain prompt, an agent with no built-in tools explores the MCP servers already set up (repo `.mcp.json`, `~/.claude.json`), installed local tools and the workspace's other repos. Local commands go through a per-tool read-only allowlist; files through Sarathi's own masked readers; MCP tools only when lookup-named. Own budget; every call recorded with what it found. | `explore.py`, `localtools.py`, `mcpctx.py` |
+| Discovery agent | Before the contract, for a ticket or a plain prompt (now only when the loop planner picks it), an agent with no built-in tools explores the MCP servers already set up (repo `.mcp.json`, `~/.claude.json`), installed local tools and the workspace's other repos. Local commands go through a per-tool read-only allowlist; files through Sarathi's own masked readers; MCP tools only when lookup-named. Own budget; every call recorded with what it found. | `explore.py`, `localtools.py`, `mcpctx.py` |
 | Relevance review | Two reviewers (change, risk) score each discovered item; items both score below 4 are dropped and recorded with reasons. Services and ticket-named items are kept. | `relevance.py` |
-| Secret guard | Discovery skips secret-looking files and masks credential-looking lines. The contract writer, review checks, review-council seats, the refinement reviewer and the worker's Read/Grep/Glob are refused reads of those files. The worker's shell is refused commands that name one (`cat .env`, `~/.aws`) or print credentials (`printenv`, `$..._TOKEN`). | `secretfiles.py`, `hooks.py` |
+| Secret guard | Discovery skips secret-looking files and masks credential-looking lines. The contract writer, review checks, review-council seats, the refinement reviewer and the worker's Read/Grep/Glob are refused reads of those files. The worker's shell is refused commands that name one (`cat .env`, `~/.aws`) or print credentials (`printenv`, `$..._TOKEN`). Widened later to the newer stages: see below. | `secretfiles.py`, `hooks.py` |
 
 See [evidence](evidence.md) for the runs behind these.
+
+## Self-shaping slice
+
+Each run is sized to its request. [The loop](loop.md) has the user-facing
+detail. All of this has tests with scripted models only.
+
+| Part | What it does | Where |
+| --- | --- | --- |
+| Loop planner | Before any paid step, picks the fewest stages from a fixed library (explore, research, design, contract, plan council, work, verify, change council, security) and gives a reason for each. `--loop auto` makes one small model call (capped at $0.10) and falls back to keyword rules; `rules` is free; `full` runs every stage. Flags and the floor are applied after. | `stages.py`, `commander.py` |
+| Floor | Every code change keeps the contract, the work, the independent verifier, the security review and a cost cap. Only `--security off` drops part of it, with a warning. | `stages.py` |
+| Questions | A request the planner reads as a question runs discovery and research and ends `answered`, with no contract or change. No answer, or `--research off`, ends `failed`. | `stages.py`, `commander.py` |
+| Research and design | Read-only stages with their own caps ($0.30 each). Research turns a business request into requirements and open points, or answers a question; `--research-web` lets it search and fetch the web. Design picks where the code goes, the conventions, rejected alternatives and risks, and names any decision the person should see. | `stages.py`, `backends.py` |
+| Escalations | Callers found mid-run add the `impact` seat at both gates. Contract risk adds seats through the council's risk sizing. A failed attempt adds design once (not for reviewer-only failures, with no budget left, or with `--design off`). Open points need stated assumptions; a contract with none goes back once. | `commander.py` |
+| Security review | One read-only reviewer on every code change, after the change council. Critical and high findings send the work back at most `--security-rounds` times (default 2), within `--max-attempts`, then the run stops as `stuck`. Medium and low findings go into the PR description. Capped at $0.25 per round. | `commander.py`, `council.py` |
+| Local scanners | bandit, gitleaks (`--redact`, only rule, file and line kept) and semgrep (repo config only, metrics off) run on the changed files when already installed. Nothing is installed. `--no-scanners` turns them off. | `scan.py` |
+| Effect record | At the end, records which stages changed the outcome, on the plan graph and in the robot-shop demo's `result.json` (`stage_effects`). Nothing uses it yet. | `commander.py`, `stages.py` |
+
+## Setup and freshness
+
+| Part | What it does | Where |
+| --- | --- | --- |
+| `sarathi init` | Finds the repos in a workspace, gets crossdep (downloads release 0.2.3 with a checksum check when none is found), scans the workspace into one service map and adds the Sarathi MCP server for Claude Code. A one-repo workspace's `.mcp.json` is listed in `.git/info/exclude` so a run's delivery never commits it. | `bootstrap.py`, `config.py` |
+| `sarathi refresh` | Runs `git fetch` in each repo (never pull, merge or checkout; uses your git credentials). Rescans when HEAD moved, edits are uncommitted, or repos were added or removed. Warns for repos behind upstream. No model call. Every run checks freshness the same way without fetching. | `bootstrap.py`, `config.py` |
+| crossdep 0.2.3 | The pinned version. It keeps services with the same name in two repos apart (repo-qualified ids). CI and the real-model workflow install it too. | `bootstrap.py`, `impact.py` |
+| Claude Code entry | `sarathi mcp` lets Claude Code start and follow runs in the background; you approve the contract in a dialog. A plugin hook stops the agent from approving its own run. | `mcp_server.py`, `jobs.py`, `guard.py` |
+| Secret guard, widened | Secret-looking files are also refused to the research and design stages and the security reviewer, besides the worker's tools and shell, council reviewers and discovery. | `secretfiles.py`, `hooks.py`, `backends.py`, `council.py` |
 
 Decisions taken for this slice (proposed defaults, open to change): Python,
 one SQLite file, one repo per run, draft PR as the furthest end state, one cost
@@ -75,8 +105,19 @@ review, and the Stop hook only runs deterministic checks.
   the whole repo) still can; Grep over file contents can match lines in one.
 - Delivery commits every non-ignored change in the working tree, not only the
   worker's. Start from a clean checkout.
-- The budget is checked before each attempt and by the SDK for worker turns.
-  Contract derivation and reviews count toward it but are not capped mid-call.
+- The budget is checked before each attempt and by the SDK for worker turns
+  and every capped stage (planner, discovery, research, design, council seats,
+  security). Contract derivation, review checks, check refinement and the
+  relevance review count toward it but are not capped mid-call.
+- The rules planner reads keywords. A business request phrased in code terms,
+  or a question phrased as an order ("Tell me which services ..."), gets the
+  wrong shape. The printed loop shows it before any paid step, and a request
+  read as a change still stops for your approval of the contract. `--research`
+  and `--design` add or drop those stages. With `--loop auto` the model decides
+  whether a request is a question, and a question has no floor because nothing
+  changes.
+- Per-stage caps are caps, not measurements. No real-model run has used the
+  planner, research, design, the security review or the scanners yet.
 - Caller checks are only as good as the model writes them. In the robot-shop
   demo they are text checks on the call sites; a real end-to-end check would
   start the services. Sarathi enforces that each caller has a check, not that
@@ -108,28 +149,37 @@ review, and the Stop hook only runs deterministic checks.
 
 ```
 src/sarathi/
-  contract.py   goal contract schema and validation
-  checklint.py  finds checks that can never pass (misplaced regex anchors)
-  refine.py     narrows a check that keeps failing while the work is right
-  council.py    review council: independent reviewers at the plan and change gates
-  verifier.py   independent checks (commands, files, advisory reviews)
-  policy.py     command deny list and protected-path matching
-  hooks.py      Stop hook (verifier) and PreToolUse guard
-  backends.py   ClaudeBackend (Agent SDK) and FakeBackend (tests, demo)
-  commander.py  the loop: context, contract, attempts, replan, delivery
-  store.py      SQLite plan graph, costs and progress log
-  context.py    repo context (files, README, conventions, test commands)
-  ticket.py     GitHub and Jira ticket readers; what a ticket leaves open
-  discover.py   finds code, docs, history and services for a ticket, with reasons
-  explore.py    the discovery agent: sources, its read-only file tools, guard, answer cleanup
-  localtools.py read-only allowlist per local tool (kubectl, helm, docker, git, gh, aws, ...)
-  mcpctx.py     finds MCP servers already set up; judges MCP tools read-only by name
-  relevance.py  change and risk reviewers that drop unrelated discovered items
+  contract.py     goal contract schema and validation
+  checklint.py    finds checks that can never pass (misplaced regex anchors)
+  refine.py       narrows a check that keeps failing while the work is right
+  stages.py       the loop planner, the floor, research and design stages, the effect record
+  council.py      review council: independent reviewers at the plan and change gates, and the security lens
+  scan.py         bandit, gitleaks and semgrep on the changed files, when already installed
+  verifier.py     independent checks (commands, files, advisory reviews)
+  policy.py       command deny list and protected-path matching
+  hooks.py        Stop hook (verifier) and PreToolUse guard
+  guard.py        plugin hook: the agent that asked for a run may not approve it
+  backends.py     ClaudeBackend (Agent SDK) and FakeBackend (tests, demo)
+  commander.py    the loop: context, planner, contract, attempts, replan, security, delivery
+  store.py        SQLite plan graph, costs and progress log
+  context.py      repo context (files, README, conventions, test commands)
+  ticket.py       GitHub and Jira ticket readers; what a ticket leaves open
+  discover.py     finds code, docs, history and services for a ticket, with reasons
+  explore.py      the discovery agent: sources, its read-only file tools, guard, answer cleanup
+  localtools.py   read-only allowlist per local tool (kubectl, helm, docker, git, gh, aws, ...)
+  mcpctx.py       finds MCP servers already set up; judges MCP tools read-only by name
+  relevance.py    change and risk reviewers that drop unrelated discovered items
   secretfiles.py  files and lines that never reach a model
-  impact.py     callers of changed services, via crossdep; coverage and scope checks
-  protect.py    function-level protection (path::name)
-  delivery.py   branch, commit, optional draft PR
-  cli.py        `sarathi` command
+  impact.py       callers of changed services, via crossdep; coverage and scope checks
+  protect.py      function-level protection (path::name)
+  delivery.py     branch, commit, optional draft PR
+  bootstrap.py    `sarathi init` and `sarathi refresh`: crossdep, the service map, the Claude Code entry
+  config.py       Sarathi's state folder, workspaces, freshness and `git fetch`
+  mcp_server.py   `sarathi mcp`: lets Claude Code start and follow runs
+  jobs.py         runs started from Claude Code, in the background
+  cli.py          `sarathi` command
+  __main__.py     `python -m sarathi`
+  __init__.py     package version
 ```
 
 ## Next
@@ -137,8 +187,12 @@ src/sarathi/
 1. **Learned habits.** Per task, pick which sources of the developer's habits to
    use (repo conventions, past corrections, a rules file, review feedback),
    record the choice in the plan, and confirm new habits before they become rules.
+   The effect record (which stages changed a run's outcome) is the data a later
+   planner could learn from; nothing uses it yet.
 2. **Real-model runs of the new parts.** Ticket input, the discovery agent, the
-   review council and check refinement have tests with scripted models only.
+   review council, check refinement, the loop planner, the research, design and
+   security stages, the scanners and `--research-web` have tests with scripted
+   models only.
 3. **Richer plan graph.** Subagents as nodes with their own checks, and
    replanning that edits the graph instead of restarting the attempt.
 4. **Stronger caller checks.** Contract templates per edge kind (HTTP route,

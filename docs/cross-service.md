@@ -9,9 +9,9 @@ written.
 
 ## Setup
 
-The short way: `sarathi init --workspace <folder of repos>` downloads crossdep,
-scans every repo and points Sarathi at the graph ([details](claude-code.md)).
-By hand:
+The short way: `sarathi init --workspace <folder of repos>` downloads crossdep
+(the release Sarathi pins, 0.2.3, checksum checked), scans every repo and points
+Sarathi at the graph ([details](claude-code.md)). By hand:
 
 1. Install crossdep and scan your repos: `crossdep scan ~/src/shop --db crossdep.db`.
 2. Make the database and binary visible to Sarathi: pass `--crossdep-db`, set
@@ -19,6 +19,18 @@ By hand:
    `PATH`.
 
 Without crossdep, Sarathi still works; it just has no callers to check.
+
+**Keeping the graph current.** In a workspace set up with `sarathi init`, every
+run checks, without fetching, whether a repo has new commits or uncommitted edits, or the folder has new or removed
+repos, and rescans first when it does (`--no-refresh` skips that).
+`sarathi refresh` also runs `git fetch` in each repo, with your git credentials,
+and warns about repos behind their upstream; it never pulls, merges or checks
+out. Neither calls a model. See
+[keep the graph fresh](claude-code.md#keep-the-graph-fresh).
+
+**crossdep version.** Sarathi pins crossdep 0.2.3: `sarathi init` downloads it
+unless you pass `--crossdep-version` or your own binary. CI and the "Real model
+demo" workflow install v0.2.3 too.
 
 ## The three steps
 
@@ -29,7 +41,8 @@ Without crossdep, Sarathi still works; it just has no callers to check.
    with file-and-line evidence, and can use crossdep's MCP tools
    (`get_dependents`, `get_edge_evidence`, `get_edge_code`, ...). Callers are
    looked up when the prompt uses crossdep's name for the service, or when
-   ticket discovery finds the service.
+   ticket discovery finds the service. Callers found also add the `impact`
+   reviewer to both [council](council.md) gates.
 2. **After the contract.** The contract lists the `services` it changes. Every
    caller of those services needs a blocking check marked
    `"protects": "caller->service"`, or a waiver with a reason. If one is missing,
@@ -40,14 +53,16 @@ Without crossdep, Sarathi still works; it just has no callers to check.
    changed files to services; a changed service that has direct callers, and
    that the contract neither declares nor protects as a caller, fails the run.
 
-**Same service name in two repos.** crossdep 0.2.3 and later keep them apart.
+**Same service name in two repos.** crossdep 0.2.3 keeps them apart.
 When two scanned repos both deploy a `user` service, the graph holds
 `robot-shop/user` and `sock-shop/user`; a name only one repo uses stays plain
 (`web`). Sarathi works with those ids directly. A request or ticket that says
 only `user` means the `user` in the repo you run Sarathi in, or every repo's
 `user` when yours has none. The contract must name services by their graph id,
 and `sarathi init` and `sarathi refresh` list every name found split this way,
-including databases, caches and brokers such as a shared `rabbitmq`.
+including databases, caches and brokers such as a shared `rabbitmq`. Two repos
+sharing a name are tested against a fake crossdep only; CI's robot-shop demo is
+a single repo.
 
 With crossdep 0.2.2 or earlier (`--crossdep-version` or your own binary), the
 graph keeps one node per name, so the second repo's manifests attach their edges

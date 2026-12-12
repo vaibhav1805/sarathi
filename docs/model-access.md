@@ -29,6 +29,27 @@ crossdep's own `CROSSDEP_MODEL` or `CROSSDEP_LLM`.
 `--model` or `SARATHI_MODEL` picks the model; otherwise Claude Code's default is
 used. `SARATHI_HOME` sets where the state database lives.
 
+## Which steps call a model
+
+Every model call goes through the same access, with the model above unless
+noted. A run makes only the calls its [loop](loop.md) picks.
+
+| Step | When | Tools | Cap |
+| --- | --- | --- | --- |
+| Loop planner | `--loop auto` (default); `rules` and `full` make no call | None | $0.10 |
+| Discovery agent | When the planner picks `explore` | Sarathi's read-only lookups, MCP lookups | `--explore-budget` ($0.50) |
+| Relevance review | When discovery or a ticket found items, unless `--no-relevance` | None | not capped mid-call |
+| Research | Business requests and questions, or `--research always` | Read-only file tools, crossdep; web search and fetch only with `--research-web` | `--research-budget` ($0.30) |
+| Design | Business requests, new features, or after a failed attempt | Read-only file tools, crossdep | `--design-budget` ($0.30) |
+| Contract | Every code change, unless you pass `--contract` | Read-only file tools, crossdep | not capped mid-call |
+| Council reviewers | When the planner picks a gate; `--council-model` | Read-only file tools | what is left of `--budget` |
+| Worker | Every code change | Claude Code's edit and shell tools, guarded | what is left of `--budget` |
+| Review checks, check refinement | When the contract has review checks; when the same checks fail twice | Read-only file tools | not capped mid-call |
+| Security review | Every code change, once the checks pass; `--council-model` | Read-only file tools | `--security-budget` ($0.25 a round) |
+
+All of them count toward `--budget` (default $5). Caps are caps, not measured
+costs; see [evidence](evidence.md) for what real runs cost.
+
 ## Building on Sarathi for others
 
 If you ship something built on Sarathi to other people, such as a service, a
@@ -41,7 +62,9 @@ subscription login.
 
 The repo's "Real model demo" workflow is manual only. It reads
 `ANTHROPIC_API_KEY`, or `ANTHROPIC_BASE_URL` with `ANTHROPIC_AUTH_TOKEN`, from
-repository secrets and caps the budget at $3.
+repository secrets and caps the budget at $3. It runs the textkit demo or the robot-shop demo with
+the default `--loop auto`, so the planner and the security review make calls
+too.
 
 ## Credentials and checks
 
