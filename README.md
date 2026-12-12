@@ -1,229 +1,160 @@
+<div align="center">
+
 # Sarathi
 
-**A commander for coding agents.** You give Sarathi one prompt, even a vague one.
-It plays your role between turns: it works out what "done" means, hands the work
-to Claude Code, checks the result itself, and sends the worker back until the
-checks pass or the budget runs out. The end state is a commit on a branch, or a
-draft pull request. Sarathi never merges.
+**An autonomous agent harness for Claude Code.**<br>
+One prompt in. Sarathi works out what "done" means, drives Claude Code, checks the work itself, and keeps going until the checks pass. No more prompting.
 
-> Sarathi (सारथी) is the charioteer: the one who steers so the warrior can fight.
+[![CI](https://github.com/vaibhav1805/sarathi/actions/workflows/ci.yml/badge.svg)](https://github.com/vaibhav1805/sarathi/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](pyproject.toml)
+[![Status](https://img.shields.io/badge/status-pre--alpha%20v0.2-b06000.svg)](docs/evidence.md)
+[![Built on](https://img.shields.io/badge/built%20on-Claude%20Agent%20SDK-7c3aed.svg)](docs/model-access.md)
 
-Status: early (v0.1). The first slice works end to end with a mocked model and
-is wired to the real Claude Agent SDK. Expect breaking changes.
+*Sarathi (सारथी) is the charioteer: the one who steers so the warrior can fight.*
+
+</div>
+
+Sarathi is a harness that runs [Claude Code](https://code.claude.com) on its own,
+from a single prompt to a finished branch. It discovers the context it needs,
+including the services that call the code it will change. It turns your prompt
+into a **goal contract**: the commands that must pass, the files that must
+exist, the tests that must not be touched. Once you approve that contract, you
+are done typing. Sarathi drives Claude Code, runs the checks itself every time
+the agent tries to stop, sends it back with the exact failures, and replans when
+an attempt goes nowhere. It stops on a branch or a draft pull request, when the
+budget runs out, or when a check looks broken. It never merges.
+
+<p align="center">
+  <img src="docs/images/autonomous-loop.svg" alt="Sarathi's autonomous loop. Your prompt goes in. Sarathi plans: it discovers repo context and the services that call yours, then derives the goal as checks that must pass. You approve the contract once. Then Sarathi runs until the checks pass: it drives Claude Code with guarded edits and a budget cap, verifies by running every check itself on every stop, and on failure sends the agent back or replans with the exact failures. A pass ends on a branch or draft PR, never a merge." width="900">
+</p>
 
 ## Why
 
-Coding agents are good at the work and weak at the parts a developer does
-between prompts:
+- **You are still the loop.** With a coding agent alone, you read its "done",
+  find what still fails, and type the next prompt. Sarathi does that part.
+- **"Done" is still the agent's word.** Claude Code stops when it judges the work
+  finished. Even `/goal` asks a small model to read the transcript; it
+  [doesn't run commands or read files](https://code.claude.com/docs/en/goal).
+  In Sarathi, done is a command that exits 0.
+- **A vague prompt gives a vague finish line.** Sarathi writes the finish line
+  down first and shows it to you, so you correct the goal before any code exists,
+  not after.
+- **Your change passes. Do its callers?** With [crossdep](https://github.com/vaibhav1805/crossdep),
+  the contract must check or waive every service that calls the code you change,
+  up to two hops away. [How that works](docs/cross-service.md).
 
-1. **Nobody writes down what done means.** A vague prompt goes straight to the
-   worker, and the worker decides when it is finished.
-2. **Done is judged by the worker.** The same model that wrote the code says the
-   code works.
-3. **Nobody pushes back.** When the agent stops early, a human has to notice and
-   type "the tests still fail".
+<p align="center">
+  <img src="docs/images/before-after.svg" alt="Left, a coding agent alone: a vague prompt, done is never written down, the agent decides it is done, and you find the failing tests and push back yourself. Right, with Sarathi: the same prompt becomes a goal contract you approve, the agent writes code, independent checks decide, failures send it back, and a pass ends on a branch or draft PR that you review and merge." width="760">
+</p>
 
-Sarathi fixes these three with a **goal contract** and an **independent
-verifier** that sits on Claude Code's Stop hook.
+## Try it in 5 minutes (no API key)
+
+Needs Python 3.10+ and git. The demo uses a scripted model, so it costs nothing.
+
+```bash
+git clone https://github.com/vaibhav1805/sarathi && cd sarathi
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e ".[dev]"        # [dev] brings pytest, which the demo's checks run
+python examples/demo.py
+```
+
+It runs the whole loop on a tiny library with an accent bug. The worker's first
+stop is too early, so Sarathi sends it back (trimmed output):
+
+```
+Goal: slugify transliterates accented Latin letters to ASCII instead of dropping them
+
+Done means:
+- [accents-fixed] 'Crème Brûlée' becomes 'creme-brulee' -- checked by: `python -c "..."` exits 0
+- [full-suite] Whole suite incl. the new test passes -- checked by: `python -m pytest -q` exits 0
+Do not edit:
+- tests/test_slugify.py
+
+[stop-check] worker sent back: accents-fixed, full-suite
+[stop-check] checks pass, worker may stop
+run 20261212-084632-21e352: done
+delivery: committed 2 file(s) on sarathi/20261212-084632-21e352
+```
+
+`python examples/demo.py --stop-blocks 0` shows the other path: a fresh attempt
+with the failures written into its brief. The [quickstart](docs/quickstart.md)
+goes from here to a real model on your own repo.
 
 ## How it works
 
-```
-prompt ──► context ──► goal contract ──► (you approve) ──► baseline check
-                                                              │
-        ┌─────────────────────────────────────────────────────┘
-        ▼
-   implement ──Stop hook──► verifier ──fail──► worker is sent back (same session)
-        │                       │
-        │                     pass
-        ▼                       ▼
-   still failing?          commit on branch sarathi/<run> (or draft PR)
-        │
-        ▼
-   replan: fresh attempt with the failures in the brief  (until max attempts or budget)
-```
+<p align="center">
+  <img src="docs/images/loop.svg" alt="Sarathi's loop: prompt, repo context, goal contract, your approval, a baseline run of the checks, then Claude Code implements. When it tries to stop, the Stop hook runs the verifier. Failing checks send it back in the same session; passing checks end on a branch or draft PR. If it is still failing, Sarathi replans with a fresh session, and stops as stuck if the same checks fail twice, or when attempts or budget run out." width="760">
+</p>
 
-- **Goal contract.** A small JSON document derived from your prompt and the repo:
-  the goal, a list of criteria ("done means…"), assumptions, what is out of scope,
-  and files or single functions the worker must not edit (for example existing
-  tests it could weaken). With a crossdep database it also covers the callers of
-  the services it changes (see below).
-  Every contract needs at least one *blocking deterministic* check: a command
-  that must exit 0, a file that must exist, or a file that must match a pattern.
-  Review questions for a fresh model are allowed but are advisory only.
-- **Independent verifier.** Runs the checks itself, in a subprocess, with model
-  credentials stripped from the environment and a deny list for dangerous
-  commands. The worker's own claims are never read.
-- **Stop hook.** When Claude Code tries to stop, the hook runs the checks. If any
-  blocking check fails the worker is told exactly which ones and keeps going, up
-  to a limit. Then Sarathi starts a fresh attempt with the failures in the brief.
-- **Guard hook.** Blocks edits outside the repo, edits to protected paths, and
-  commands like `git push`, `gh pr merge` or `sudo` from the worker. Only Sarathi
-  delivers.
-- **Check lint.** Before any work, Sarathi reads each check for patterns that can
-  never match, such as a `$` in the middle of a `grep -E` pattern (inside double
-  quotes the shell turns `\$` into `$`, an end-of-line anchor). The model gets the
-  contract back once to fix it; a saved contract with such a check is refused.
-- **Stuck check.** If the same checks fail on two attempts in a row, Sarathi stops
-  with status `stuck` instead of paying for more attempts: the check may be wrong.
-  `--no-stop-on-repeat` turns this off.
-- **Baseline check.** Before any work, the checks run once. If they all pass
-  already, the contract proves nothing and Sarathi warns you.
-- **Plan graph.** Every step is a node in one SQLite file, with edges between
-  them and a progress log, so a run can be inspected after the fact
-  (`sarathi show <run>`).
-- **Cost cap.** One budget covers the whole run: contract, every attempt and
-  reviews. It is passed to the SDK as `max_budget_usd` and checked between steps.
-  Like the SDK's own cap, it is checked after a model turn, so one turn can go
-  slightly over.
+| | Part | What it does |
+| --- | --- | --- |
+| **Decide done** | Goal contract | A model drafts it from your prompt and the repo. At least one blocking check must be a command, a file or a pattern, not a model's opinion. |
+| | Your approval | The only time Sarathi waits for you. Save the contract with `sarathi contract --out`, edit it, and run from the file; `--yes` skips approval for unattended runs. |
+| | Check lint, baseline | Refuses checks that can never pass. Runs the checks once before work and warns if they already pass. |
+| **Check done** | Stop hook + verifier | When Claude Code tries to stop, Sarathi runs every check in its own subprocess and sends the agent back with what failed. |
+| | Replan, stuck stop | A fresh attempt carries the failures. The same checks failing twice stops the run as `stuck`: the check may be wrong. |
+| **Contain** | Guard hook, protected paths | Blocks file edits outside the repo or to protected files and single test functions, plus `git push`, merges and `sudo`. |
+| | Budget, delivery | One cost cap per run (default $5). Ends on `sarathi/<run>` or a draft PR. Never merges. |
 
-## Quickstart
+Details for each part: [concepts](docs/concepts.md).
 
-```bash
-pip install -e ".[dev]"      # PyPI name will be sarathi-agent
-python examples/demo.py       # mocked model, no key needed
-```
+## What real runs show
 
-The demo copies `examples/sample-repo` (a tiny slugify library with an accent
-bug) into a temp folder and runs the whole loop with a fake worker: the first
-try only half fixes the bug, the Stop hook sends it back, the second try passes,
-and Sarathi commits on a branch. `--stop-blocks 0` shows the replan path instead.
+Honest numbers, including the run that failed. Full write-up: [evidence](docs/evidence.md).
 
-With a real model (uses your Claude Code sign-in, or the env vars below):
+| Run | Model | Result | Cost |
+| --- | --- | --- | --- |
+| `textkit` accent bug | Real model, through a gateway | Model-written contract with 5 blocking checks. Passed on the first attempt. | $0.27 |
+| robot-shop: rename payment's `/pay/<id>` to `/checkout/<id>` | Scripted | A payment-only contract is sent back; the worker is sent back until web and the load generator are updated. Runs in CI. | none |
+| Same robot-shop task | Real model | The contract ($0.19) checked all 3 callers crossdep found. The run **failed**: one check's regex could never match, though the edit was right. Check lint and the stuck stop were built because of it. Not yet rerun. | $1.03 in total |
 
-```bash
-sarathi run "slugs break for accented titles, fix it" --repo path/to/repo --budget 2
-sarathi show                             # list runs
-sarathi show <run-id> --events           # plan graph and progress log
-sarathi show <run-id> --dot | dot -Tsvg > plan.svg   # plan graph as a picture (needs Graphviz)
-```
+## Safety in one screen
 
-Other commands: `sarathi contract "<prompt>" --repo .` prints the contract only;
-`sarathi verify contract.json --repo .` runs a contract's checks.
+- **Run it in a container** with only the repo mounted. Contract checks are
+  model-written shell commands, and Claude Code's sandbox does not cover hooks
+  or MCP servers.
+- **Start from a clean checkout.** Delivery commits every non-ignored change in
+  the working tree onto `sarathi/<run>`.
+- **The guard hook is a guard rail, not a sandbox.** It checks file-editing tools
+  by path and shell commands by pattern.
+- **Checks run without model credentials** (`ANTHROPIC_*`, `CLAUDE_CODE_*`,
+  `AWS_SECRET*`, `OPENROUTER*`). Other secrets in your environment are not
+  removed; keep them out of the container.
+- **Never merges.** The furthest it goes is a draft PR with `--pr`.
 
-To read the contract before any code changes, split the run in two:
-
-```bash
-sarathi contract "<prompt>" --repo . --out contract.json   # read it, edit it if you like
-sarathi run "<prompt>" --repo . --contract contract.json    # no new contract; callers are still checked
-```
+More in [SECURITY.md](SECURITY.md) and the [FAQ](docs/faq.md).
 
 ## Model access
 
-**Locally you don't need any secrets.** Sarathi runs Claude Code through the
-Claude Agent SDK, so it uses whatever that Claude Code already uses: your
-existing sign-in, or the environment variables below if you have set them
-(they take precedence). Repo secrets are only for the CI workflow that runs
-the demo against a real model.
+**Locally, nothing to set up.** Sarathi drives Claude Code through the Claude
+Agent SDK, so it uses your existing Claude Code sign-in. If you build something
+on Sarathi for other people, they need their own API key, gateway, Amazon Bedrock
+or Google Vertex AI credentials: Anthropic's terms don't let third-party products
+offer claude.ai sign-in. All options: [model access](docs/model-access.md).
 
-By default the SDK starts the Claude Code CLI bundled with it. To use the
-`claude` you already have installed and signed in, pass
-`--claude-cli "$(which claude)"` or set `SARATHI_CLAUDE_CLI`.
+## Documentation
 
-Sarathi never stores, prints or logs credentials, and it strips them from the
-environment of every check it runs.
-
-| Option | Variables |
+| Page | For |
 | --- | --- |
-| Existing Claude Code sign-in | none |
-| Anthropic API | `ANTHROPIC_API_KEY` |
-| Gateway or proxy (OpenRouter works) | `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` |
-| Amazon Bedrock | `CLAUDE_CODE_USE_BEDROCK=1` plus your AWS credentials |
-| Google Vertex AI | `CLAUDE_CODE_USE_VERTEX=1` plus your Google credentials |
+| [Quickstart](docs/quickstart.md) | From the demo to a real run on your repo, and reading a run afterwards |
+| [Concepts](docs/concepts.md) | The contract, checks, hooks, replanning, budget, plan graph |
+| [Cross-service changes](docs/cross-service.md) | Caller checks with crossdep, and protecting single test functions |
+| [Evidence](docs/evidence.md) | Real runs, their costs, and what failed |
+| [Model access](docs/model-access.md) | Sign-in, API keys, gateways, Bedrock, Vertex |
+| [CLI reference](docs/reference/cli.md) | Every command, flag and default |
+| [FAQ](docs/faq.md) | Including how Sarathi differs from `/goal`, Ralph loops and Aider |
+| [Design](docs/design.md) | Decisions, known limits, what comes next |
 
-`SARATHI_MODEL` (or `--model`) picks the model; otherwise Claude Code's default
-is used. `SARATHI_HOME` sets where the state database lives.
+## Status
 
-If you ship something built on Sarathi to other people, have them bring their
-own API key or cloud credentials; Anthropic's terms don't let third-party
-products offer claude.ai sign-in.
+v0.2, pre-alpha. CI runs about 95 tests and two scripted demos on Python
+3.10 to 3.13. Not yet on PyPI (the name will be `sarathi-agent`); install from
+source. Expect breaking changes.
 
-## Cross-service context
-
-Seen from one service, an API change is often trivial. The callers are what
-break. When Sarathi has a [crossdep](https://github.com/vaibhav1805/crossdep)
-database (`--crossdep-db`, `$CROSSDEP_DB` or `crossdep.db` in the repo) and the
-`crossdep` binary on `PATH`, the contract has to account for them:
-
-1. **Before the contract.** Sarathi asks crossdep who calls the services your
-   prompt names, up to two hops (`--impact-depth`), and finds the real call sites
-   (gateway routes such as `/api/payment/`, `http://payment:` URLs, `PAYMENT_HOST`
-   variables). The deriving model sees each caller with file-and-line evidence,
-   and gets crossdep's MCP tools (`get_dependents`, `get_edge_evidence`,
-   `get_edge_code`, ...).
-2. **After the contract.** The contract lists the `services` it changes. Every
-   caller of those services needs a blocking check marked
-   `"protects": "caller->service"`, or a waiver with a reason. If one is missing,
-   the contract goes back to the model once with the gaps and their evidence;
-   if it is still missing, the run stops before any code is written.
-3. **After each attempt.** The `impact-scope` check maps the changed files to
-   services. Changing a service that has callers, when the contract neither
-   declares it nor protects it as a caller, fails the run's checks.
-
-`examples/robot_shop_demo.py` runs this on
-[robot-shop](https://github.com/instana/robot-shop) at a pinned commit: renaming
-payment's `/pay/<id>` route. crossdep shows that the web frontend calls it
-through its nginx gateway, and that the load generator calls the gateway. A
-payment-only contract would accept the first attempt, which leaves both callers
-posting to the old route; with the callers in the contract, the worker is sent
-back until they are updated. CI runs it with a scripted model.
-
-### Protecting one test or function
-
-A protected path can name a single function instead of a file, so the worker
-can still add tests next to it:
-
-```
-tests/test_slugify.py::test_basic            # pytest node id (also Class::method, [params] ignored)
-cart/cart_test.go::TestAddItem               # Go
-web/cart.spec.js::adds an item               # a JS it()/test() title
-src/test/java/CartTest.java::addsItem        # Java / Kotlin method
-```
-
-Sarathi fingerprints each one before work and adds a blocking check that it
-still exists unchanged.
-
-A Graphify `graph.json` in `graphify-out/` is mentioned in the context too.
-
-## Important caveats
-
-- **The Claude Agent SDK bundles the Claude Code CLI**, which is proprietary
-  software under Anthropic's terms, not under this project's license. Sarathi
-  itself is Apache-2.0.
-- **Run it in a container.** Claude Code's Bash sandbox does not cover hooks or
-  MCP servers, and Sarathi's checks run real commands from the contract. Run
-  Sarathi inside a disposable container or VM with only the repo mounted.
-- **The worker runs with `acceptEdits`** inside the repo. The guard hook and
-  protected paths limit what it can touch, but they are guard rails, not a
-  sandbox.
-- **Never merges.** The most Sarathi does is push a branch and open a *draft*
-  pull request with `--pr`.
-
-## Layout
-
-```
-src/sarathi/
-  contract.py   goal contract schema and validation
-  checklint.py  finds checks that can never pass (misplaced regex anchors)
-  verifier.py   independent checks (commands, files, advisory reviews)
-  policy.py     command deny list and protected-path matching
-  hooks.py      Stop hook (verifier) and PreToolUse guard
-  backends.py   ClaudeBackend (Agent SDK) and FakeBackend (tests, demo)
-  commander.py  the loop: context, contract, attempts, replan, delivery
-  store.py      SQLite plan graph, costs and progress log
-  context.py    repo context (files, README, conventions, test commands)
-  impact.py     callers of changed services, via crossdep; coverage and scope checks
-  protect.py    function-level protection (path::name)
-  delivery.py   branch, commit, optional draft PR
-  cli.py        `sarathi` command
-```
-
-See [docs/design.md](docs/design.md) for the design and what comes next.
-
-## Contributing
+## Contributing and license
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
 
-## License
-
-Apache-2.0. See [LICENSE](LICENSE).
+Sarathi is Apache-2.0. The Claude Agent SDK bundles the Claude Code CLI, which is
+proprietary software under Anthropic's terms, not under this license.

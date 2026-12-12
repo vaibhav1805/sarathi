@@ -15,8 +15,8 @@ Sarathi takes those jobs so one prompt is enough.
 | Baseline | Checks run before work; if all blocking checks already pass, Sarathi warns that the contract proves nothing. | `commander.py` |
 | Worker | Claude Code via the Agent SDK, `acceptEdits`, inside the repo, with the run's remaining budget as `max_budget_usd`. | `backends.py` |
 | Stop hook | Runs the deterministic checks when the worker tries to stop and sends it back with the failing lines, up to a limit. | `hooks.py` |
-| Guard hook | Denies edits outside the repo or to protected paths, and push, merge, sudo and hard resets. | `hooks.py`, `policy.py` |
-| Verifier | Runs checks in a subprocess with credentials stripped, a command deny list and timeouts. Review questions go to a fresh read-only model and are advisory. | `verifier.py` |
+| Guard hook | Denies file-tool edits outside the repo or to protected paths, and shell commands matching push, merge, sudo and hard resets. Pattern-based: a guard rail, not a sandbox. | `hooks.py`, `policy.py` |
+| Verifier | Runs checks in a subprocess with model credentials stripped, a command deny list and timeouts. Review questions go to a fresh read-only model; they are advisory by default, never run in the Stop hook, and can never be the only blocking check. | `verifier.py` |
 | Replan | A failed attempt becomes a fresh session whose brief carries the failing checks and the last summary. | `commander.py` |
 | Plan graph | Nodes, edges, costs and a progress log in one SQLite file, behind a small interface. | `store.py` |
 | Delivery | Commit on `sarathi/<run>`; `--pr` pushes and opens a draft PR. Never merges. | `delivery.py` |
@@ -31,6 +31,17 @@ Sarathi takes those jobs so one prompt is enough.
 | Function-level protection | `path::name` entries (pytest ids, Go, JS titles, Java methods) are fingerprinted before work and checked after; the file stays editable. | `protect.py`, `verifier.py` |
 | crossdep access | Through its CLI with `--json`. Any `DepGraph` works, so tests use an in-memory graph and a fake CLI. | `impact.py` |
 
+## Hardening after the first real runs (v0.2.x)
+
+| Part | What it does | Where |
+| --- | --- | --- |
+| Contract retry | A contract that doesn't validate goes back to the model once with the error; evidence written into an edge is moved out. | `commander.py`, `contract.py` |
+| Check lint | Finds checks that can never pass, such as a `$` mid-pattern in `grep -E`. Derived contracts go back once; saved ones are refused. | `checklint.py` |
+| Stuck stop | The same checks failing on two attempts in a row stops the run as `stuck`. `--no-stop-on-repeat` turns it off. | `commander.py` |
+| Saved contracts | `sarathi contract --out` and `run --contract`: read and edit the contract before any code changes. | `cli.py` |
+
+See [evidence](evidence.md) for the runs behind these.
+
 Decisions taken for this slice (proposed defaults, open to change): Python,
 one SQLite file, one repo per run, draft PR as the furthest end state, one cost
 cap per run.
@@ -38,8 +49,9 @@ cap per run.
 ## Why deterministic checks decide
 
 A model reviewer can be talked round by the same transcript that convinced the
-worker. Commands, files and patterns cannot. Reviews still run, but only to add
-information to the report, never to declare done.
+worker. Commands, files and patterns cannot. Reviews still run and can be marked
+blocking, but a contract always needs at least one blocking check that is not a
+review, and the Stop hook only runs deterministic checks.
 
 ## Known limits
 
@@ -47,8 +59,16 @@ information to the report, never to declare done.
   where everything already passes; it does not catch checks that are too loose.
 - Protected paths stop the worker from editing tests, not from adding a
   `conftest.py` that changes how they run. Contracts should protect those too.
-- The budget is checked after each model turn, so one turn can overshoot.
-- The deny lists are guard rails. Run Sarathi in a disposable container.
+- The deny lists are guard rails. File tools are checked by path, but shell
+  commands only by pattern, so a shell command can still edit a protected file
+  or slip past the push rule. Run Sarathi in a disposable container.
+- Checks strip model credentials only (`ANTHROPIC_*`, `CLAUDE_CODE_*`,
+  `AWS_SECRET*`, `OPENROUTER*`). Other secrets and credential files stay
+  reachable from checks and from the worker's own commands.
+- Delivery commits every non-ignored change in the working tree, not only the
+  worker's. Start from a clean checkout.
+- The budget is checked before each attempt and by the SDK for worker turns.
+  Contract derivation and reviews count toward it but are not capped mid-call.
 - Caller checks are only as good as the model writes them. In the robot-shop
   demo they are text checks on the call sites; a real end-to-end check would
   start the services. Sarathi enforces that each caller has a check, not that
@@ -60,6 +80,25 @@ information to the report, never to declare done.
   `load-gen`). The contract then needs a check or a waiver for each name.
 - `impact-scope` compares against HEAD, so changes that were already in the
   working tree before the run count as the worker's.
+
+## Layout
+
+```
+src/sarathi/
+  contract.py   goal contract schema and validation
+  checklint.py  finds checks that can never pass (misplaced regex anchors)
+  verifier.py   independent checks (commands, files, advisory reviews)
+  policy.py     command deny list and protected-path matching
+  hooks.py      Stop hook (verifier) and PreToolUse guard
+  backends.py   ClaudeBackend (Agent SDK) and FakeBackend (tests, demo)
+  commander.py  the loop: context, contract, attempts, replan, delivery
+  store.py      SQLite plan graph, costs and progress log
+  context.py    repo context (files, README, conventions, test commands)
+  impact.py     callers of changed services, via crossdep; coverage and scope checks
+  protect.py    function-level protection (path::name)
+  delivery.py   branch, commit, optional draft PR
+  cli.py        `sarathi` command
+```
 
 ## Next
 
