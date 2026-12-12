@@ -44,7 +44,7 @@ approval only if it grew. See [the loop](../loop.md).
 | `--research-web` | off | Let the research stage search and fetch the web, and look for existing tools when the request builds a new one |
 | `--research-budget` | 6% of `--budget` | A hard cost cap for the research stage, in USD. Without the flag the cap is the share ($0.30 of $5), and the stage may borrow up to one more share from unspent budget that is not reserved |
 | `--design-budget` | 6% of `--budget` | The same for the design stage |
-| `--security-budget` | 5% of `--budget` | A hard cost cap per security review round, in USD ($0.25 of $5 without the flag). One round's cap is kept back as the reserve |
+| `--security-budget` | 5% of `--budget` | A hard cost cap per security review round, in USD ($0.25 of $5 without the flag). Without the flag a round may borrow up to one more share from unspent budget under `--budget`; the buffer is never borrowed. One round's cap is kept back as the reserve |
 | `--security-rounds` | `2` | Times high or critical security findings may send the work back, within `--max-attempts`, before the run stops as `stuck` |
 | `--no-scanners` | off | Don't run bandit, gitleaks or semgrep on the changed files, even when installed |
 
