@@ -80,10 +80,14 @@ A reviewer can never change or remove a check. The contract only gets stricter.
 At the plan gate, added checks join the contract before the baseline. An
 objection sends a derived contract back to the model once, with the objections;
 only the reviewers that objected look again. If they still object, the run stops
-as `council_blocked` before any code changes. A contract you gave with
-`--contract` is never derived again, so an objection stops it straight away. A
-saved contract that already carries `council-` checks has been through the plan
-gate (`sarathi contract` runs it), so `run --contract` skips that gate.
+as `council_blocked` before any code changes. A saved contract has been through
+the plan gate already (`sarathi contract` runs it), so `run --contract` skips
+that gate.
+
+A check's `protects` link names a caller->service edge (`web->payment`). When a
+reviewer puts something else there (a user group, a service the graph does not
+know), the check is kept, the link moves into its evidence, and the council
+node says which check was adjusted and why.
 
 At the change gate, added checks run at once. Each objection becomes a failing
 line in the verification report (`council-scope`, `council-tests`,

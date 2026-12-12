@@ -311,6 +311,11 @@ def sdk_server(box: Toolbox) -> Any:
     return create_sdk_mcp_server(LOCAL_SERVER, "1.0.0", tools=tools)
 
 
+# The Agent SDK delivers a json_schema answer (output_format) through this built-in tool. It only
+# carries the agent's answer back to Sarathi, so a guard that refuses every other tool must let it through.
+ANSWER_TOOLS = frozenset({"StructuredOutput"})
+
+
 def make_guard(calls: list[dict[str, Any]]):
     """PreToolUse hook: Sarathi's own tools (they check themselves) and read-only MCP lookups; nothing else."""
     own = f"mcp__{LOCAL_SERVER}__"
@@ -319,6 +324,8 @@ def make_guard(calls: list[dict[str, Any]]):
         name = str(input_data.get("tool_name", ""))
         if name.startswith(own):
             return {}  # the Toolbox records and checks these
+        if name in ANSWER_TOOLS:
+            return {}  # how the agent hands in its answer (output_format); it reads and runs nothing
         why = mcpctx.read_only_reason(name) if name.startswith("mcp__") else "only Sarathi's read-only tools may be used here"
         calls.append(
             {

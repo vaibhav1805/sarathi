@@ -7,7 +7,7 @@ crossdep finds), and it prints each stage it picked or skipped with a reason.
 Evidence found during the run can add a stage later. Every code change keeps a
 fixed floor.
 
-**On this page:** [Request shapes](#request-shapes) · [Stages](#stages) · [Business requests](#business-requests) · [Planners](#planners) · [Stages added during a run](#stages-added-during-a-run) · [Security review](#security-review) · [Cost caps](#cost-caps) · [What each stage did](#what-each-stage-did) · [Saved contracts](#saved-contracts) · [Flags](#flags) · [Try it](#try-it)
+**On this page:** [Request shapes](#request-shapes) · [Stages](#stages) · [Business requests](#business-requests) · [Planners](#planners) · [Stages added during a run](#stages-added-during-a-run) · [Security review](#security-review) · [Cost caps](#cost-caps) · [What each stage did](#what-each-stage-did) · [Saved contracts](#saved-contracts) · [Prior art](#prior-art) · [Flags](#flags) · [Try it](#try-it)
 
 <p align="center">
   <img src="images/loop-shapes.svg" alt="The loop planner picks the fewest stages each request needs. A code change, 'Rename payment's /pay/<id> route to /checkout/<id>', names the route, so it skips explore, research and design. It runs a contract checking the 3 callers crossdep found, a plan council with the impact seat, your approval, work, verify, a change council with the impact seat and a security review, ending on a branch or draft PR. A business request, 'Let returning customers get 10% off their cart', runs explore, research, design, a contract with assumptions for the open points, then the same path with scope seats instead of impact seats. Contract, work, verify and security are the floor for every code change, with a cost cap. During a run, callers found add the impact seat, a failed attempt adds design once, and high security findings send the work back, at most 2 rounds, then the run stops as stuck." width="760">
@@ -41,7 +41,7 @@ the details.
 | Stage | What it does | Picked when (rules planner) |
 | --- | --- | --- |
 | `explore` | The discovery agent: read-only lookups in MCP servers you set up, local tools, other workspace repos | A ticket, a business request, or a request that names no file, route or service |
-| `research` | Turns a business request into requirements and the points it leaves open | A business request |
+| `research` | Turns a business request into requirements and the points it leaves open; for a request to build a new tool, also looks for existing tools first (prior art) | A business request, or a request to build a new tool when `--research-web` is on |
 | `design` | How this repo should make the change: where the code goes, which conventions, rejected alternatives, risks | A business request, a new feature, a ticket that leaves two or more points open |
 | `contract` (floor) | The checkable definition of done | Always, for a code change |
 | `plan_council` | Reviewers check the contract before you approve it | Anything but a trivial change (a typo, a comment, a version bump) |
@@ -62,7 +62,8 @@ like). At the change gate the security reviewer is not a seat, because the
 security stage reviews every change.
 
 The loop is printed once when it is planned, each stage with `+` (picked) or
-`-` (skipped) and its reason. It is printed again at the plan gate only if it
+`-` (skipped) and its reason. Every optional stage that does not run has a
+reason, from either planner. It is printed again at the plan gate only if it
 grew. It is also stored on the plan graph (`loop` nodes), shown to the
 plan-gate reviewers and written into the draft PR's description.
 
@@ -159,14 +160,27 @@ security sent the work back, research put requirements and open points into the
 contract. Design shows "effect unknown" unless it ran after a failure and a
 later attempt passed. The record is printed (`stage effects:`), stored on the
 plan graph, and written to `result.json` (`stage_effects`) by the robot-shop
-demo's `--out`. Nothing uses this record yet.
+demo's `--out`. A stage that failed (an error, or no answer) is shown as
+`FAILED` with why, and the run warns that it went on without it. Nothing uses
+this record yet.
 
 ## Saved contracts
 
-A saved contract (`run --contract`) is always treated as a code change, but it
-does not skip discovery, research or design. Pass
-`--no-explore --research off --design off` with it if you don't want them. A
-saved contract that already carries `council-` checks skips the plan gate.
+A saved contract (`run --contract`) is always treated as a code change. It is
+what discovery, research, design and the plan gate produce, so a run that uses
+it skips them, and the printed loop says why. `--research always` or `--design
+always` still runs that stage. The work, the verifier, the change gate and the
+security review run as usual.
+
+## Prior art
+
+A request to build a new tool ("build a CLI that ...", "create a library for
+...") may already be solved. With `--research-web` on, the research stage looks
+for existing tools first, and lists up to five: what each does, and whether to
+use it, borrow from it, or why it does not fit. The list goes to the design
+stage, the contract and the worker. It runs only with `--research-web`, which is
+off by default; without it the planner says that a prior-art look needs web
+search.
 
 For the cheapest look at a contract with `sarathi contract`, which has no
 run-wide budget cap: `--loop rules --no-explore --research off --design off
@@ -179,7 +193,7 @@ run-wide budget cap: `--loop rules --no-explore --research off --design off
 | `--loop` | `auto` | `auto`, `rules` or `full` |
 | `--research`, `--design` | `auto` | `auto` lets the planner decide, `off` never, `always` every run |
 | `--security` | `auto` | Part of the floor; `always` behaves like `auto`; `off` only by your choice, with a warning |
-| `--research-web` | off | Let research search and fetch the web |
+| `--research-web` | off | Let research search and fetch the web, and look for existing tools when the request builds a new one |
 | `--research-budget`, `--design-budget` | `0.30` | Cost cap per stage, in USD, inside the run's budget |
 | `--security-budget` | `0.25` | Cost cap per security review round |
 | `--security-rounds` | `2` | Times high or critical findings may send the work back before the run stops as `stuck` |

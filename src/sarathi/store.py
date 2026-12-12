@@ -7,6 +7,8 @@ can be rendered for humans with `sarathi show`.
 from __future__ import annotations
 
 import json
+import os
+import socket
 import sqlite3
 import time
 import uuid
@@ -20,7 +22,8 @@ CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY,
   prompt TEXT NOT NULL,
   repo TEXT NOT NULL,
-  status TEXT NOT NULL,            -- running | done | failed | stuck | council_blocked | over_budget | cancelled
+  status TEXT NOT NULL,            -- running | done | answered | contract | failed | stuck | council_blocked
+                                   -- | over_budget | cancelled | stopped
   contract_json TEXT,
   budget_usd REAL,
   cost_usd REAL NOT NULL DEFAULT 0,
@@ -32,7 +35,7 @@ CREATE TABLE IF NOT EXISTS nodes (
   run_id TEXT NOT NULL REFERENCES runs(id),
   kind TEXT NOT NULL,              -- context | contract | council | implement | verify | replan | refine | deliver
   title TEXT NOT NULL,
-  status TEXT NOT NULL,            -- pending | running | done | failed | skipped
+  status TEXT NOT NULL,            -- pending | running | done | failed | skipped | stopped
   attempt INTEGER NOT NULL DEFAULT 0,
   detail_json TEXT,
   cost_usd REAL NOT NULL DEFAULT 0,
@@ -80,6 +83,12 @@ class Store:
         self.db = sqlite3.connect(self.path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(runs)")}
+        for col, kind in (("pid", "INTEGER"), ("host", "TEXT")):  # which process runs it; older files lack them
+            if col not in cols:
+                self.db.execute(f"ALTER TABLE runs ADD COLUMN {col} {kind}")
+        self.db.commit()
+        self.reaped = self.reap_orphans()  # runs whose process died show as stopped, not running forever
 
     def close(self) -> None:
         self.db.close()
@@ -89,8 +98,8 @@ class Store:
         rid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
         now = time.time()
         self.db.execute(
-            "INSERT INTO runs(id,prompt,repo,status,budget_usd,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
-            (rid, prompt, repo, "running", budget_usd, now, now),
+            "INSERT INTO runs(id,prompt,repo,status,budget_usd,created_at,updated_at,pid,host) VALUES(?,?,?,?,?,?,?,?,?)",
+            (rid, prompt, repo, "running", budget_usd, now, now, os.getpid(), socket.gethostname()),
         )
         self.db.commit()
         return rid
@@ -111,6 +120,41 @@ class Store:
                 self.db.execute("UPDATE nodes SET cost_usd=cost_usd+? WHERE id=?", (usd, node_id))
             self.db.commit()
         return self.run(run_id)["cost_usd"]
+
+    def stop_run(self, run_id: str, status: str, why: str, data: dict[str, Any] | None = None) -> None:
+        """End a run that did not finish on its own: its running stages and the run itself say so."""
+        now = time.time()
+        for (nid,) in self.db.execute("SELECT id FROM nodes WHERE run_id=? AND status='running'", (run_id,)).fetchall():
+            self.db.execute(
+                "UPDATE nodes SET status='stopped', detail_json=?, updated_at=? WHERE id=?",
+                (json.dumps({"error": why}), now, nid),
+            )
+        self.db.execute("UPDATE runs SET status=?, updated_at=? WHERE id=?", (status, now, run_id))
+        self.db.commit()
+        self.log(run_id, "run", f"{status}: {why}", data=data)
+
+    def reap_orphans(self, stale_after: float = 3600.0) -> list[str]:
+        """Mark runs still "running" whose process is gone as "stopped", with their running stages.
+
+        A run records the process and host that ran it. On this host, a run whose process no longer
+        exists is stopped. A run from an older Sarathi (no process recorded) is stopped once nothing
+        has changed for `stale_after` seconds. Runs from another host are left alone."""
+        host = socket.gethostname()
+        reaped = []
+        rows = self.db.execute("SELECT id, pid, host, updated_at FROM runs WHERE status='running'").fetchall()
+        for r in rows:
+            if r["pid"] is None:
+                if time.time() - r["updated_at"] < stale_after:
+                    continue
+                why = f"no change for {stale_after / 60:.0f} minutes and no process recorded (a run from an older Sarathi)"
+            else:
+                if r["host"] != host or _alive(r["pid"]):
+                    continue
+                why = f"the process that ran it (pid {r['pid']}) is gone, so it was killed or crashed mid-run"
+            why += "; spend after its last finished model call is not in its cost"
+            self.stop_run(r["id"], "stopped", why)
+            reaped.append(r["id"])
+        return reaped
 
     def run(self, run_id: str) -> dict[str, Any]:
         row = self.db.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
@@ -196,6 +240,7 @@ class Store:
             "running": ("#3367d6", "#e8f0fe"),
             "pending": ("#5f6368", "#f1f3f4"),
             "skipped": ("#5f6368", "#f1f3f4"),
+            "stopped": ("#b06000", "#fef7e0"),
         }
         run = self.run(run_id)
         cap = f" / cap ${run['budget_usd']:.2f}" if run["budget_usd"] else ""
@@ -217,6 +262,20 @@ class Store:
             out.append(f"  {_dq(src)} -> {_dq(dst)}" + (f" [label={_dq(label)}]" if label else "") + ";")
         out.append("}")
         return "\n".join(out) + "\n"
+
+
+def _alive(pid: int) -> bool:
+    if pid == os.getpid():
+        return True
+    if os.name == "nt":  # os.kill on Windows ends the process; do not probe there
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:  # PermissionError: it exists, owned by someone else
+        return True
+    return True
 
 
 def _dq(text: str) -> str:

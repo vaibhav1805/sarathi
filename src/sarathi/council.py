@@ -37,7 +37,7 @@ from typing import Any, Protocol
 from pydantic import ValidationError
 
 from . import checklint
-from .contract import AUTO_KINDS, CHECK_KINDS, Criterion, GoalContract, explain
+from .contract import AUTO_KINDS, CHECK_KINDS, EDGE_RE, Criterion, GoalContract, explain, split_edge
 from .policy import CommandPolicy, PolicyError
 from .verifier import CheckResult, Report
 
@@ -142,7 +142,11 @@ _CRITERION_PROPS = {
     "path": {"type": "string"},
     "pattern": {"type": "string"},
     "question": {"type": "string"},
-    "protects": {"type": "string"},
+    "protects": {
+        "type": "string",
+        "description": "Only when the check proves a caller of a changed service still works: the edge as"
+        " caller->service, with names from the dependency graph. Leave it out otherwise.",
+    },
     "evidence": {"type": "string"},
 }
 
@@ -204,6 +208,7 @@ class Seat:
     findings: list[dict[str, str]] = field(default_factory=list)
     added: list[Criterion] = field(default_factory=list)
     rejected: list[str] = field(default_factory=list)  # proposed checks Sarathi refused, with the reason
+    adjusted: list[str] = field(default_factory=list)  # proposed checks kept after Sarathi changed them, and how
     cost_usd: float = 0.0
 
     @property
@@ -229,6 +234,7 @@ class Seat:
             "findings": self.findings,
             "added": [c.id for c in self.added],
             "rejected": self.rejected,
+            **({"adjusted": self.adjusted} if self.adjusted else {}),
             "cost_usd": round(self.cost_usd, 6),
         }
 
@@ -269,6 +275,7 @@ class Verdict:
             why = s.objection() if s.objects else s.reason
             lines.append(f"  {s.lens}: {what}{extra}. {why}".rstrip())
             lines += [f"    refused check: {r}" for r in s.rejected]
+            lines += [f"    kept check: {a}" for a in s.adjusted]
         return "\n".join(lines)
 
     def to_dict(self) -> dict[str, Any]:
@@ -371,6 +378,8 @@ class Council:
             else:
                 taken.add(crit.id)
                 seat.added.append(crit)
+                if why:
+                    seat.adjusted.append(why)
         return seat
 
     def _accept(
@@ -385,6 +394,12 @@ class Council:
         data["id"] = _unique(f"council-{lens}-" + _slug(label).removeprefix(f"council-{lens}-"), ids)
         if data.get("kind") == "review":
             data["blocking"] = False  # a model's opinion never decides done
+        note = ""
+        link = _bad_link(data.get("protects"), known)
+        if link:  # a good check with a bad label: keep the check, move the label into its evidence
+            data["evidence"] = "; ".join(x for x in (f"protects {data['protects']}", str(data.get("evidence") or "")) if x)
+            data.pop("protects")
+            note = f"{label}: kept without its `protects` link ({link}); that link is only for a caller->service edge"
         try:
             crit = Criterion.model_validate(data, context={"known_services": known})
         except ValidationError as exc:
@@ -400,7 +415,21 @@ class Council:
                 return None, f"{label}: {exc}"
         if any(_same(crit, c) for c in contract.criteria):
             return None, f"{label}: the contract already has this check"
-        return crit, ""
+        return crit, note
+
+
+def _bad_link(protects: Any, known: set[str] | None) -> str:
+    """Why a proposed `protects` value is not a caller->service edge of the dependency graph ('' when it is)."""
+    if protects is None or protects == "":
+        return ""
+    edge, _ = split_edge(str(protects)) if isinstance(protects, str) else ("", "")
+    if not edge or not EDGE_RE.match(edge):
+        return f"{str(protects)[:60]!r} is not caller->service"
+    if known is not None:
+        unknown = [s for s in edge.split("->") if s not in known]
+        if unknown:
+            return f"{', '.join(unknown)} not in the dependency graph"
+    return ""
 
 
 def _security_levels(findings: list[dict[str, str]], verdict: str) -> tuple[list[dict[str, str]], str]:

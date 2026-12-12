@@ -31,7 +31,7 @@ approval only if it grew. See [the loop](../loop.md).
 | `prompt` | | The request, in plain words. Give a prompt, `--issue`, or both |
 | `--issue` | | Start from a ticket: a GitHub issue URL, `owner/repo#N`, a Jira key, or a saved issue JSON file. A prompt given as well adds instructions. See [ticket input](../concepts.md#ticket-input-and-discovery) |
 | `--repo` | `.` | Repository to work in (one per run) |
-| `--contract FILE` | | Use a saved contract (from `sarathi contract --out`) instead of deriving one. It is still linted and its callers still checked. It does not skip discovery, research or design: pass `--no-explore --research off --design off` with it |
+| `--contract FILE` | | Use a saved contract (from `sarathi contract --out`) instead of deriving one. It is still linted and its callers still checked. The run skips discovery, research, design and the plan gate, which made it |
 
 **The loop**
 
@@ -41,7 +41,7 @@ approval only if it grew. See [the loop](../loop.md).
 | `--research` | `auto` | Research stage (requirements for a business request): `auto` lets the planner decide, `off` never, `always` every run |
 | `--design` | `auto` | Design stage (how this repo should make the change): `auto`, `off`, `always`. With `off`, a failed attempt doesn't add design either |
 | `--security` | `auto` | Security review of the finished change, part of the floor for every code change. `off` only by your choice, with a warning. `always` is accepted and today behaves like `auto`, since every code change already gets the review |
-| `--research-web` | off | Let the research stage search and fetch the web |
+| `--research-web` | off | Let the research stage search and fetch the web, and look for existing tools when the request builds a new one |
 | `--research-budget` | `0.30` | Cost cap for the research stage, in USD, inside the run's budget |
 | `--design-budget` | `0.30` | Cost cap for the design stage, in USD, inside the run's budget |
 | `--security-budget` | `0.25` | Cost cap per security review round, in USD |
@@ -98,8 +98,9 @@ Not flags: the Stop hook sends the worker back up to 3 times per attempt.
 
 Exit code: 0 when the run is `done` (or `answered`, when the request asked for
 no change); 1 when it is
-`failed`, `stuck`, `council_blocked`, `over_budget` or `cancelled` (you
-declined the contract).
+`failed`, `stuck`, `council_blocked`, `over_budget`, `cancelled` (you
+declined the contract) or `stopped` (interrupted). A run that is killed or
+crashes is not left `running`; see `sarathi show`.
 
 ## `sarathi contract "<prompt>"` or `sarathi contract --issue <ticket>`
 
@@ -120,6 +121,8 @@ the cheapest look at a contract, turn the optional stages off:
 ```bash
 sarathi contract "..." --loop rules --no-explore --research off --design off --council off --out contract.json
 ```
+
+The run is recorded with status `contract`.
 
 Exit code: 0 when a contract or an answer was printed; 1 when no contract came
 out or the plan-gate council blocked it.
@@ -154,6 +157,11 @@ code 0 when every blocking check passes, else 1.
 
 With no run id, list runs. With one, print its plan graph, including the loop
 the planner picked.
+
+A run still marked `running` whose process is gone (killed, crashed) is marked
+`stopped` when any command opens the state file, and `show` notes it. Its log
+says why, and the tokens of a model call that was cut off when Sarathi could see
+them; the SDK reports a call's dollars only when it finishes.
 
 | Flag | Meaning |
 | --- | --- |
