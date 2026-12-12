@@ -150,11 +150,13 @@ def test_download_reports_a_missing_release(tmp_path):
 
 def test_ensure_crossdep_order(home, tmp_path, monkeypatch):
     monkeypatch.setenv("SARATHI_CROSSDEP_RELEASES", "https://example.invalid")
-    fetch, seen = _release()
+    monkeypatch.setenv("FAKE_CROSSDEP_VERSION", f"crossdep {bootstrap.CROSSDEP_VERSION}")
+    fetch, seen = _release(bootstrap.CROSSDEP_VERSION)
     cfg = Config.load()
     # nothing installed: download the pinned release
     binary, text, how = bootstrap.ensure_crossdep(cfg, fetch=fetch)
-    assert binary == str((home / "bin" / "crossdep").resolve()) and text == "crossdep 0.2.2" and "checksum verified" in how
+    assert binary == str((home / "bin" / "crossdep").resolve()) and "checksum verified" in how
+    assert f"release v{bootstrap.CROSSDEP_VERSION}" in how and text == f"crossdep {bootstrap.CROSSDEP_VERSION}"
     # second time: reuse it, no network
     seen.clear()
     _, _, how = bootstrap.ensure_crossdep(cfg, fetch=fetch)
@@ -295,6 +297,18 @@ def test_init_warns_about_same_named_services_across_repos(home, workspace, monk
     rep = bootstrap.init(workspace, crossdep=str(FAKE), claude_code="none", echo=lambda m: None)
     warn = [s.detail for s in rep.steps if s.status == "warn"]
     assert any("user (also in sock-shop)" in w and "--exclude" in w for w in warn)
+
+
+def test_init_lists_names_crossdep_keeps_apart(home, workspace, monkeypatch):
+    # crossdep 0.2.3+ qualifies the ids, so there is nothing to warn about, only to list
+    from sarathi import impact
+
+    monkeypatch.setattr(impact.CrossdepGraph, "qualified_names", lambda self: {"user": ["robot-shop/user", "sock-shop/user"]})
+    monkeypatch.setattr(impact.CrossdepGraph, "name_collisions", lambda self: {"user": ["sock-shop"]})
+    rep = bootstrap.init(workspace, crossdep=str(FAKE), claude_code="none", echo=lambda m: None)
+    ok = [s.detail for s in rep.steps if s.status == "ok" and s.name == "crossdep scan"]
+    assert any("kept apart: robot-shop/user and sock-shop/user" in d for d in ok)
+    assert not any("same service names" in s.detail for s in rep.steps if s.status == "warn")
 
 
 def test_init_on_one_repo_keeps_its_mcp_json_out_of_git(home, tmp_path):

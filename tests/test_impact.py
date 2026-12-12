@@ -140,3 +140,29 @@ def test_scope_check_ignores_set_aside_callers(minishop, monkeypatch):
     monkeypatch.setenv("FAKE_CROSSDEP_CLASH", "1")
     g = impact.CrossdepGraph(FAKE_CROSSDEP, "unused.db", minishop)
     assert [n for n, _, _ in g.dependents("payment", 1)] == ["web", "mobile"]
+
+
+def test_crossdep_split_names(minishop, monkeypatch):
+    # crossdep 0.2.3+: two repos' `payment` services are separate, repo-qualified nodes.
+    monkeypatch.setenv("FAKE_CROSSDEP_SPLIT", "1")
+    g = impact.CrossdepGraph(FAKE_CROSSDEP, "unused.db", minishop)
+    svcs = g.services()
+    # a bare `payment` in the request means this repo's payment
+    assert impact.services_named("Rename payment's /pay route", svcs, "shop") == ["shop/payment"]
+    # without a repo to prefer, every repo's payment is meant
+    assert impact.services_named("Rename payment's /pay route", svcs) == ["shop/payment", "other-shop/payment"]
+    # a full id is taken as given, and its short name is not counted again
+    assert impact.services_named("fix other-shop/payment", svcs, "shop") == ["other-shop/payment"]
+    # a file is owned by this repo's service, never another repo's same-named folder
+    assert g.owner("payment/payment.py") == "shop/payment"
+    assert g.owner("gateway/default.conf") == "web"
+    callers = impact.callers_of(g, minishop, ["shop/payment"], 2)
+    edges = [c.edge for c in callers]
+    assert edges == ["web->shop/payment", "mobile->shop/payment", "loadgen->shop/payment"]
+    assert "front-end->shop/payment" not in edges and g.set_aside == []
+    # call sites are found by the short name (routes say /api/payment/, not /api/shop/payment/)
+    web = next(c for c in callers if c.caller == "web")
+    assert any(e.origin == "call-site" for e in web.evidence)
+    assert g.name_collisions() == {} and impact.collision_note(g, ["shop/payment"]) == ""
+    assert g.qualified_names() == {"payment": ["other-shop/payment", "shop/payment"]}
+    assert impact.short_name("shop/payment") == "payment" and impact.short_name("web") == "web"
