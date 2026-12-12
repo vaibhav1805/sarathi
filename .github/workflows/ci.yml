@@ -58,3 +58,59 @@ jobs:
         run: |
           python -u examples/robot_shop_demo.py --crossdep "$(go env GOPATH)/bin/crossdep" \
             --issue examples/issues/robot-shop-pay-to-checkout.json
+
+  setup:
+    # `sarathi init` as a new user runs it: download crossdep from its releases (checksum
+    # checked), scan a folder of two repos, write config and .mcp.json; then talk MCP to it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e .
+      - name: Workspace of two repos
+        run: |
+          mkdir -p "$RUNNER_TEMP/ws"
+          for r in minishop sample-repo; do
+            src=tests/fixtures/minishop; [ "$r" = sample-repo ] && src=examples/sample-repo
+            cp -r "$src" "$RUNNER_TEMP/ws/$r"
+            git -C "$RUNNER_TEMP/ws/$r" init -q -b main
+            git -C "$RUNNER_TEMP/ws/$r" add -A
+            git -C "$RUNNER_TEMP/ws/$r" -c user.name=ci -c user.email=ci@example.invalid commit -qm init
+          done
+      - name: sarathi init (downloads crossdep)
+        env:
+          SARATHI_HOME: ${{ runner.temp }}/state
+        run: |
+          sarathi init --workspace "$RUNNER_TEMP/ws" --json > "$RUNNER_TEMP/init.json"
+          python - "$RUNNER_TEMP/init.json" "$RUNNER_TEMP/ws" <<'PY'
+          import json, sys, pathlib
+          rep = json.load(open(sys.argv[1]))
+          by = {s["name"]: s for s in rep["steps"]}
+          assert by["crossdep"]["status"] == "ok" and "checksum verified" in by["crossdep"]["detail"], by["crossdep"]
+          assert by["crossdep scan"]["status"] == "ok", by["crossdep scan"]
+          assert len(rep["workspace"]["repos"]) == 2, rep["workspace"]
+          assert pathlib.Path(rep["workspace"]["crossdep_db"]).exists()
+          mcp = json.load(open(pathlib.Path(sys.argv[2]) / ".mcp.json"))
+          assert mcp["mcpServers"]["sarathi"]["args"] == ["mcp"]
+          print("init ok:", by["crossdep"]["detail"])
+          PY
+      - name: re-run is safe, refresh works
+        env:
+          SARATHI_HOME: ${{ runner.temp }}/state
+        run: |
+          sarathi init --workspace "$RUNNER_TEMP/ws" | tee "$RUNNER_TEMP/again.txt"
+          grep -q "downloaded earlier" "$RUNNER_TEMP/again.txt"
+          sarathi refresh "$RUNNER_TEMP/ws/minishop"
+      - name: MCP handshake
+        env:
+          SARATHI_HOME: ${{ runner.temp }}/state
+        run: |
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | sarathi mcp | tee "$RUNNER_TEMP/mcp.txt"
+          grep -q '"start_run"' "$RUNNER_TEMP/mcp.txt"

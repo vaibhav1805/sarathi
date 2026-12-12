@@ -126,7 +126,7 @@ def gather(root: str | Path, max_files: int = 300, crossdep_db: str | None = Non
         db = str(root / "crossdep.db")
     if db and Path(db).exists():
         ctx.crossdep_db = str(Path(db).resolve())
-        ctx.crossdep_bin = shutil.which("crossdep")
+        ctx.crossdep_bin = os.environ.get("SARATHI_CROSSDEP_BIN") or shutil.which("crossdep")
     g = root / "graphify-out" / "graph.json"
     if g.exists():
         ctx.graphify_graph = str(g)

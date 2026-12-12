@@ -28,7 +28,8 @@ deliver.
 | `--no-refine` | off | Stop as `stuck` without asking a separate reviewer whether the failing check is wrong |
 | `--model` | `$SARATHI_MODEL` or Claude Code's default | Model id |
 | `--claude-cli` | `$SARATHI_CLAUDE_CLI` or the SDK's bundled CLI | Path to a `claude` binary to use |
-| `--crossdep-db` | `$CROSSDEP_DB`, or `crossdep.db` in the repo | crossdep database for caller checks |
+| `--crossdep-db` | `$CROSSDEP_DB`, else the workspace graph from `sarathi init`, else `crossdep.db` in the repo | crossdep database for caller checks |
+| `--no-refresh` | off | Don't rescan the workspace graph when the code moved since the last scan |
 | `--impact-depth` | `2` | How many hops of callers to include |
 | `--council` | `auto` | Review council at the plan and change gates: `auto` sizes it by risk (1 to 3 reviewers), `1`/`2`/`3` fixes the size, `off` skips it. See [review council](../council.md) |
 | `--council-model` | `$SARATHI_COUNCIL_MODEL`, else `--model` | Model for the reviewers |
@@ -79,11 +80,46 @@ With no run id, list runs. With one, print its plan graph.
 | `--events` | Also print the progress log |
 | `--dot` | Print the plan graph as Graphviz DOT |
 
+## `sarathi init`
+
+Set up a workspace: find or download crossdep, scan every repo into one graph,
+check Claude Code, write the config, and register the Claude Code entry point.
+Safe to run again. See [Set up once, start from Claude Code](../claude-code.md).
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--workspace` | `.` | A repo, or a folder of repos |
+| `--depth` | `2` | How many folder levels to look down for repos |
+| `--crossdep PATH` | | Use this crossdep binary |
+| `--crossdep-version` | the tested release (0.2.2) | Release to download; `latest` asks GitHub |
+| `--no-download` | off | Never download; fail if no crossdep is found |
+| `--docs` | off | Also run crossdep's model pass (structure docs, semantic search). Calls a model |
+| `--claude-code` | `project` | `project` (workspace `.mcp.json`), `plugin` or `user` (change your user settings, ask first), `none` |
+| `--yes` | off | Answer yes to the questions about your user settings |
+| `--json` | off | Print the report as JSON |
+
+## `sarathi refresh [path]`
+
+Rescan the workspace that holds PATH (default `.`), picking up new repos. No
+model call. Runs also rescan on their own when a repo's `HEAD` moved.
+
+## `sarathi mcp`
+
+Serve Sarathi's MCP tools over stdio, for Claude Code: `start_run`,
+`approve_contract`, `run_status`, `list_runs`, `stop_run`. `init` registers it.
+
+## `sarathi jobs [job]` and `sarathi approve <job>`
+
+`jobs` lists runs started from Claude Code, or shows one with its log.
+`approve` prints a waiting contract and asks you to approve it (`--reject` to
+reject). It refuses without a real terminal, so an agent can't approve for you.
+
 ## Environment variables
 
 | Variable | Meaning |
 | --- | --- |
-| `SARATHI_HOME` | Folder for the state database |
+| `SARATHI_HOME` | Folder for the state database, config, workspace graphs and jobs |
+| `SARATHI_CROSSDEP_RELEASES` | Mirror to download crossdep releases from (same layout as GitHub's) |
 | `SARATHI_MODEL` | Default model id |
 | `SARATHI_CLAUDE_CLI` | Default `claude` binary |
 | `SARATHI_COUNCIL_MODEL` | Default model for the review council |

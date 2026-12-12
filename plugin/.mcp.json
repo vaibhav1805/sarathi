@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "sarathi": {
+      "command": "sarathi",
+      "args": ["mcp"]
+    }
+  }
+}

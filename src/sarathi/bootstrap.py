@@ -1,0 +1,594 @@
+"""`sarathi init` and `sarathi refresh`: everything Sarathi needs, in one step.
+
+1. Find the repos: the folder itself if it is a git repo, else every git repo
+   below it (two levels by default), so a parent folder of many repos works.
+2. Find crossdep, or download a pinned release from crossdep's own GitHub
+   releases and check it against the release's checksums.txt.
+3. Scan every repo into one crossdep database, kept under $SARATHI_HOME, never
+   inside a repo. The scan is rule-based and offline. The optional model pass
+   (`--docs`) adds structure docs and semantic search, and only runs when asked.
+4. Check that Claude Code is installed and has model access.
+5. Write $SARATHI_HOME/config.json, so `sarathi run` and the Claude Code entry
+   point find the database for any repo in the workspace.
+6. Let Claude Code start Sarathi: a project `.mcp.json` in the workspace folder
+   by default; the global Claude Code settings only after you say yes.
+
+Re-running is safe: each step reuses what is already there.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+import urllib.request
+import zipfile
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .config import Config, Workspace, git_head, home, workspace_dir
+
+# The crossdep release this Sarathi version is tested with. `--crossdep-version latest` asks GitHub.
+CROSSDEP_VERSION = "0.2.2"
+MIN_CROSSDEP = (0, 2, 0)
+CROSSDEP_REPO = "vaibhav1805/crossdep"
+RELEASES = f"https://github.com/{CROSSDEP_REPO}/releases/download"
+SKIP = {"node_modules", ".venv", "venv", "vendor", "dist", "build", "target", "__pycache__"}
+MODEL_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
+
+Confirm = Callable[[str], bool]
+
+
+@dataclass
+class Step:
+    name: str
+    status: str  # ok | skipped | warn | failed
+    detail: str = ""
+
+    def line(self) -> str:
+        mark = {"ok": "ok  ", "skipped": "skip", "warn": "warn", "failed": "FAIL"}[self.status]
+        return f"[{mark}] {self.name}: {self.detail}" if self.detail else f"[{mark}] {self.name}"
+
+
+@dataclass
+class Report:
+    steps: list[Step] = field(default_factory=list)
+    workspace: Workspace | None = None
+    next_steps: list[str] = field(default_factory=list)
+
+    def add(self, step: Step, echo: Callable[[str], None]) -> Step:
+        self.steps.append(step)
+        echo(step.line())
+        return step
+
+    @property
+    def ok(self) -> bool:
+        return not any(s.status == "failed" for s in self.steps)
+
+    def to_dict(self) -> dict:
+        return {
+            "ok": self.ok,
+            "steps": [s.__dict__ for s in self.steps],
+            "workspace": self.workspace.__dict__ if self.workspace else None,
+            "next": self.next_steps,
+        }
+
+
+class SetupError(RuntimeError):
+    pass
+
+
+def _vs(v: tuple[int, int, int]) -> str:
+    return ".".join(map(str, v))
+
+
+# --------------------------------------------------------------------------- repos
+
+
+def find_repos(root: str | Path, depth: int = 2) -> list[Path]:
+    """ROOT itself if it is a git repo; otherwise git repos up to DEPTH levels below it."""
+    root = Path(root).resolve()
+    if (root / ".git").exists():
+        return [root]
+    found: list[Path] = []
+
+    def walk(d: Path, level: int) -> None:
+        if level > depth:
+            return
+        try:
+            kids = sorted(p for p in d.iterdir() if p.is_dir() and not p.is_symlink())
+        except OSError:
+            return
+        for k in kids:
+            if k.name.startswith(".") or k.name in SKIP:
+                continue
+            if (k / ".git").exists():
+                found.append(k)
+            else:
+                walk(k, level + 1)
+
+    walk(root, 1)
+    return found
+
+
+# --------------------------------------------------------------------------- crossdep
+
+
+def parse_version(text: str) -> tuple[int, int, int] | None:
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", text or "")
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+
+
+def crossdep_version(binary: str) -> str | None:
+    try:
+        out = subprocess.run([binary, "version"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+def asset_name(version: str, system: str | None = None, machine: str | None = None) -> str:
+    system = (system or sys.platform).lower()
+    machine = (machine or platform.machine()).lower()
+    os_name = "darwin" if system.startswith("darwin") else "windows" if system.startswith(("win", "cygwin")) else "linux"
+    arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(machine)
+    if arch is None:
+        raise SetupError(f"no crossdep release for {os_name}/{machine}; install it with `go install` and pass --crossdep")
+    ext = "zip" if os_name == "windows" else "tar.gz"
+    return f"crossdep_{version}_{os_name}_{arch}.{ext}"
+
+
+def _fetch(url: str, timeout: float = 120) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "sarathi-init"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (https or a file:// mirror)
+        return resp.read()
+
+
+def latest_crossdep(fetch: Callable[[str], bytes] = _fetch) -> str:
+    try:
+        tag = json.loads(fetch(f"https://api.github.com/repos/{CROSSDEP_REPO}/releases/latest")).get("tag_name", "")
+    except Exception as exc:  # noqa: BLE001 - any failure means "ask for a pinned version"
+        raise SetupError(f"could not ask GitHub for the latest crossdep release ({exc}); pass --crossdep-version X.Y.Z") from exc
+    if not parse_version(tag):
+        raise SetupError(f"unexpected release tag {tag!r}; pass --crossdep-version X.Y.Z")
+    return tag.lstrip("v")
+
+
+def download_crossdep(
+    version: str,
+    dest_dir: Path,
+    base_url: str | None = None,
+    fetch: Callable[[str], bytes] = _fetch,
+    system: str | None = None,
+    machine: str | None = None,
+) -> Path:
+    """Download one crossdep release archive, check its SHA-256 against the release's
+    checksums.txt, and write only the `crossdep` binary from it into DEST_DIR."""
+    base = (base_url or os.environ.get("SARATHI_CROSSDEP_RELEASES") or RELEASES).rstrip("/")
+    asset = asset_name(version, system, machine)
+    root = f"{base}/v{version}"
+    try:
+        sums = fetch(f"{root}/checksums.txt").decode()
+        blob = fetch(f"{root}/{asset}")
+    except Exception as exc:  # noqa: BLE001
+        raise SetupError(f"download of crossdep {version} failed ({exc})") from exc
+    want = next((ln.split()[0] for ln in sums.splitlines() if ln.split()[-1:] == [asset]), None)
+    if want is None:
+        raise SetupError(f"{asset} is not listed in crossdep {version}'s checksums.txt")
+    got = hashlib.sha256(blob).hexdigest()
+    if got != want.lower():
+        raise SetupError(f"checksum mismatch for {asset}: expected {want}, got {got}; nothing was installed")
+    exe = "crossdep.exe" if asset.endswith(".zip") else "crossdep"
+    data = _member(blob, asset, exe)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / exe
+    tmp = dest.with_name(exe + ".part")
+    tmp.write_bytes(data)
+    tmp.chmod(0o755)
+    tmp.replace(dest)
+    return dest
+
+
+def _member(blob: bytes, asset: str, exe: str) -> bytes:
+    """Read the binary out of the archive without extracting anything else."""
+    if asset.endswith(".zip"):
+        with zipfile.ZipFile(io.BytesIO(blob)) as z:
+            names = [n for n in z.namelist() if Path(n).name == exe and not n.endswith("/")]
+            if names:
+                return z.read(names[0])
+    else:
+        with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as t:
+            for m in t.getmembers():
+                if m.isfile() and Path(m.name).name == exe:
+                    f = t.extractfile(m)
+                    if f is not None:
+                        return f.read()
+    raise SetupError(f"{asset} has no {exe} in it")
+
+
+def ensure_crossdep(
+    cfg: Config,
+    explicit: str | None = None,
+    version: str = CROSSDEP_VERSION,
+    download: bool = True,
+    fetch: Callable[[str], bytes] = _fetch,
+) -> tuple[str, str, str]:
+    """Returns (binary, version text, how it was found). Order: --crossdep, PATH,
+    the copy an earlier init downloaded, then a fresh download."""
+    tried: list[str] = []
+    candidates = [
+        ("given with --crossdep", explicit),
+        ("found on PATH", shutil.which("crossdep")),
+        ("downloaded earlier", cfg.crossdep_bin),
+        ("downloaded earlier", str(home() / "bin" / "crossdep")),
+    ]
+    for how, cand in candidates:
+        if not cand or not Path(cand).exists():
+            continue
+        text = crossdep_version(cand)
+        v = parse_version(text or "")
+        if text is None or (v is not None and v < MIN_CROSSDEP):
+            tried.append(f"{cand} does not run" if text is None else f"{cand} is {text}, older than {_vs(MIN_CROSSDEP)}")
+            if how == "given with --crossdep":
+                raise SetupError("; ".join(tried))
+            continue
+        if how == "downloaded earlier" and version != "latest" and v != parse_version(version):
+            tried.append(f"{cand} is {text}, not the pinned {version}")
+            continue
+        return str(Path(cand).resolve()), text, how
+    if not download:
+        raise SetupError(
+            "crossdep not found and downloads are off (--no-download). "
+            + ("; ".join(tried) + ". " if tried else "")
+            + "Install it (go install github.com/vaibhav1805/crossdep/cmd/crossdep@latest) and pass --crossdep PATH."
+        )
+    if version == "latest":
+        version = latest_crossdep(fetch)
+    binary = download_crossdep(version, home() / "bin", fetch=fetch)
+    text = crossdep_version(str(binary))
+    if text is None:
+        raise SetupError(f"downloaded {binary}, but it does not run on this machine")
+    return str(binary), text, f"downloaded release v{version}, checksum verified"
+
+
+def scan(binary: str, roots: list[Path], db: Path, docs_dir: Path | None = None) -> dict:
+    db.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [binary, "scan", *map(str, roots), "--db", str(db), "--json"]
+    if docs_dir is not None and docs_dir.is_dir():
+        cmd += ["--docs", str(docs_dir)]
+    out = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+    if out.returncode != 0:
+        raise SetupError(f"crossdep scan failed: {(out.stderr or out.stdout).strip()[:800]}")
+    try:
+        return json.loads(out.stdout)
+    except ValueError as exc:
+        raise SetupError(f"crossdep scan printed no JSON: {out.stdout[:300]}") from exc
+
+
+def model_env() -> tuple[dict[str, str], str] | None:
+    """Environment for crossdep's model pass, and how the model is reached; None when no model is configured."""
+    env = dict(os.environ)
+    llm = env.get("CROSSDEP_LLM", "")
+    if llm == "command" and env.get("CROSSDEP_LLM_COMMAND"):
+        return env, "CROSSDEP_LLM_COMMAND"
+    if llm == "bedrock" and env.get("CROSSDEP_MODEL"):
+        return env, "Amazon Bedrock (CROSSDEP_MODEL)"
+    if env.get("CROSSDEP_MODEL") and any(env.get(k) for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE")):
+        return env, "Anthropic API (CROSSDEP_MODEL)"
+    claude = os.environ.get("SARATHI_CLAUDE_CLI") or shutil.which("claude")
+    if claude:
+        env["CROSSDEP_LLM"] = "command"
+        env["CROSSDEP_LLM_COMMAND"] = f"'{claude}' -p --max-turns 1"
+        return env, "your Claude Code (claude -p)"
+    return None
+
+
+def model_pass(binary: str, roots: list[Path], docs_dir: Path) -> str:
+    """crossdep docs + yaml: one structure doc per service, then crossdeps.yaml checked by the readers."""
+    found = model_env()
+    if found is None:
+        raise SetupError("no model configured for crossdep's model pass (set CROSSDEP_MODEL and a key, or install Claude Code)")
+    env, how = found
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    d = subprocess.run(
+        [binary, "docs", *map(str, roots), "--out", str(docs_dir)], capture_output=True, text=True, env=env, timeout=7200
+    )
+    if d.returncode != 0:
+        raise SetupError(f"crossdep docs failed: {(d.stderr or d.stdout).strip()[-800:]}")
+    check = [a for r in roots for a in ("--check", str(r))]
+    y = subprocess.run([binary, "yaml", str(docs_dir), *check], capture_output=True, text=True, env=env, timeout=1800)
+    if y.returncode != 0:
+        raise SetupError(f"crossdep yaml failed: {(y.stderr or y.stdout).strip()[-800:]}")
+    first = next((ln for ln in d.stdout.splitlines() if ln.startswith("wrote")), "docs written")
+    return f"{first} (model: {how})"
+
+
+# --------------------------------------------------------------------------- Claude Code
+
+
+def claude_cli() -> str | None:
+    return os.environ.get("SARATHI_CLAUDE_CLI") or shutil.which("claude")
+
+
+def check_claude() -> list[Step]:
+    steps: list[Step] = []
+    cli = claude_cli()
+    if cli:
+        try:
+            v = subprocess.run([cli, "--version"], capture_output=True, text=True, timeout=30).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            v = ""
+        steps.append(Step("Claude Code", "ok" if v else "warn", f"{cli} {v}".strip()))
+    else:
+        steps.append(
+            Step(
+                "Claude Code",
+                "warn",
+                "not on PATH. Runs still work through the CLI bundled with the Agent SDK, "
+                "but to start Sarathi from Claude Code, install it: https://code.claude.com/docs",
+            )
+        )
+    from_env = [k for k in MODEL_ENV if os.environ.get(k)]
+    if from_env:
+        steps.append(Step("model access", "ok", "from " + ", ".join(from_env) + " (values are never read or stored)"))
+        return steps
+    if cli:
+        try:
+            out = subprocess.run([cli, "auth", "status", "--json"], capture_output=True, text=True, timeout=30)
+            st = json.loads(out.stdout or "{}")
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            st = {}
+        if st.get("loggedIn"):
+            steps.append(Step("model access", "ok", f"Claude Code is signed in ({st.get('authMethod', 'unknown method')})"))
+            return steps
+    steps.append(
+        Step(
+            "model access",
+            "warn",
+            "Claude Code is not signed in and no ANTHROPIC_API_KEY or gateway is set; "
+            "run `claude auth login` or see docs/model-access.md. init itself needs no model.",
+        )
+    )
+    return steps
+
+
+def mcp_command() -> list[str]:
+    exe = shutil.which("sarathi")
+    return [exe, "mcp"] if exe else [sys.executable, "-m", "sarathi", "mcp"]
+
+
+def register_project(folder: Path) -> Step:
+    """Add Sarathi to FOLDER/.mcp.json (Claude Code's project-scope MCP file), keeping other servers."""
+    path = folder / ".mcp.json"
+    data: dict = {}
+    if path.exists():
+        try:
+            data = json.loads(path.read_text())
+        except ValueError:
+            return Step("Claude Code entry", "warn", f"{path} is not valid JSON; left it alone")
+    cmd = mcp_command()
+    entry = {"command": cmd[0], "args": cmd[1:]}
+    servers = data.setdefault("mcpServers", {})
+    if servers.get("sarathi") == entry:
+        return Step("Claude Code entry", "ok", f"already in {path}")
+    servers["sarathi"] = entry
+    path.write_text(json.dumps(data, indent=2) + "\n")
+    return Step("Claude Code entry", "ok", f"wrote the sarathi MCP server to {path}")
+
+
+def register_user(confirm: Confirm) -> Step:
+    cli = claude_cli()
+    if not cli:
+        return Step("Claude Code entry", "failed", "`claude` is not on PATH, so it can't be registered globally")
+    cmd = mcp_command()
+    if not confirm("Add Sarathi to your global Claude Code settings (claude mcp add --scope user sarathi)?"):
+        return Step("Claude Code entry", "skipped", "you said no to changing global settings")
+    out = subprocess.run([cli, "mcp", "add", "--scope", "user", "sarathi", "--", *cmd], capture_output=True, text=True)
+    if out.returncode != 0:
+        msg = (out.stderr or out.stdout).strip()
+        if "already exists" in msg:
+            return Step("Claude Code entry", "ok", "already registered at user scope")
+        return Step("Claude Code entry", "failed", msg[:300])
+    return Step("Claude Code entry", "ok", "registered at user scope: every Claude Code project can start Sarathi")
+
+
+def install_plugin(confirm: Confirm, marketplace: str = "vaibhav1805/sarathi") -> Step:
+    cli = claude_cli()
+    if not cli:
+        return Step("Claude Code plugin", "failed", "`claude` is not on PATH")
+    if not confirm(f"Install the Sarathi plugin for Claude Code from {marketplace} into your user settings?"):
+        return Step("Claude Code plugin", "skipped", "you said no to changing global settings")
+    out = subprocess.run([cli, "plugin", "install", "sarathi", "--marketplace", marketplace], capture_output=True, text=True)
+    if out.returncode != 0:
+        return Step("Claude Code plugin", "failed", (out.stderr or out.stdout).strip()[:300])
+    return Step("Claude Code plugin", "ok", "installed; restart Claude Code, then use /sarathi:run")
+
+
+# --------------------------------------------------------------------------- init / refresh
+
+
+def _scan_workspace(cfg: Config, ws: Workspace, report: Report, echo: Callable[[str], None]) -> None:
+    roots = [Path(r) for r in ws.repos]
+    docs = Path(ws.docs_dir) if ws.docs_dir else None
+    t0 = time.time()
+    summ = scan(cfg.crossdep_bin or "crossdep", roots, Path(ws.crossdep_db), docs)
+    s = summ.get("summary", {})
+    ws.summary = s
+    ws.heads = {r: git_head(r) for r in ws.repos}
+    ws.scanned_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    report.add(
+        Step(
+            "crossdep scan",
+            "ok",
+            f"{len(roots)} repo(s): {s.get('services', 0)} services, {s.get('edges', 0)} edges "
+            f"({s.get('flagged_edges', 0)} flagged) in {time.time() - t0:.1f}s -> {ws.crossdep_db}",
+        ),
+        echo,
+    )
+    for w in s.get("warnings") or []:
+        report.add(Step("crossdep scan", "warn", w), echo)
+
+
+def init(
+    workspace: str | Path = ".",
+    *,
+    crossdep: str | None = None,
+    crossdep_version_pin: str = CROSSDEP_VERSION,
+    download: bool = True,
+    docs: bool = False,
+    depth: int = 2,
+    claude_code: str = "project",
+    confirm: Confirm = lambda q: False,
+    echo: Callable[[str], None] = print,
+    fetch: Callable[[str], bytes] = _fetch,
+) -> Report:
+    report = Report()
+    root = Path(workspace).expanduser().resolve()
+    if not root.is_dir():
+        report.add(Step("workspace", "failed", f"{root} is not a folder"), echo)
+        return report
+    cfg = Config.load()
+
+    # 1. repos
+    repos = find_repos(root, depth)
+    if not repos:
+        report.add(Step("workspace", "failed", f"no git repos in {root} (looked {depth} levels down; try --depth)"), echo)
+        return report
+    names = ", ".join(r.name for r in repos[:8]) + (f", +{len(repos) - 8} more" if len(repos) > 8 else "")
+    kind = "one repo" if repos == [root] else f"{len(repos)} repos under it"
+    report.add(Step("workspace", "ok", f"{root}: {kind} ({names})"), echo)
+
+    # 2. crossdep
+    try:
+        binary, text, how = ensure_crossdep(cfg, crossdep, crossdep_version_pin, download, fetch)
+    except SetupError as exc:
+        report.add(Step("crossdep", "failed", str(exc)), echo)
+        return report
+    cfg.crossdep_bin, cfg.crossdep_version = binary, text
+    report.add(Step("crossdep", "ok", f"{text} at {binary} ({how})"), echo)
+
+    # 3. database (+ optional model pass)
+    wdir = workspace_dir(root)
+    prev = next((w for w in cfg.workspaces if w.root == str(root)), None)
+    ws = Workspace(
+        root=str(root),
+        repos=[str(r) for r in repos],
+        crossdep_db=str(wdir / "crossdep.db"),
+        docs_dir=prev.docs_dir if prev else None,
+    )
+    if docs:
+        try:
+            ws.docs_dir = str(wdir / "docs")
+            report.add(Step("model pass", "ok", model_pass(binary, repos, Path(ws.docs_dir))), echo)
+        except SetupError as exc:
+            ws.docs_dir = prev.docs_dir if prev else None
+            report.add(Step("model pass", "warn", f"{exc}; continuing with the offline scan"), echo)
+    elif ws.docs_dir:
+        report.add(Step("model pass", "skipped", f"reusing structure docs in {ws.docs_dir} (no model call)"), echo)
+    else:
+        report.add(
+            Step(
+                "model pass",
+                "skipped",
+                "offline readers only. Structure docs and semantic search need a model: run `sarathi init --docs` to add them",
+            ),
+            echo,
+        )
+    try:
+        _scan_workspace(cfg, ws, report, echo)
+    except SetupError as exc:
+        report.add(Step("crossdep scan", "failed", str(exc)), echo)
+        return report
+
+    # 4. Claude Code + model access
+    for st in check_claude():
+        report.add(st, echo)
+
+    # 5. config
+    cfg.put(ws)
+    report.workspace = ws
+    report.add(Step("config", "ok", str(cfg.save())), echo)
+
+    # 6. Claude Code entry point
+    if claude_code == "project":
+        report.add(register_project(root), echo)
+    elif claude_code == "user":
+        report.add(register_user(confirm), echo)
+    elif claude_code == "plugin":
+        report.add(install_plugin(confirm), echo)
+    else:
+        report.add(Step("Claude Code entry", "skipped", "--claude-code none"), echo)
+
+    report.next_steps = _next_steps(root, repos, claude_code)
+    return report
+
+
+def _next_steps(root: Path, repos: list[Path], mode: str) -> list[str]:
+    out = []
+    if mode == "project":
+        out.append(f"Open Claude Code in {root} and ask it to hand a task to Sarathi (it will show you the contract first).")
+        if repos != [root]:
+            out.append(
+                "Claude Code reads .mcp.json from the folder you open it in. To start Sarathi from inside one repo too, "
+                "run `sarathi init --claude-code plugin` (asks first; adds /sarathi:run everywhere)."
+            )
+    elif mode in ("user", "plugin"):
+        out.append("Restart Claude Code, then ask it to hand a task to Sarathi, or type /sarathi:run <task> with the plugin.")
+    out.append('From a terminal: sarathi run "<task>" --repo <repo>. After pulling new code, `sarathi refresh` rescans.')
+    return out
+
+
+def refresh(path: str | Path = ".", echo: Callable[[str], None] = print, only_if_stale: bool = False) -> Report:
+    """Rescan the workspace that holds PATH (new repos are picked up). No model call."""
+    report = Report()
+    cfg = Config.load()
+    ws = cfg.workspace_for(path)
+    if ws is None:
+        report.add(Step("workspace", "failed", f"{Path(path).resolve()} is in no workspace; run `sarathi init` first"), echo)
+        return report
+    report.workspace = ws
+    current = [str(r) for r in find_repos(ws.root)] or ws.repos
+    stale = ws.stale_repos()
+    if only_if_stale and not stale and current == ws.repos and Path(ws.crossdep_db).exists():
+        return report
+    if not cfg.crossdep_bin or crossdep_version(cfg.crossdep_bin) is None:
+        report.add(Step("crossdep", "failed", "crossdep from the last init is gone; run `sarathi init` again"), echo)
+        return report
+    added = sorted(set(current) - set(ws.repos))
+    ws.repos = current
+    if added:
+        why = "new repos: " + ", ".join(Path(a).name for a in added)
+    else:
+        why = f"{len(stale)} repo(s) changed" if stale else "rescan"
+    report.add(Step("workspace", "ok", f"{ws.root} ({why})"), echo)
+    try:
+        _scan_workspace(cfg, ws, report, echo)
+    except SetupError as exc:
+        report.add(Step("crossdep scan", "failed", str(exc)), echo)
+        return report
+    cfg.put(ws)
+    cfg.save()
+    return report
+
+
+def crossdep_for(repo: str | Path, echo: Callable[[str], None] = print, auto_refresh: bool = True) -> tuple[str, str] | None:
+    """(database, binary) for a repo inside an initialised workspace, rescanning first when its code moved."""
+    cfg = Config.load()
+    ws = cfg.workspace_for(repo)
+    if ws is None or not cfg.crossdep_bin:
+        return None
+    if auto_refresh and (ws.stale_repos() or not Path(ws.crossdep_db).exists()):
+        echo("crossdep database is older than the code; rescanning (offline, no model)")
+        rep = refresh(repo, echo=echo)
+        if not rep.ok:
+            echo("warning: rescan failed; using the older database")
+    return (ws.crossdep_db, cfg.crossdep_bin) if Path(ws.crossdep_db).exists() else None

@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .config import default_db
 from .context import gather
 from .contract import GoalContract
 from .store import Store
@@ -16,8 +17,24 @@ from .verifier import Verifier
 
 
 def _default_db() -> str:
-    home = os.environ.get("SARATHI_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state", "sarathi")
-    return os.path.join(home, "sarathi.db")
+    return default_db()
+
+
+def _workspace_crossdep(args: argparse.Namespace) -> None:
+    """Use the crossdep database and binary that `sarathi init` set up for this repo's workspace,
+    unless --crossdep-db or CROSSDEP_DB says otherwise. Rescans first when the code moved."""
+    from .bootstrap import crossdep_for
+    from .config import Config
+
+    if args.crossdep_db or os.environ.get("CROSSDEP_DB"):
+        cfg_bin = Config.load().crossdep_bin
+        if cfg_bin and not os.environ.get("SARATHI_CROSSDEP_BIN"):
+            os.environ["SARATHI_CROSSDEP_BIN"] = cfg_bin
+        return
+    found = crossdep_for(args.repo, echo=lambda m: print(m, file=sys.stderr), auto_refresh=not getattr(args, "no_refresh", False))
+    if found:
+        args.crossdep_db, binary = found
+        os.environ.setdefault("SARATHI_CROSSDEP_BIN", binary)
 
 
 def _backend(args: argparse.Namespace):
@@ -68,10 +85,12 @@ def _ticket(args: argparse.Namespace):
 
 
 def cmd_run(args: argparse.Namespace) -> int:
+    if args.job:
+        return _run_job(args)
     from .commander import Commander, RunConfig
 
     ticket = _ticket(args)
-
+    _workspace_crossdep(args)
     store = Store(args.db)
     cfg = RunConfig(
         budget_usd=args.budget,
@@ -104,11 +123,76 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0 if out.status == "done" else 1
 
 
+def _run_job(args: argparse.Namespace) -> int:
+    """`run --job ID`: the background half of a run started from Claude Code. Waits for the
+    person's approval of the exact contract before any work; writes progress to the job."""
+    from . import jobs
+    from .commander import Commander, RunConfig
+
+    job = jobs.load(args.job)
+    job.pid, job.status = os.getpid(), "deriving"
+    job.save()
+    try:
+        ticket = _ticket(args)
+        _workspace_crossdep(args)
+        store = Store(args.db)
+        cfg = RunConfig(
+            budget_usd=args.budget,
+            max_attempts=args.max_attempts,
+            open_pr=args.pr,
+            deliver=not args.no_deliver,
+            crossdep_db=args.crossdep_db,
+            impact_depth=args.impact_depth,
+            stop_on_repeat=not args.no_stop_on_repeat,
+            refine=not args.no_refine,
+        )
+        holder: dict = {}
+
+        def approve(contract: GoalContract) -> bool:
+            job.run_id = holder["cmd"].run_id
+            jobs.offer_contract(job, contract.to_json(), contract.render())
+            print(f"contract ready; waiting up to {int(args.approval_timeout)}s for approval", flush=True)
+            return jobs.wait_for_decision(job, timeout=args.approval_timeout)
+
+        def no_refinement(old, new, reason: str) -> bool:
+            print(f"a reviewer proposed replacing check {old.id} ({reason}); that needs a person, so it was not applied")
+            return False
+
+        backend = _backend(args)
+        cmd = Commander(
+            backend,
+            store,
+            cfg,
+            approve=approve,
+            echo=lambda m: print(m, flush=True),
+            approve_refinement=no_refinement,
+            council=_council(args, backend),
+        )
+        holder["cmd"] = cmd
+        out = cmd.run(args.prompt or "", args.repo, ticket=ticket)
+        print()
+        print(store.render(out.run_id))
+        job.run_id = out.run_id
+        job.cost_usd = out.cost_usd
+        job.warnings = list(out.warnings)
+        if out.delivery:
+            job.delivery, job.pr_url = out.delivery.note, out.delivery.pr_url or ""
+        if job.status not in ("rejected", "expired"):
+            job.status = out.status
+        job.save()
+        return 0 if out.status == "done" else 1
+    except BaseException as exc:  # record why, whatever it was, then re-raise
+        job.status, job.error = "failed", f"{type(exc).__name__}: {exc}"
+        job.save()
+        raise
+
+
 def cmd_contract(args: argparse.Namespace) -> int:
     """Derive the contract the same way `run` does (callers checked, auto checks added), then stop."""
     from .commander import Commander, RunConfig
 
     ticket = _ticket(args)
+    _workspace_crossdep(args)
     store = Store(args.db)
     cfg = RunConfig(budget_usd=None, deliver=False, crossdep_db=args.crossdep_db, impact_depth=args.impact_depth)
     backend = _backend(args)
@@ -132,6 +216,7 @@ def cmd_discover(args: argparse.Namespace) -> int:
     from .impact import graph_for
 
     ticket = _ticket(args)
+    _workspace_crossdep(args)
     ctx = gather(args.repo, crossdep_db=args.crossdep_db)
     graph = graph_for(Path(args.repo).resolve(), ctx.crossdep_db, ctx.crossdep_bin)
     found = discover(args.repo, ticket, graph)
@@ -150,6 +235,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     from .impact import graph_for
 
     c = GoalContract.from_dict(json.loads(Path(args.contract).read_text()))
+    _workspace_crossdep(args)
     ctx = gather(args.repo, crossdep_db=args.crossdep_db)
     graph = graph_for(Path(args.repo), ctx.crossdep_db, ctx.crossdep_bin)
     report = Verifier(Path(args.repo), graph=graph).verify(c, include_reviews=False)
@@ -170,6 +256,120 @@ def cmd_show(args: argparse.Namespace) -> int:
     if args.events:
         for e in store.events(args.run_id):
             print(f"  [{e['kind']}] {e['message']}")
+    return 0
+
+
+def _confirm(question: str) -> bool:
+    if not sys.stdin.isatty():
+        return False
+    return input(question + " [y/N] ").strip().lower() in ("y", "yes")
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    from .bootstrap import CROSSDEP_VERSION, init
+
+    confirm = (lambda q: True) if args.yes else _confirm
+    rep = init(
+        args.workspace,
+        crossdep=args.crossdep,
+        crossdep_version_pin=args.crossdep_version or CROSSDEP_VERSION,
+        download=not args.no_download,
+        docs=args.docs,
+        depth=args.depth,
+        claude_code=args.claude_code,
+        confirm=confirm,
+        echo=(lambda m: None) if args.json else print,
+    )
+    if args.json:
+        print(json.dumps(rep.to_dict(), indent=2))
+    elif rep.next_steps:
+        print("\nNext:")
+        for n in rep.next_steps:
+            print(f"  - {n}")
+    return 0 if rep.ok else 1
+
+
+def cmd_refresh(args: argparse.Namespace) -> int:
+    from .bootstrap import refresh
+
+    rep = refresh(args.path)
+    return 0 if rep.ok else 1
+
+
+def cmd_mcp(args: argparse.Namespace) -> int:
+    from .mcp_server import serve
+
+    serve(db=args.db)
+    return 0
+
+
+def cmd_approve(args: argparse.Namespace) -> int:
+    """Approve or reject a contract a background run is waiting on. Needs a real terminal,
+    so an agent's shell tool cannot approve on the person's behalf."""
+    from . import jobs
+
+    try:
+        job = jobs.load(args.job)
+    except KeyError:
+        print(f"no job {args.job}; `sarathi jobs` lists them", file=sys.stderr)
+        return 1
+    if job.status != jobs.WAITING:
+        print(f"job {job.id} is {job.status}, not waiting for approval", file=sys.stderr)
+        return 1
+    print(f"Task: {job.prompt}\nRepo: {job.repo}\nBudget: ${job.budget_usd:g}\n")
+    print(job.contract_text())
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print("\nRefusing: approving needs a terminal you type into yourself.", file=sys.stderr)
+        return 2
+    if args.reject:
+        ok = False
+    else:
+        ok = input("\nStart the run with this contract? [y/N] ").strip().lower() in ("y", "yes")
+    jobs.decide(job.id, ok, by="sarathi approve (terminal)")
+    print("approved; the run starts now" if ok else "rejected; nothing will run")
+    return 0
+
+
+def cmd_jobs(args: argparse.Namespace) -> int:
+    from . import jobs
+
+    if args.job:
+        try:
+            job = jobs.load(args.job)
+        except KeyError:
+            print(f"no job {args.job}", file=sys.stderr)
+            return 1
+        print(json.dumps({k: v for k, v in job.__dict__.items()}, indent=2))
+        tail = job.log_tail()
+        if tail:
+            print("\nlog (last lines):\n" + tail)
+        return 0
+    for j in jobs.all_jobs():
+        print(f"{j.id}  {j.status:<17} ${j.cost_usd:.4f}  {Path(j.repo).name:<16} {j.prompt[:60]}")
+    return 0
+
+
+def cmd_guard(args: argparse.Namespace) -> int:
+    """PreToolUse hook for Claude Code: stop the agent from approving a contract itself."""
+    from .guard import check
+
+    try:
+        event = json.load(sys.stdin)
+    except ValueError:
+        return 0
+    reason = check(event)
+    if reason:
+        print(
+            json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": reason,
+                    }
+                }
+            )
+        )
     return 0
 
 
@@ -200,6 +400,9 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument(
             "--council-model", default=None, help="model for the reviewers (default: $SARATHI_COUNCIL_MODEL, else --model)"
         )
+        sp.add_argument(
+            "--no-refresh", action="store_true", help="don't rescan the workspace's crossdep database when the code moved"
+        )
 
     issue_help = (
         "work on a ticket: a GitHub issue URL or owner/repo#N, a Jira key (needs JIRA_BASE_URL, JIRA_EMAIL, "
@@ -225,6 +428,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--pr", action="store_true", help="push the branch and open a DRAFT pull request")
     r.add_argument("--no-deliver", action="store_true", help="leave changes uncommitted")
     r.add_argument("--contract", help="use this contract JSON (from `sarathi contract --out`) instead of deriving one")
+    r.add_argument("--job", help=argparse.SUPPRESS)  # background run started by `sarathi mcp`
+    r.add_argument("--approval-timeout", type=float, default=3600, help=argparse.SUPPRESS)
     r.set_defaults(func=cmd_run)
 
     c = sub.add_parser("contract", help="only derive and print the goal contract")
@@ -245,7 +450,49 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("contract")
     v.add_argument("--repo", default=".")
     v.add_argument("--crossdep-db", default=None, help="crossdep database, for the impact-scope check")
+    v.add_argument("--no-refresh", action="store_true", help="don't rescan the workspace's crossdep database first")
     v.set_defaults(func=cmd_verify)
+
+    i = sub.add_parser("init", help="set up crossdep, its database and Claude Code for a repo or a folder of repos")
+    i.add_argument("--workspace", default=".", help="a repo, or a folder whose sub-folders are repos (default: here)")
+    i.add_argument("--depth", type=int, default=2, help="how many folder levels to look for repos (default 2)")
+    i.add_argument("--crossdep", help="use this crossdep binary")
+    i.add_argument(
+        "--crossdep-version",
+        default=None,
+        help="crossdep release to download when none is found (default: the pinned, tested one; 'latest' asks GitHub)",
+    )
+    i.add_argument("--no-download", action="store_true", help="never download; fail if crossdep is not found")
+    i.add_argument("--docs", action="store_true", help="also run crossdep's model pass (structure docs; costs model calls)")
+    i.add_argument(
+        "--claude-code",
+        choices=["project", "user", "plugin", "none"],
+        default="project",
+        help="how Claude Code finds Sarathi: project = .mcp.json in the workspace (default); "
+        "user = global MCP server; plugin = install the Claude Code plugin. user and plugin ask first",
+    )
+    i.add_argument("--yes", action="store_true", help="answer yes to the questions init asks")
+    i.add_argument("--json", action="store_true", help="print the result as JSON")
+    i.set_defaults(func=cmd_init)
+
+    rf = sub.add_parser("refresh", help="rescan the crossdep database of the workspace that holds PATH (no model)")
+    rf.add_argument("path", nargs="?", default=".")
+    rf.set_defaults(func=cmd_refresh)
+
+    m = sub.add_parser("mcp", help="MCP server over stdio, so Claude Code can start and follow runs")
+    m.set_defaults(func=cmd_mcp)
+
+    a = sub.add_parser("approve", help="approve (or --reject) the contract a run from Claude Code waits on")
+    a.add_argument("job")
+    a.add_argument("--reject", action="store_true")
+    a.set_defaults(func=cmd_approve)
+
+    j = sub.add_parser("jobs", help="list runs started from Claude Code, or show one")
+    j.add_argument("job", nargs="?")
+    j.set_defaults(func=cmd_jobs)
+
+    g = sub.add_parser("guard-approval", help="Claude Code hook: stops the agent from approving a contract itself")
+    g.set_defaults(func=cmd_guard)
 
     s = sub.add_parser("show", help="list runs, or show one run's plan graph")
     s.add_argument("run_id", nargs="?")

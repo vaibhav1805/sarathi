@@ -81,6 +81,16 @@ delivery: committed 2 file(s) on sarathi/20261212-084632-21e352
 with the failures written into its brief. The [quickstart](docs/quickstart.md)
 goes from here to a real model on your own repo.
 
+**Repos in one folder?** `sarathi init --workspace ~/code` downloads crossdep,
+builds one cross-service graph of every repo, and lets Claude Code opened there
+start Sarathi for you. You approve each contract in a dialog
+([how](docs/claude-code.md)). The Claude Code plugin adds `/sarathi:run`
+everywhere:
+
+```
+/plugin install sarathi --marketplace vaibhav1805/sarathi
+```
+
 ## How it works
 
 <p align="center">
@@ -144,6 +154,7 @@ offer claude.ai sign-in. All options: [model access](docs/model-access.md).
 | Page | For |
 | --- | --- |
 | [Quickstart](docs/quickstart.md) | From the demo to a real run on your repo, and reading a run afterwards |
+| [Set up once, start from Claude Code](docs/claude-code.md) | `sarathi init` for a folder of repos, the Claude Code plugin and MCP tools, who approves |
 | [Concepts](docs/concepts.md) | The contract, checks, hooks, replanning, budget, plan graph |
 | [Cross-service changes](docs/cross-service.md) | Caller checks with crossdep, and protecting single test functions |
 | [Evidence](docs/evidence.md) | Real runs, their costs, and what failed |
