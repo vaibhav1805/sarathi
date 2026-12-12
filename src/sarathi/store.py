@@ -248,8 +248,8 @@ def _node_note(n: Node) -> str:
         return note + (
             "\napplied" + (" on its own" if d.get("auto") else " with your yes") if d.get("applied") else "\nnot applied"
         )
-    if n.kind == "ticket" and d.get("key"):
-        return f"\n{d['key']}" + (f"\n{len(d['gaps'])} open points" if d.get("gaps") else "")
+    if n.kind == "ticket" and d.get("gaps"):
+        return f"\n{len(d['gaps'])} open points"
     if n.kind == "discover" and "items" in d:
         kinds: dict[str, int] = {}
         for i in d["items"]:
