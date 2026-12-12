@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import impact, protect
+from . import checklint, impact, protect
 from .backends import Backend, Hooks
 from .context import gather
 from .contract import AUTO_KINDS, ContractError, Criterion, GoalContract
@@ -35,6 +35,7 @@ class RunConfig:
     crossdep_db: str | None = None
     check_timeout: float = 600
     impact_depth: int = 2  # how many hops of callers the contract must cover
+    stop_on_repeat: bool = True  # stop when the same checks fail on two attempts in a row
 
 
 @dataclass
@@ -134,6 +135,9 @@ class Commander:
             if given is not None:
                 raw = {**given, "criteria": [c for c in given.get("criteria", []) if c.get("kind") not in AUTO_KINDS]}
                 contract = GoalContract.from_dict(raw, prompt=prompt)
+                bad = checklint.lint(contract)
+                if bad:
+                    raise ContractError("given contract has checks that can never pass: " + "; ".join(bad))
                 if graph is not None:
                     feedback, callers = self._impact_feedback(graph, repo, contract)
                     if feedback:
@@ -177,6 +181,7 @@ class Commander:
         brief = self._brief(contract, None)
         prev = n_base
         report: Report | None = None
+        last_failing: list[str] | None = None
         for attempt in range(1, self.cfg.max_attempts + 1):
             if self._over_budget(run_id):
                 out.report = report
@@ -224,6 +229,20 @@ class Commander:
             if res.error and "budget" in res.error:
                 out.report = report
                 return self._finish(out, "over_budget")
+            failing = sorted(f.id for f in report.failures)
+            if self.cfg.stop_on_repeat and attempt < self.cfg.max_attempts and failing == last_failing:
+                msg = (
+                    "stopped early: the same checks failed on two attempts in a row ("
+                    + ", ".join(failing)
+                    + "). The check may be wrong, or the request may need more than the contract allows;"
+                    " look at the check before paying for another attempt."
+                )
+                out.warnings.append(msg)
+                self.store.log(run_id, "warning", msg, n_ver)
+                self.echo(msg)
+                out.report = report
+                return self._finish(out, "stuck")
+            last_failing = failing
             if attempt < self.cfg.max_attempts:
                 n_rep = self.store.add_node(run_id, "replan", "Re-plan from the failing checks", after=n_ver, attempt=attempt)
                 brief = self._brief(contract, report, res.summary)
@@ -247,6 +266,9 @@ class Commander:
             self.store.add_cost(run_id, n_con, cost)
             try:
                 contract = GoalContract.from_dict(raw, prompt=prompt)
+                bad = checklint.lint(contract)
+                if bad:
+                    raise ContractError("these checks can never pass: " + "; ".join(bad))
             except ContractError as exc:
                 # a malformed answer gets one more try with the reason, like a coverage gap
                 feedback = f"the contract was rejected: {exc}. Fix that and answer again."

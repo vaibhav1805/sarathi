@@ -108,6 +108,13 @@ jobs:
       - name: Render the run's graphs
         if: always() && inputs.demo == 'robot-shop'
         run: for f in out/2-run/*.dot; do [ -e "$f" ] && dot -Tsvg "$f" -o "${f%.dot}.svg"; done; true
+      - name: Print the run's plan graph and diff
+        # artifacts are not always reachable, so the log carries them too
+        if: always() && inputs.demo == 'robot-shop'
+        run: |
+          for f in out/2-run/result.json out/2-run/plan.dot out/2-run/change.diff; do
+            [ -e "$f" ] && { echo "===== $f"; cat "$f"; }
+          done; true
       - name: Upload the run's result, plan graph and diff
         if: always() && inputs.demo == 'robot-shop'
         uses: actions/upload-artifact@v4

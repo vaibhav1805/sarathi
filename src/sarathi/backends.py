@@ -70,6 +70,9 @@ Rules for the contract:
   Callers reached through a gateway or another service count too. If a caller truly cannot be
   affected, add a waiver {edge, reason} instead. Sarathi rejects a contract that leaves a caller
   neither checked nor waived.
+- Checks run under bash. To check for literal code, use `grep -F` (or kind=file_contains with an
+  escaped regex), never `grep -E` with `$`, `^`, `+` or `(` left unescaped. Inside double quotes the
+  shell turns \\$ into $, which a regex reads as end of line. Sarathi rejects checks that can never pass.
 - Write assumptions you had to make, and what is out of scope.
 - Never include commands that push, deploy, delete outside the repo or need secrets.
 Do not modify any files."""

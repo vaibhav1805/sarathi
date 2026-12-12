@@ -60,6 +60,13 @@ prompt ──► context ──► goal contract ──► (you approve) ──�
 - **Guard hook.** Blocks edits outside the repo, edits to protected paths, and
   commands like `git push`, `gh pr merge` or `sudo` from the worker. Only Sarathi
   delivers.
+- **Check lint.** Before any work, Sarathi reads each check for patterns that can
+  never match, such as a `$` in the middle of a `grep -E` pattern (inside double
+  quotes the shell turns `\$` into `$`, an end-of-line anchor). The model gets the
+  contract back once to fix it; a saved contract with such a check is refused.
+- **Stuck check.** If the same checks fail on two attempts in a row, Sarathi stops
+  with status `stuck` instead of paying for more attempts: the check may be wrong.
+  `--no-stop-on-repeat` turns this off.
 - **Baseline check.** Before any work, the checks run once. If they all pass
   already, the contract proves nothing and Sarathi warns you.
 - **Plan graph.** Every step is a node in one SQLite file, with edges between
@@ -197,6 +204,7 @@ A Graphify `graph.json` in `graphify-out/` is mentioned in the context too.
 ```
 src/sarathi/
   contract.py   goal contract schema and validation
+  checklint.py  finds checks that can never pass (misplaced regex anchors)
   verifier.py   independent checks (commands, files, advisory reviews)
   policy.py     command deny list and protected-path matching
   hooks.py      Stop hook (verifier) and PreToolUse guard

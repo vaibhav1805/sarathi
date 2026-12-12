@@ -45,6 +45,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         deliver=not args.no_deliver,
         crossdep_db=args.crossdep_db,
         impact_depth=args.impact_depth,
+        stop_on_repeat=not args.no_stop_on_repeat,
     )
     cmd = Commander(_backend(args), store, cfg, approve=None if args.yes else _approve_interactive, echo=print)
     given = json.loads(Path(args.contract).read_text()) if args.contract else None
@@ -127,6 +128,11 @@ def main(argv: list[str] | None = None) -> int:
     common(r)
     r.add_argument("--budget", type=float, default=5.0, help="cost cap for the whole run in USD (default 5)")
     r.add_argument("--max-attempts", type=int, default=3)
+    r.add_argument(
+        "--no-stop-on-repeat",
+        action="store_true",
+        help="keep trying when the same checks fail on two attempts in a row (default: stop, the check may be wrong)",
+    )
     r.add_argument("--yes", action="store_true", help="skip the contract approval prompt")
     r.add_argument("--pr", action="store_true", help="push the branch and open a DRAFT pull request")
     r.add_argument("--no-deliver", action="store_true", help="leave changes uncommitted")

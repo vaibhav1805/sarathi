@@ -103,3 +103,38 @@ def test_malformed_contract_gets_one_more_try(sample_repo, tmp_path):
     assert out.status == "done", out.warnings
     assert fb.calls.count("derive") == 2
     assert "rejected" in fb.feedback[1] and "deterministic" in fb.feedback[1]
+
+
+IMPOSSIBLE = {"id": "never", "description": "d", "kind": "command", "run": "grep -qE 'a$b' README.md", "blocking": True}
+
+
+def test_check_that_can_never_pass_is_sent_back(sample_repo, tmp_path):
+    bad = {**FAKE_CONTRACT, "criteria": [*FAKE_CONTRACT["criteria"], IMPOSSIBLE]}
+    fb = FakeBackend(bad, revisions=[FAKE_CONTRACT], steps=[step_partial, step_right])
+    out, _ = _run(sample_repo, tmp_path, fb, deliver=False)
+    assert out.status == "done", out.warnings
+    assert fb.calls.count("derive") == 2
+    assert "can never pass" in fb.feedback[1] and "never:" in fb.feedback[1]
+
+
+def test_given_contract_with_impossible_check_fails_before_work(sample_repo, tmp_path):
+    store = Store(tmp_path / "state.db")
+    fb = FakeBackend(FAKE_CONTRACT, steps=[step_right])
+    given = {**FAKE_CONTRACT, "criteria": [*FAKE_CONTRACT["criteria"], IMPOSSIBLE]}
+    out = Commander(fb, store, RunConfig(budget_usd=1.0)).run("slugs", sample_repo, contract=given)
+    assert out.status == "failed" and "can never pass" in out.warnings[0]
+    assert "work" not in fb.calls
+
+
+def test_same_failures_twice_stops_early(sample_repo, tmp_path):
+    fb = FakeBackend(FAKE_CONTRACT, steps=[step_partial])
+    out, store = _run(sample_repo, tmp_path, fb, stop_blocks=0, max_attempts=4)
+    assert out.status == "stuck" and out.attempts == 2
+    assert fb.calls.count("work") == 2
+    assert "same checks failed on two attempts" in out.warnings[-1]
+
+
+def test_repeat_stop_can_be_turned_off(sample_repo, tmp_path):
+    fb = FakeBackend(FAKE_CONTRACT, steps=[step_partial])
+    out, _ = _run(sample_repo, tmp_path, fb, stop_blocks=0, max_attempts=3, stop_on_repeat=False)
+    assert out.status == "failed" and out.attempts == 3

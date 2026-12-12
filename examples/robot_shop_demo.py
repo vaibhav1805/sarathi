@@ -10,7 +10,7 @@
 
 --out writes contract.json, contract.txt, impact.dot (callers and what covers them),
 crossdep.dot (crossdep's own graph around the changed services), plan.dot (Sarathi's
-plan graph), result.json and, after a delivered run, change.diff.
+plan graph), result.json and change.diff (the commit, or what a failed run left in the tree).
 
 Needs git, network (to fetch robot-shop at a pinned commit, unless --robot-shop
 points at a checkout) and the crossdep binary on PATH or via --crossdep.
@@ -171,6 +171,10 @@ def write_outputs(d: Path, out, store: Store, graph: CrossdepGraph, repo: Path, 
         (d / "crossdep.dot").write_text(sh(crossdep, "graph", "--format", "dot", "--service", s, "--db", str(db)))
     if out.delivery and out.delivery.commit:
         (d / "change.diff").write_text(sh("git", "show", "--stat", "--patch", out.delivery.commit, cwd=repo))
+    elif out.attempts:
+        # not delivered: keep what the worker left in the tree, so a failed run can still be read
+        sh("git", "add", "--intent-to-add", "--", ".", ":!.sarathi", cwd=repo)  # show new files too
+        (d / "change.diff").write_text(sh("git", "diff", "--stat", "--patch", "--", ".", ":!.sarathi", cwd=repo))
 
 
 def main() -> int:
