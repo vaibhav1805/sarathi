@@ -114,7 +114,8 @@ Safe to run again. See [Set up once, start from Claude Code](../claude-code.md).
 Run `git fetch` in each repo of the workspace that holds PATH (default `.`), then
 rescan it, picking up new repos and dropping removed ones. No model call. The fetch
 only updates remote-tracking branches; repos behind their upstream are reported, never
-pulled. Runs also rescan on their own (without fetching) when a repo has new commits,
+pulled. A repo cloned into the workspace since the last scan is fetched on the
+same refresh that picks it up. Runs also rescan on their own (without fetching) when a repo has new commits,
 edits not committed yet, or the folder has new or removed repos.
 
 | Flag | Default | Meaning |

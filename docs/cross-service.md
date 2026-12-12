@@ -46,7 +46,8 @@ When two scanned repos both deploy a `user` service, the graph holds
 (`web`). Sarathi works with those ids directly. A request or ticket that says
 only `user` means the `user` in the repo you run Sarathi in, or every repo's
 `user` when yours has none. The contract must name services by their graph id,
-and `sarathi init` lists the names it found split this way.
+and `sarathi init` and `sarathi refresh` list every name found split this way,
+including databases, caches and brokers such as a shared `rabbitmq`.
 
 With crossdep 0.2.2 or earlier (`--crossdep-version` or your own binary), the
 graph keeps one node per name, so the second repo's manifests attach their edges

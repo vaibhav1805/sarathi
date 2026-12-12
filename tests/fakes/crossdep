@@ -36,6 +36,7 @@ if os.environ.get("FAKE_CROSSDEP_CLASH"):
     SERVICES += ["front-end", "mobile"]
 OWNERS = {"payment": "payment", "web": "web", "gateway": "web", "loadgen": "loadgen"}
 REPOS = {"payment": "shop", "web": "shop", "loadgen": "shop", "mobile": "mobile-app"}
+OTHER_NODES = []  # (id, kind) for nodes that are not services
 SPLIT = bool(os.environ.get("FAKE_CROSSDEP_SPLIT"))
 if SPLIT:
     EDGES = {
@@ -49,6 +50,8 @@ if SPLIT:
         ],
     }
     SERVICES = ["shop/payment", "other-shop/payment", "web", "loadgen", "front-end", "mobile"]
+    # brokers and databases are split per repo too
+    OTHER_NODES = [("shop/rabbitmq", "broker"), ("other-shop/rabbitmq", "broker"), ("shop/payment-db", "database")]
     REPOS = {"shop/payment": "shop", "other-shop/payment": "other-shop", "web": "shop", "loadgen": "shop",
              "front-end": "other-shop", "mobile": "mobile-app"}
 if cmd in ("deps", "dependents", "edge") and SPLIT and args[1] == "payment":
@@ -69,6 +72,10 @@ if cmd == "owner" and SPLIT:
     sys.exit(0)
 if cmd == "services":
     out = [{"id": s, "kind": "service", **({"repo": REPOS[s]} if s in REPOS else {})} for s in SERVICES]
+    out += [{"id": s, "kind": k, "repo": s.split("/")[0]} for s, k in OTHER_NODES]
+    if "--kind" in args:
+        want = args[args.index("--kind") + 1]
+        out = [o for o in out if o["kind"] == want]
 elif cmd == "deps":
     out = {"service": args[1], "deps": [{"node": d, "kind": "database", "depth": 1} for d in DEPS.get(args[1], [])]}
 elif cmd == "owner":

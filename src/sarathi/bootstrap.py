@@ -41,6 +41,7 @@ from .config import Config, Workspace, behind_upstream, fetch, home, lag_text, r
 CROSSDEP_VERSION = "0.2.3"
 MIN_CROSSDEP = (0, 2, 0)
 CROSSDEP_REPO = "vaibhav1805/crossdep"
+SPLIT_NAMES_SHOWN = 30  # names listed in the init/refresh line before "and N more"
 RELEASES = f"https://github.com/{CROSSDEP_REPO}/releases/download"
 SKIP = {"node_modules", ".venv", "venv", "vendor", "dist", "build", "target", "__pycache__"}
 MODEL_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
@@ -514,12 +515,16 @@ def _scan_workspace(cfg: Config, ws: Workspace, report: Report, echo: Callable[[
         cg = CrossdepGraph(cfg.crossdep_bin or "crossdep", ws.crossdep_db, roots[0])
         split = cg.qualified_names()
         if split:
-            names = ", ".join(" and ".join(ids) for _, ids in sorted(split.items())[:4])
+            shown = sorted(split)[:SPLIT_NAMES_SHOWN]
+            more = len(split) - len(shown)
+            names = ", ".join(shown) + (f" and {more} more" if more else "")
+            example = split[shown[0]]
             report.add(
                 Step(
                     "crossdep scan",
                     "ok",
-                    f"{len(split)} service name(s) appear in more than one repo and are kept apart: {names}",
+                    f"{len(split)} name(s) appear in more than one repo and are kept apart per repo "
+                    f"(for example {' and '.join(example[:2])}): {names}",
                 ),
                 echo,
             )
@@ -663,10 +668,10 @@ def _next_steps(root: Path, repos: list[Path], mode: str) -> list[str]:
     return out
 
 
-def _fetch_all(ws: Workspace, report: Report, echo: Callable[[str], None]) -> None:
-    """`git fetch` every repo (remote-tracking refs only; nothing in the work tree changes)."""
+def _fetch_all(ws: Workspace, repos: list[str], report: Report, echo: Callable[[str], None]) -> None:
+    """`git fetch` every repo in REPOS (remote-tracking refs only; nothing in the work tree changes)."""
     failed = []
-    for r in ws.repos:
+    for r in repos:
         why = fetch(r)
         if why:
             failed.append(f"{Path(r).name} ({why})")
@@ -679,7 +684,7 @@ def _fetch_all(ws: Workspace, report: Report, echo: Callable[[str], None]) -> No
             echo,
         )
     else:
-        report.add(Step("git fetch", "ok", f"{len(ws.repos)} repo(s); only remote-tracking branches were updated"), echo)
+        report.add(Step("git fetch", "ok", f"{len(repos)} repo(s); only remote-tracking branches were updated"), echo)
 
 
 def _note_behind(ws: Workspace, report: Report, echo: Callable[[str], None]) -> None:
@@ -730,7 +735,7 @@ def refresh(
     current = [str(r) for r in find_repos(ws.root, ws.depth, ws.exclude, skipped)] or ws.repos
     stale = ws.stale_repos()
     if fetch_remotes:
-        _fetch_all(ws, report, echo)
+        _fetch_all(ws, current, report, echo)  # the current list, so repos added on this refresh are fetched too
     if only_if_stale and not stale and current == ws.repos and Path(ws.crossdep_db).exists():
         _note_behind(ws, report, echo)
         cfg.put(ws)

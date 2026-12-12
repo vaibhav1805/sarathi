@@ -164,5 +164,10 @@ def test_crossdep_split_names(minishop, monkeypatch):
     web = next(c for c in callers if c.caller == "web")
     assert any(e.origin == "call-site" for e in web.evidence)
     assert g.name_collisions() == {} and impact.collision_note(g, ["shop/payment"]) == ""
-    assert g.qualified_names() == {"payment": ["other-shop/payment", "shop/payment"]}
+    # every node kind counts: a shared broker is split the same way (sarathi#13)
+    assert g.qualified_names() == {
+        "payment": ["other-shop/payment", "shop/payment"],
+        "rabbitmq": ["other-shop/rabbitmq", "shop/rabbitmq"],
+    }
+    assert "shop/rabbitmq" not in svcs  # services() still lists services only
     assert impact.short_name("shop/payment") == "payment" and impact.short_name("web") == "web"
