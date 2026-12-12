@@ -305,6 +305,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         docs=args.docs,
         depth=args.depth,
         claude_code=args.claude_code,
+        exclude=args.exclude,
         confirm=confirm,
         echo=(lambda m: None) if args.json else print,
     )
@@ -503,6 +504,14 @@ def main(argv: list[str] | None = None) -> int:
     i = sub.add_parser("init", help="set up crossdep, its database and Claude Code for a repo or a folder of repos")
     i.add_argument("--workspace", default=".", help="a repo, or a folder whose sub-folders are repos (default: here)")
     i.add_argument("--depth", type=int, default=2, help="how many folder levels to look for repos (default 2)")
+    i.add_argument(
+        "--exclude",
+        action="append",
+        default=None,
+        metavar="REPO",
+        help="leave this repo out of the workspace (folder name or path under it; repeatable; "
+        "kept for `sarathi refresh`). A clone of Sarathi itself is always left out",
+    )
     i.add_argument("--crossdep", help="use this crossdep binary")
     i.add_argument(
         "--crossdep-version",

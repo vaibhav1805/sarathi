@@ -165,8 +165,13 @@ class Commander:
             n_imp0 = self.store.add_node(run_id, "impact", "Find callers of the services the request names", after=n_ctx)
             named = impact.services_named(prompt, graph.services()) or found
             pre = impact.callers_of(graph, repo, named, self.cfg.impact_depth)
-            ctx.impact = impact.render(pre)
-            self.store.set_node(n_imp0, "done", {"services": named, "callers": [c.edge for c in pre]})
+            aside = list(getattr(graph, "set_aside", []))
+            ctx.impact = "\n\n".join(x for x in (impact.render(pre, aside), impact.collision_note(graph, named)) if x)
+            self.store.set_node(
+                n_imp0,
+                "done",
+                {"services": named, "callers": [c.edge for c in pre], "set_aside": [a.edge for a in aside]},
+            )
             n_ctx = n_imp0
 
         # 1. Goal contract ---------------------------------------------------

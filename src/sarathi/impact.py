@@ -73,13 +73,45 @@ class DepGraph(Protocol):
     def evidence(self, frm: str, to: str) -> list[Evidence]: ...
 
 
+@dataclass
+class SetAside:
+    """A caller edge left out because its evidence is about another repo's service of the same name."""
+
+    caller: str
+    service: str
+    repos: list[str]  # where the evidence for the edge comes from
+
+    @property
+    def edge(self) -> str:
+        return f"{self.caller}->{self.service}"
+
+
+def _root_of(source: str) -> str:
+    """crossdep evidence sources start with the scan root's folder name."""
+    parts = Path(source).parts
+    return parts[0] if parts else ""
+
+
 class CrossdepGraph:
-    """crossdep's database, read through its CLI."""
+    """crossdep's database, read through its CLI.
+
+    crossdep 0.2.2 stores one node per service name, so when two scanned repos both
+    deploy a service called `user`, the second repo's manifests attach their edges to
+    the first repo's `user` (vaibhav1805/crossdep#2). Until every pinned crossdep keeps
+    them apart, `dependents` sets aside a caller whose evidence comes only from a repo
+    that also declares a service of the same name (it lists that name's own
+    dependencies). Those edges are kept in `set_aside` and shown as unverified, never
+    required to be checked.
+    """
 
     def __init__(self, binary: str, db: str, repo: Path, min_confidence: float = 0.5, timeout: float = 60) -> None:
         self.binary, self.db, self.repo = binary, db, Path(repo).resolve()
         self.min_confidence, self.timeout = min_confidence, timeout
         self._owners: dict[str, str | None] = {}
+        self._edges: dict[tuple[str, str], list[dict]] = {}
+        self._repo_of: dict[str, str] | None = None
+        self._shadows: dict[str, set[str]] = {}
+        self.set_aside: list[SetAside] = []
 
     def _q(self, *args: str) -> dict | list | None:
         cmd = [self.binary, *args, "--db", self.db, "--json", "--min-confidence", str(self.min_confidence)]
@@ -94,9 +126,12 @@ class CrossdepGraph:
         except ValueError:
             return None
 
-    def services(self) -> list[str]:
+    def _service_rows(self) -> list[dict]:
         out = self._q("services", "--kind", "service")
-        return [s["id"] for s in out] if isinstance(out, list) else []
+        return [s for s in out if isinstance(s, dict) and s.get("id")] if isinstance(out, list) else []
+
+    def services(self) -> list[str]:
+        return [s["id"] for s in self._service_rows()]
 
     def owner(self, path: str) -> str | None:
         if path not in self._owners:
@@ -104,20 +139,70 @@ class CrossdepGraph:
             self._owners[path] = out.get("service") if isinstance(out, dict) else None
         return self._owners[path]
 
-    def dependents(self, service: str, depth: int) -> list[tuple[str, int, float]]:
-        out = self._q("dependents", service, "--depth", str(depth))
+    def _raw_edge(self, frm: str, to: str) -> list[dict]:
+        key = (frm, to)
+        if key not in self._edges:
+            out = self._q("edge", frm, to)
+            ev = out.get("evidence") if isinstance(out, dict) else None
+            self._edges[key] = [e for e in ev or [] if isinstance(e, dict)]
+        return self._edges[key]
+
+    def home_repo(self, service: str) -> str | None:
+        """The scanned repo whose folder holds SERVICE (None for nodes found only in manifests)."""
+        if self._repo_of is None:
+            self._repo_of = {s["id"]: s["repo"] for s in self._service_rows() if s.get("repo")}
+        return self._repo_of.get(service)
+
+    def shadow_repos(self, service: str) -> set[str]:
+        """Other repos that declare a service named SERVICE: its own dependencies are evidenced there."""
+        if service not in self._shadows:
+            home = self.home_repo(service)
+            found: set[str] = set()
+            if home:
+                out = self._q("deps", service, "--depth", "1")
+                deps = (out.get("deps") or []) if isinstance(out, dict) else []
+                for d in deps:
+                    for e in self._raw_edge(service, d.get("node", "")):
+                        root = _root_of(e.get("source", ""))
+                        if root and root != home:
+                            found.add(root)
+            self._shadows[service] = found
+        return self._shadows[service]
+
+    def _direct(self, service: str) -> list[tuple[str, float]]:
+        out = self._q("dependents", service, "--depth", "1")
         if not isinstance(out, dict):
             return []
-        return [
-            (d["node"], int(d.get("depth", 1)), float(d.get("confidence", 0)))
-            for d in out.get("dependents") or []
-            if d.get("kind", "service") == "service"
-        ]
+        rows = []
+        for d in out.get("dependents") or []:
+            if d.get("kind", "service") != "service" or int(d.get("depth", 1)) != 1:
+                continue
+            caller = d["node"]
+            shadows = self.shadow_repos(service)
+            if shadows:
+                roots = {_root_of(e.get("source", "")) for e in self._raw_edge(caller, service)}
+                if roots and roots <= shadows:
+                    if not any(x.caller == caller and x.service == service for x in self.set_aside):
+                        self.set_aside.append(SetAside(caller, service, sorted(roots)))
+                    continue
+            rows.append((caller, float(d.get("confidence", 0))))
+        return rows
+
+    def dependents(self, service: str, depth: int) -> list[tuple[str, int, float]]:
+        seen: dict[str, tuple[int, float]] = {}
+        frontier = [(service, 1.0)]
+        for level in range(1, depth + 1):
+            nxt = []
+            for node, conf in frontier:
+                for caller, c in self._direct(node):
+                    if caller == service or caller in seen:
+                        continue
+                    seen[caller] = (level, min(conf, c))
+                    nxt.append((caller, min(conf, c)))
+            frontier = nxt
+        return [(name, d, round(c, 3)) for name, (d, c) in seen.items()]
 
     def evidence(self, frm: str, to: str) -> list[Evidence]:
-        out = self._q("edge", frm, to)
-        if not isinstance(out, dict):
-            return []
         return [
             Evidence(
                 repo_relative(self.repo, e.get("source", "")),
@@ -125,8 +210,12 @@ class CrossdepGraph:
                 e.get("detail", ""),
                 f"crossdep:{e.get('reader')}",
             )
-            for e in out.get("evidence", [])
+            for e in self._raw_edge(frm, to)
         ]
+
+    def name_collisions(self) -> dict[str, list[str]]:
+        """Services in one scanned repo that another scanned repo also declares, by name."""
+        return {s: sorted(self.shadow_repos(s)) for s in self.services() if self.home_repo(s) and self.shadow_repos(s)}
 
 
 @dataclass
@@ -246,10 +335,11 @@ def callers_of(graph: DepGraph, repo: Path, services: list[str], depth: int = 2)
     return out
 
 
-def render(callers: list[Caller]) -> str:
-    if not callers:
+def render(callers: list[Caller], set_aside: list[SetAside] | None = None) -> str:
+    aside = [a for a in set_aside or [] if a.service in {c.service for c in callers} or not callers]
+    if not callers and not aside:
         return ""
-    lines = ["Callers of the services this request touches (from crossdep; check each one still works):"]
+    lines = ["Callers of the services this request touches (from crossdep; check each one still works):"] if callers else []
     for c in callers:
         hop = "" if c.depth == 1 else f", {c.depth} hops via {c.via or '?'}"
         lines.append(f"- {c.edge} (confidence {c.confidence:.2f}{hop})")
@@ -257,7 +347,32 @@ def render(callers: list[Caller]) -> str:
         sites = sorted((e for e in c.evidence if e.origin == "call-site"), key=lambda e: Path(e.file).suffix not in CODE_EXT)
         for e in declared + sites[:6]:
             lines.append(f"    {e.render()}")
+    if aside:
+        lines.append(
+            "Set aside, unverified: these edges come only from another repo that deploys a service with the same name, "
+            "so they are probably about that repo's service, not this one. No check is required for them:"
+        )
+        for a in aside:
+            lines.append(f"- {a.edge} (evidence only in {', '.join(a.repos)})")
     return "\n".join(lines)
+
+
+def collision_note(graph: DepGraph, services: list[str]) -> str:
+    """Tell the contract model when crossdep's answers for SERVICES may mix in another repo's same-named service."""
+    shadow = getattr(graph, "shadow_repos", None)
+    if shadow is None:
+        return ""
+    lines = []
+    for s in services:
+        others = sorted(shadow(s))
+        if others:
+            lines.append(
+                f"- {s}: {', '.join(others)} also deploys a service called {s}. crossdep dependencies or callers of {s} "
+                f"whose evidence is only in {', '.join(others)} belong to that service; do not treat them as {s}'s"
+            )
+    if not lines:
+        return ""
+    return "Same-named services in other repos (crossdep may join them; vaibhav1805/crossdep#2):\n" + "\n".join(lines)
 
 
 def coverage_gaps(contract, callers: list[Caller]) -> list[str]:

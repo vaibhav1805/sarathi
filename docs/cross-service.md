@@ -39,6 +39,18 @@ Without crossdep, Sarathi still works; it just has no callers to check.
    changed files to services; a changed service that has direct callers, and
    that the contract neither declares nor protects as a caller, fails the run.
 
+**Same service name in two repos.** crossdep 0.2.2 keeps one node per service
+name, so when two scanned repos both deploy a `user` service, the second repo's
+manifests attach their edges to the first repo's `user`
+([crossdep#2](https://github.com/vaibhav1805/crossdep/issues/2)). Until a fixed
+crossdep is pinned, Sarathi guards against it: a repo whose files list a
+service's own dependencies, other than the service's home repo, is taken to
+deploy a service of that name. A caller whose evidence comes only from such a
+repo is set aside as unverified. The contract model sees it listed apart, it
+needs no check, and it does not count in the scope check. Real callers from
+other repos (a mobile app calling `payment`) are kept. `sarathi init` warns
+when it finds such names, and the model is told which repos share them.
+
 ## Walkthrough: robot-shop
 
 [robot-shop](https://github.com/instana/robot-shop) is a microservices demo

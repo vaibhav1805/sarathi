@@ -46,6 +46,8 @@ class Workspace:
     scanned_at: str = ""
     heads: dict[str, str] = field(default_factory=dict)  # repo -> HEAD commit at scan time
     summary: dict[str, Any] = field(default_factory=dict)  # crossdep's scan summary
+    exclude: list[str] = field(default_factory=list)  # repo names or paths left out (init --exclude)
+    depth: int = 2  # folder levels searched for repos
 
     def contains(self, path: str | Path) -> bool:
         p = Path(path).resolve()
