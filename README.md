@@ -17,12 +17,10 @@ Pre-alpha. Not on PyPI yet: install from source.
 
 </div>
 
-Give Sarathi a request: a question, a bug, a cross-service change, or a business
+Give Sarathi a request: a bug, a cross-service change, or a business
 ask like "let returning customers get 10% off their cart". Before any paid step
 it picks the fewest stages that request needs and says why.
 
-- **A question** is answered from the repo and your tools. It ends `answered`,
-  with no contract, no approval and no change.
 - **A bug fix or a named change** gets the fixed floor every code change keeps: a
   **goal contract** you approve (commands that must pass, files that must exist,
   tests that must not be touched), Claude Code doing the work, an independent
@@ -34,7 +32,7 @@ it picks the fewest stages that request needs and says why.
 - **A business request** adds discovery, research and design first; the
   contract states assumptions for what the request left open.
 
-A code change ends on a branch or draft PR, or stops and says why. It never
+A run ends on a branch or draft PR, or stops and says why. It never
 merges. [How a run picks its stages](docs/loop.md).
 
 > **Real run (v0.2, before the self-shaping loop):** in
@@ -45,15 +43,14 @@ merges. [How a run picks its stages](docs/loop.md).
 > [Evidence](docs/evidence.md), and [what has only run with scripted models](#what-real-runs-show).
 
 <p align="center">
-  <img src="docs/images/autonomous-loop.svg" alt="Sarathi's autonomous loop. Your prompt or ticket (GitHub, Jira, or from Claude Code) goes in. Sarathi picks only the stages this request needs. It looks around read-only (code, callers, tools; research and design when needed). It defines done as checks. A question ends there, with an answer and no change. You approve once. Claude Code works with guarded edits and a budget cap. On every stop, Sarathi runs every check itself and sends failures back, then a security review checks the change. When all pass it ends on a branch or draft PR, never merging; otherwise it stops and says why." width="960">
+  <img src="docs/images/autonomous-loop.svg" alt="Sarathi's autonomous loop. Your prompt or ticket (GitHub, Jira, or from Claude Code) goes in. Sarathi picks only the stages this request needs. It looks around read-only (code, callers, tools; research and design when needed). It defines done as checks. You approve once. Claude Code works with guarded edits and a budget cap. On every stop, Sarathi runs every check itself and sends failures back, then a security review checks the change. When all pass it ends on a branch or draft PR, never merging; otherwise it stops and says why." width="960">
 </p>
 
 ## Why
 
 - **You're still the loop.** With a coding agent alone, you read its "done",
   find what fails and prompt again. Sarathi does that part.
-- **One pipeline doesn't fit every request.** A question needs no contract. A
-  one-line fix needs no design. A business ask needs requirements before code.
+- **One pipeline doesn't fit every request.** A one-line fix needs no design. A business ask needs requirements before code.
   Sarathi picks the stages for each request and says why. Code changes always
   keep the floor: contract, independent verify, security review, cost cap.
 - **"Done" shouldn't be the agent's word.** Claude Code stops when it thinks it's
@@ -105,8 +102,8 @@ delivery: committed 2 file(s) on sarathi/20261212-123820-554758
 ```
 
 `python examples/business_demo.py` (offline, about a second): a business request
-gets research, design and assumptions, then a question is answered with the repo
-unchanged (its $0.020 stage costs are fake too). The [quickstart](docs/quickstart.md)
+gets research, design and a contract with assumptions for what it left open (its
+$0.020 stage costs are fake too). The [quickstart](docs/quickstart.md)
 goes from here to a real model on your own repo.
 
 ## Start it from Claude Code
@@ -116,8 +113,7 @@ sarathi init --workspace ~/code    # one cross-service graph of every repo in ~/
 ```
 
 Open Claude Code in `~/code` and ask it to have Sarathi do a task. You approve
-each contract in a dialog, and the run carries on in the background. A question
-comes back as an answer, with nothing to approve. `--claude-code plugin` installs
+each contract in a dialog, and the run carries on in the background. `--claude-code plugin` installs
 the Sarathi plugin instead, with `/sarathi:run` in every folder; it needs
 `sarathi` on your `PATH` (`pipx install -e .` from your clone).
 [Setup, modes and who approves](docs/claude-code.md).
@@ -125,7 +121,7 @@ the Sarathi plugin instead, with `/sarathi:run` in every folder; it needs
 ## How it works
 
 <p align="center">
-  <img src="docs/images/loop-shapes.svg" alt="The loop planner picks the fewest stages each request needs. A question, 'Which services call payment's /pay route?', runs explore and research and ends with an answer: no contract, approval or change. A code change, 'Rename payment's /pay/&lt;id&gt; route to /checkout/&lt;id&gt;', names the route, so it skips explore, research and design. It runs a contract checking the 3 callers crossdep found, a plan council with the impact seat, your approval, work, verify, a change council with the impact seat and a security review, ending on a branch or draft PR. A business request, 'Let returning customers get 10% off their cart', runs explore, research, design, a contract with assumptions for the open points, then the same path with scope seats instead of impact seats. Contract, work, verify and security are the floor for every code change, with a cost cap. During a run, callers found add the impact seat, a failed attempt adds design once, and high security findings send the work back, at most 2 rounds, then the run stops as stuck." width="900">
+  <img src="docs/images/loop-shapes.svg" alt="The loop planner picks the fewest stages each request needs. A code change, 'Rename payment's /pay/&lt;id&gt; route to /checkout/&lt;id&gt;', names the route, so it skips explore, research and design. It runs a contract checking the 3 callers crossdep found, a plan council with the impact seat, your approval, work, verify, a change council with the impact seat and a security review, ending on a branch or draft PR. A business request, 'Let returning customers get 10% off their cart', runs explore, research, design, a contract with assumptions for the open points, then the same path with scope seats instead of impact seats. Contract, work, verify and security are the floor for every code change, with a cost cap. During a run, callers found add the impact seat, a failed attempt adds design once, and high security findings send the work back, at most 2 rounds, then the run stops as stuck." width="760">
 </p>
 
 Before any paid step, the loop planner prints each stage with its reason.
@@ -147,8 +143,8 @@ back to free keyword rules (`--loop rules`); `--loop full` runs every stage.
 
 | Part | When |
 | --- | --- |
-| Discovery | A question, a ticket, a business request, or a request that names no code: read-only lookups in your MCP servers, local tools like `kubectl` and `gh`, and the other repos in the workspace. |
-| Research, design | Business requests and new features: requirements and open points, then how this repo should make the change. A question is answered by research. |
+| Discovery | A ticket, a business request, or a request that names no code: read-only lookups in your MCP servers, local tools like `kubectl` and `gh`, and the other repos in the workspace. |
+| Research, design | Business requests and new features: requirements and open points, then how this repo should make the change. |
 | Review council | Seats chosen by the planner, plus any the contract's risk adds; a trivial change skips the plan gate and a local one the change gate. Read-only reviewers before you approve and again before delivery can add checks or object, never override a failing check. [Review council](docs/council.md). |
 
 Evidence during a run can add a stage: callers found add the impact reviewer,
@@ -201,7 +197,7 @@ Google Vertex AI credentials. [Model access](docs/model-access.md).
 
 | Page | For |
 | --- | --- |
-| [Quickstart](docs/quickstart.md) | From the demo to a real run on your repo, questions, tickets, and reading a run afterwards |
+| [Quickstart](docs/quickstart.md) | From the demo to a real run on your repo, tickets, and reading a run afterwards |
 | [Start from Claude Code](docs/claude-code.md) | `sarathi init` for a folder of repos, the plugin and MCP tools, who approves, keeping the graph fresh |
 | [The loop](docs/loop.md) | How a run picks its stages, the floor, research, design and the security review |
 | [Concepts](docs/concepts.md) | The contract, discovery, checks, hooks, replanning, budget, plan graph |

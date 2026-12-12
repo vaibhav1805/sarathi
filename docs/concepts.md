@@ -7,7 +7,7 @@ How Sarathi runs Claude Code from one prompt to a finished branch, part by part.
 ## The loop
 
 <p align="center">
-  <img src="images/loop.svg" alt="How a run goes. A prompt or ticket, then repo context, with the service map rescanned if code changed. The loop planner picks stages and says why, then applies your flags and the floor. A question runs explore and research and ends answered. Read-only discovery comes first when picked. The callers from crossdep add the impact seat. Research and design run for business requests and features. Then the goal contract, sent back once if a caller is not covered or open points get no assumption. The plan-gate council may add checks or block the run. You approve, and a baseline shows the checks fail. In each attempt Claude Code implements and an independent verifier runs every check. When all pass, the change-gate council reads the diff, then the security review runs. With no high findings, it commits on a sarathi branch or opens a draft PR, never merging. Failures, objections or high findings trigger a replan in a fresh session, running design once first if it was not planned. After 3 attempts the run stops as failed. Repeated failures, or high findings after 2 rounds, stop it as stuck. One budget, default $5, covers the run." width="700">
+  <img src="images/loop.svg" alt="How a run goes. A prompt or ticket, then repo context, with the service map rescanned if code changed. The loop planner picks stages and says why, then applies your flags and the floor. Read-only discovery comes first when picked. The callers from crossdep add the impact seat. Research and design run for business requests and features. Then the goal contract, sent back once if a caller is not covered or open points get no assumption. The plan-gate council may add checks or block the run. You approve, and a baseline shows the checks fail. In each attempt Claude Code implements and an independent verifier runs every check. When all pass, the change-gate council reads the diff, then the security review runs. With no high findings, it commits on a sarathi branch or opens a draft PR, never merging. Failures, objections or high findings trigger a replan in a fresh session, running design once first if it was not planned. After 3 attempts the run stops as failed. Repeated failures, or high findings after 2 rounds, stop it as stuck. One budget, default $5, covers the run." width="700">
 </p>
 
 A developer working with a coding agent does three jobs the agent doesn't:
@@ -18,8 +18,7 @@ prompt and one approval.
 A run picks its stages before any paid step: a planner chooses the fewest this
 request needs (discovery, research, design, reviewers) and says why, on top of
 a floor every code change keeps (contract, independent verifier, security
-review, cost cap). Evidence during the run can add a stage, and a question gets
-an answer with no change. Dashed boxes in the diagram are the stages that run
+review, cost cap). Evidence during the run can add a stage. Dashed boxes in the diagram are the stages that run
 only when picked. [The loop](loop.md) has the planner, the floor and what can
 be added during a run.
 
@@ -64,7 +63,7 @@ the workspace `sarathi init` set up. It looks for related tickets and pages,
 incidents and alerts, what is deployed and how, and callers in other repos.
 
 It runs when the [loop planner](loop.md) picks it. The rules planner picks it
-for a ticket, a business request, a question, or a request that names no file,
+for a ticket, a business request, or a request that names no file,
 route or service.
 `--no-explore` turns it off. A saved contract does not skip it; pass
 `--no-explore --research off --design off` with `--contract` to skip discovery,
@@ -307,9 +306,8 @@ plan-gate council don't. For the cheapest first look, pass `--loop rules
 Every step is a node in one SQLite file, with edges and a progress log:
 context, ticket and discover (for `--issue`), loop (the planned stages, each
 stage added during the run, and the record of which stages changed the
-outcome), explore and relevance, impact, research, design, answer (for a
-question), contract, council, baseline, each implement and verify, security,
-refine, each replan, delivery. `sarathi show <run> --events` prints it; `--dot`
+outcome), explore and relevance, impact, research, design, contract, council,
+baseline, each implement and verify, security, refine, each replan, delivery. `sarathi show <run> --events` prints it; `--dot`
 draws it.
 
 <p align="center">

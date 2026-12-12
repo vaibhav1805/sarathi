@@ -2,8 +2,7 @@
 
 `sarathi init` prepares a folder of repos in one step, and lets Claude Code hand
 tasks to Sarathi so you don't type `sarathi run` yourself. You still approve every
-contract before any code changes. A question needs no approval: it comes back as
-an answer.
+contract before any code changes.
 
 **On this page:** [Set up a workspace](#set-up-a-workspace) · [Start a run from Claude Code](#start-a-run-from-claude-code) · [Who approves](#who-approves) · [Keep the graph fresh](#keep-the-graph-fresh) · [Where things live](#where-things-live)
 
@@ -97,19 +96,13 @@ goes on in the background; ask Claude Code how it is going, or use
 `/sarathi:status`. It ends like any run: on a branch, or a draft PR with
 `open_pr`.
 
-A question works the same way, for example "ask sarathi which services call
-payment's /pay route". The run picks its stages, finds no contract to approve,
-and ends `answered`. If it finishes within `start_run`'s wait (`wait_seconds`,
-default 600), `start_run` returns the answer straight away; otherwise
-`run_status` shows it once the run ends. No dialog, no branch, no change.
-
 The MCP tools:
 
 | Tool | Does |
 | --- | --- |
-| `start_run` | `task` or `issue` (a GitHub issue, Jira key or exported issue, as for `run --issue`), and optionally `repo`, `budget_usd` (default 5), `open_pr`, `max_attempts`, `wait_seconds`. Derives the contract, asks you, starts on your yes. For a question, returns the answer when it is ready in time |
+| `start_run` | `task` or `issue` (a GitHub issue, Jira key or exported issue, as for `run --issue`), and optionally `repo`, `budget_usd` (default 5), `open_pr`, `max_attempts`, `wait_seconds`. Derives the contract, asks you, starts on your yes |
 | `approve_contract` | Shows a waiting contract to you again |
-| `run_status` | State, contract, plan graph, cost, the branch or PR, and the answer for a question |
+| `run_status` | State, contract, plan graph, cost, and the branch or PR |
 | `list_runs` | Runs started this way |
 | `stop_run` | Stops a run |
 

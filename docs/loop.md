@@ -7,10 +7,10 @@ crossdep finds), and it prints each stage it picked or skipped with a reason.
 Evidence found during the run can add a stage later. Every code change keeps a
 fixed floor.
 
-**On this page:** [Request shapes](#request-shapes) · [Stages](#stages) · [Business requests](#business-requests) · [Questions](#questions) · [Planners](#planners) · [Stages added during a run](#stages-added-during-a-run) · [Security review](#security-review) · [Cost caps](#cost-caps) · [What each stage did](#what-each-stage-did) · [Saved contracts](#saved-contracts) · [Flags](#flags) · [Try it](#try-it)
+**On this page:** [Request shapes](#request-shapes) · [Stages](#stages) · [Business requests](#business-requests) · [Planners](#planners) · [Stages added during a run](#stages-added-during-a-run) · [Security review](#security-review) · [Cost caps](#cost-caps) · [What each stage did](#what-each-stage-did) · [Saved contracts](#saved-contracts) · [Flags](#flags) · [Try it](#try-it)
 
 <p align="center">
-  <img src="images/loop-shapes.svg" alt="The loop planner picks the fewest stages each request needs. A question, 'Which services call payment's /pay route?', runs explore and research and ends with an answer: no contract, approval or change. A code change, 'Rename payment's /pay/<id> route to /checkout/<id>', names the route, so it skips explore, research and design. It runs a contract checking the 3 callers crossdep found, a plan council with the impact seat, your approval, work, verify, a change council with the impact seat and a security review, ending on a branch or draft PR. A business request, 'Let returning customers get 10% off their cart', runs explore, research, design, a contract with assumptions for the open points, then the same path with scope seats instead of impact seats. Contract, work, verify and security are the floor for every code change, with a cost cap. During a run, callers found add the impact seat, a failed attempt adds design once, and high security findings send the work back, at most 2 rounds, then the run stops as stuck." width="900">
+  <img src="images/loop-shapes.svg" alt="The loop planner picks the fewest stages each request needs. A code change, 'Rename payment's /pay/<id> route to /checkout/<id>', names the route, so it skips explore, research and design. It runs a contract checking the 3 callers crossdep found, a plan council with the impact seat, your approval, work, verify, a change council with the impact seat and a security review, ending on a branch or draft PR. A business request, 'Let returning customers get 10% off their cart', runs explore, research, design, a contract with assumptions for the open points, then the same path with scope seats instead of impact seats. Contract, work, verify and security are the floor for every code change, with a cost cap. During a run, callers found add the impact seat, a failed attempt adds design once, and high security findings send the work back, at most 2 rounds, then the run stops as stuck." width="760">
 </p>
 
 All of this has tests with scripted models only. No real-model run has used the
@@ -19,11 +19,8 @@ on real repos are not measured.
 
 ## Request shapes
 
-The diagram shows the three shapes the planner tells apart.
+The diagram shows the two shapes the planner tells apart.
 
-- **A question** ("Which services call payment's /pay route?") runs discovery
-  and research and ends with status `answered`: an answer, and no contract,
-  approval, branch or change. See [Questions](#questions).
 - **A named code change** ("Rename payment's /pay/<id> route to
   /checkout/<id>") says what to change, so it skips discovery, research and
   design. When crossdep finds callers, the `impact` reviewer joins both
@@ -43,8 +40,8 @@ the details.
 
 | Stage | What it does | Picked when (rules planner) |
 | --- | --- | --- |
-| `explore` | The discovery agent: read-only lookups in MCP servers you set up, local tools, other workspace repos | A ticket, a business request, a question, or a request that names no file, route or service |
-| `research` | Turns a business request into requirements and the points it leaves open, or answers a question | A business request; every question |
+| `explore` | The discovery agent: read-only lookups in MCP servers you set up, local tools, other workspace repos | A ticket, a business request, or a request that names no file, route or service |
+| `research` | Turns a business request into requirements and the points it leaves open | A business request |
 | `design` | How this repo should make the change: where the code goes, which conventions, rejected alternatives, risks | A business request, a new feature, a ticket that leaves two or more points open |
 | `contract` (floor) | The checkable definition of done | Always, for a code change |
 | `plan_council` | Reviewers check the contract before you approve it | Anything but a trivial change (a typo, a comment, a version bump) |
@@ -81,24 +78,6 @@ doesn't do market research, write documents or change anything outside the
 repo. Research writes the requirements and lists what the request leaves open;
 design says where the code goes. The contract must state assumptions about the
 open points, and you read them when you approve the contract.
-
-## Questions
-
-A request that asks for an answer and no change runs discovery (when it is on)
-and research, then ends with status `answered`. Nothing in the repo changes, and
-there is no contract, approval or branch. The exit code is 0, as for `done`.
-
-Who decides that a request is a question:
-
-- With `--loop rules`, a request that starts with a question word (what, which,
-  how, does, ...) or ends with `?` is a question, unless it asks for a change
-  ("Can you add ...?", "How do I make ...?", "please").
-- With `--loop auto`, the planner model decides. If it calls the request a
-  question, no floor applies, because nothing will change.
-- A run with a saved contract (`--contract`) is always a code change.
-
-If research gives no answer, or you passed `--research off`, a question ends as
-`failed`.
 
 ## Planners
 
@@ -220,9 +199,8 @@ python examples/robot_shop_demo.py    # scripted model; needs network and crossd
 `business_demo.py` runs a business request ("Let returning customers get 10%
 off their cart"): research and design run, the contract is sent back once
 because it states no assumptions for the open points, and the change passes.
-Then a question ("Which code decides what a customer pays for their cart?")
-ends `answered` with the repo unchanged. Its $0.020 stage costs are scripted,
-not real. `--loop full` runs every stage, to compare.
+It ends with a read-only question that changes nothing. Its $0.020 stage costs
+are scripted, not real. `--loop full` runs every stage, to compare.
 
 `robot_shop_demo.py` renames payment's route across robot-shop's callers with a
 scripted model, and the security review sends one finding back. It fetches

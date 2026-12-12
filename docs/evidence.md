@@ -152,7 +152,7 @@ Every push to `main` and every pull request runs:
 - **Cross-service:** crossdep v0.2.3 (installed with `go install`), then the
   scripted robot-shop demo from a prompt and from a ticket (with a scripted
   review council and security reviewer), and `examples/business_demo.py` (a
-  business request, then a question).
+  business request).
 - **Setup:** `sarathi init` on a folder of two repos as a new user runs it
   (it downloads crossdep from its releases and checks the checksum), a second
   `init`, `sarathi refresh`, and an MCP handshake with `sarathi mcp`.
@@ -176,8 +176,8 @@ that only maintainers can start.
   - the local scanners (bandit, gitleaks, semgrep);
   - `--research-web`;
   - check refinement (it existed for the run that passed, but wasn't needed).
-- A real-model business request or question. `examples/business_demo.py` shows
-  both with scripted models only; its $0.020 stage costs are made up.
+- A real-model business request. `examples/business_demo.py` shows one with
+  scripted models only; its $0.020 stage costs are made up.
 - Learning from past runs: not built. Each run records which stages changed its
   outcome (`stage_effects` in the robot-shop demo's `result.json`), and nothing
   uses that record yet (see [design](design.md#next)).

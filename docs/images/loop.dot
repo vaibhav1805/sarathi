@@ -13,8 +13,6 @@ digraph loop {
   context [label=<<B>Repo context</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">files · conventions · test commands<BR/>service map rescanned if the code changed</FONT>>];
   planner [penwidth=1.8,
            label=<<B>Loop planner</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">picks the fewest stages and says why<BR/>rules, or one small model call ($0.10)<BR/>your flags and the floor applied after</FONT>>];
-  answered [fillcolor="#e6f4ea", color="#137333", penwidth=1.5,
-            label=<<B>A question: answered</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">explore and research only;<BR/>no contract, no change</FONT>>];
 
   subgraph cluster_discover {
     label=<<B>Discovery</B> · read-only · if picked>; labeljust=l; style="rounded,dashed"; color="#3367d6"; fontname="Helvetica"; fontsize=11.5; fontcolor="#3367d6"; margin=8;
@@ -63,7 +61,6 @@ digraph loop {
           label=<<B>Stop: failed</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">out of attempts<BR/>(default 3)</FONT>>];
 
   input -> context -> planner;
-  planner -> answered [label=" a question", style=dashed];
   planner -> ticket -> agent -> relev -> impact -> research -> design -> contract -> plangate;
   plangate:e -> contract:e [label=" objection: derive\n again, once", color="#7c3aed", fontcolor="#7c3aed", constraint=false];
   plangate -> blocked  [color="#c5221f"];
@@ -84,7 +81,6 @@ digraph loop {
   security -> stuck [color="#c5221f", style=dashed];
   replan -> maxed [color="#c5221f"];
 
-  {rank=same; planner; answered;}
   {rank=same; plangate; blocked;}
   {rank=same; approve; budget;}
   {rank=same; refine; changegate; replan;}

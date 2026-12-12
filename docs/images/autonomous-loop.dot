@@ -1,7 +1,7 @@
 // README hero, shown at width=900. Five-second read: a prompt or ticket goes in, Sarathi picks the
 // stages this request needs, looks around and defines done, you approve once, then it runs on its
 // own until independent checks and a security review pass and ends on a branch or draft PR.
-// A question ends early with an answer. Eight boxes on purpose: loop.dot and loop-shapes.dot have
+// Eight boxes on purpose: loop.dot and loop-shapes.dot have
 // the details.
 digraph hero {
   graph [rankdir=LR, fontname="Helvetica", fontsize=16, labelloc=t, bgcolor="white", pad=0.25,
@@ -22,9 +22,6 @@ digraph hero {
     define   [label=<<B>Defines done</B><BR/><FONT POINT-SIZE="12" COLOR="#5f6368">checks that<BR/>must pass</FONT>>];
   }
 
-  answer [fillcolor="white", color="#9aa0a6", style="rounded,dashed",
-          label=<<FONT POINT-SIZE="12" COLOR="#5f6368">a question?<BR/>an answer, no change</FONT>>];
-
   approve [fillcolor="#fef7e0", color="#b06000", penwidth=1.8,
            label=<<B>You<BR/>approve</B><BR/><FONT POINT-SIZE="12" COLOR="#5f6368">once</FONT>>];
 
@@ -42,12 +39,10 @@ digraph hero {
         label=<<FONT POINT-SIZE="12" COLOR="#5f6368">or stops and<BR/>says why</FONT>>];
 
   input -> shape -> discover -> define -> approve -> work;
-  discover -> answer [style=dashed, color="#9aa0a6", arrowsize=0.6];
   work -> check [label="tries\nto stop"];
   work -> check [dir=back, label="fail: back\nwith the\nfailures", color="#c5221f", fontcolor="#c5221f"];
   check -> out   [label="all pass", color="#137333", fontcolor="#137333", penwidth=1.6];
   check -> halt  [style=dashed, color="#9aa0a6", arrowsize=0.6];
 
-  {rank=same; define; answer;}
   {rank=same; out; halt;}
 }

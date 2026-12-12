@@ -2,7 +2,7 @@
 
 From a free scripted demo to a real autonomous run on your own repo.
 
-**On this page:** [Install](#install) · [Watch the loop with no key](#watch-the-loop-with-no-key) · [Run it on your repo](#run-it-on-your-repo) · [Ask a question](#ask-a-question) · [Set up a folder of repos](#set-up-a-folder-of-repos) · [Read a run afterwards](#read-a-run-afterwards) · [Contract first, code second](#contract-first-code-second)
+**On this page:** [Install](#install) · [Watch the loop with no key](#watch-the-loop-with-no-key) · [Run it on your repo](#run-it-on-your-repo) · [Set up a folder of repos](#set-up-a-folder-of-repos) · [Read a run afterwards](#read-a-run-afterwards) · [Contract first, code second](#contract-first-code-second)
 
 ## Install
 
@@ -79,12 +79,11 @@ The failed attempt adds the design stage once, as the planner had left it out.
 `--stop-blocks` is a demo flag. In `sarathi run`, the Stop hook sends the worker
 back up to 3 times per attempt.
 
-For the other request shapes, run `python examples/business_demo.py` (offline,
+For a business request, run `python examples/business_demo.py` (offline,
 about a second). A business request, "Let returning customers get 10% off their
 cart", gets discovery, research, design and a scope reviewer; the contract is
 sent back once because it states no assumptions for what the request left open.
-Then a question, "Which code decides what a customer pays for their cart?", ends
-`answered` with the repo unchanged. Its `$0.020` stage costs are fake.
+Its `$0.020` stage costs are fake.
 
 ## Run it on your repo
 
@@ -129,8 +128,7 @@ is capped at $0.10, discovery at $0.50 (`--explore-budget`), research and design
 at $0.30 each (`--research-budget`, `--design-budget`), and each security round
 at $0.25 (`--security-budget`). These are caps, not measured costs.
 
-The exit code is 0 when the run is `done` or `answered` (a question), and 1
-otherwise. To throw a run away: `git checkout - && git branch -D sarathi/<run>`.
+The exit code is 0 when the run is `done`, and 1 when it fails or stops. To throw a run away: `git checkout - && git branch -D sarathi/<run>`.
 
 To start from a ticket instead, pass it with `--issue`:
 
@@ -143,21 +141,6 @@ sarathi run --issue SHOP-123                    # Jira: set JIRA_BASE_URL, JIRA_
 No tracker handy? `sarathi discover --issue examples/issues/robot-shop-pay-to-checkout.json`
 shows the JSON format an exported issue uses. Ticket input has tests with
 scripted models only so far.
-
-## Ask a question
-
-Not every request is a code change. Ask a question the same way:
-
-```bash
-sarathi run "Which services call payment's /pay route?"
-```
-
-The planner runs discovery and research, prints `answer:` with what it found,
-and the run ends `answered`: no contract, no approval, no branch and no change.
-Under `--loop auto` the model decides whether a request is a question;
-`--loop rules` goes by its wording. A question that gets no answer, or one asked
-with `--research off`, ends `failed`. `sarathi contract` with a question prints
-the answer instead of a contract.
 
 ## Set up a folder of repos
 
