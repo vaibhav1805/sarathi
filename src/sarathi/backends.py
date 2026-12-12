@@ -44,6 +44,10 @@ class Backend(Protocol):
     def refine_check(
         self, check: Criterion, failure: str, change: str, repo: Path, contract: GoalContract
     ) -> tuple[dict[str, Any], float]: ...
+    def gather_mcp_context(
+        self, ask: str, servers: list[Any], repo: Path, calls: list[dict[str, Any]], max_items: int = 8
+    ) -> tuple[list[Any], float, str]: ...
+    def rate_context(self, ticket_text: str, listing: str, lens: str, question: str) -> tuple[list[Any], float]: ...
 
 
 DERIVE_SYSTEM = """You are the commander of a coding agent. A developer gave a short, possibly vague request.
@@ -264,6 +268,52 @@ class ClaudeBackend:
         res, cost, _ = self._run(prompt, opts)
         return dict(res["structured"] or {"verdict": "unsure", "reason": res["error"] or "no answer"}), cost
 
+    def gather_mcp_context(
+        self, ask: str, servers: list[Any], repo: Path, calls: list[dict[str, Any]], max_items: int = 8
+    ) -> tuple[list[Any], float, str]:
+        """A tool-less agent that may call only read-only tools of the given MCP servers."""
+        from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
+
+        from .mcpctx import MCP_SCHEMA, MCP_SYSTEM, make_mcp_guard
+
+        opts = ClaudeAgentOptions(
+            cwd=str(repo),
+            model=self.model,
+            cli_path=self.cli_path,
+            system_prompt=MCP_SYSTEM.format(max_items=max_items),
+            tools=[],  # no file, shell or web tools at all
+            mcp_servers={s.name: s.config for s in servers},
+            strict_mcp_config=True,  # only these servers, not whatever else is configured
+            allowed_tools=[f"mcp__{s.name}" for s in servers],
+            setting_sources=[],
+            max_turns=20,
+            output_format={"type": "json_schema", "schema": MCP_SCHEMA},
+            hooks={"PreToolUse": [HookMatcher(matcher=".*", hooks=[make_mcp_guard(calls)])]},
+        )
+        res, cost, _ = self._run(ask, opts)
+        s = res["structured"] if isinstance(res["structured"], dict) else {}
+        return list(s.get("items") or []), cost, res["error"] or ("" if s else "no structured output")
+
+    def rate_context(self, ticket_text: str, listing: str, lens: str, question: str) -> tuple[list[Any], float]:
+        from claude_agent_sdk import ClaudeAgentOptions
+
+        from .relevance import RELEVANCE_SCHEMA, RELEVANCE_SYSTEM
+
+        opts = ClaudeAgentOptions(
+            model=self.model,
+            cli_path=self.cli_path,
+            system_prompt=RELEVANCE_SYSTEM.format(question=question),
+            tools=[],
+            strict_mcp_config=True,
+            setting_sources=[],
+            max_turns=4,
+            output_format={"type": "json_schema", "schema": RELEVANCE_SCHEMA},
+        )
+        res, cost, _ = self._run(f"{ticket_text}\n\nItems to score:\n{listing}", opts)
+        if res["error"] or not isinstance(res["structured"], dict):
+            raise RuntimeError(res["error"] or "no structured output")
+        return list(res["structured"].get("scores") or []), cost
+
 
 # --------------------------------------------------------------------------- fake
 
@@ -290,6 +340,10 @@ class FakeBackend:
     review_verdict: bool = True
     refine_answer: dict[str, Any] | None = None
     refine_asked: list[dict[str, str]] = field(default_factory=list)
+    mcp_items: list[dict[str, str]] = field(default_factory=list)  # what the MCP agent "finds"
+    mcp_tool_calls: list[str] = field(default_factory=list)  # tools the fake MCP agent tries, run through the guard
+    ratings: dict[str, dict[str, float]] = field(default_factory=dict)  # lens -> item ref -> score (default 7)
+    rating_fails: bool = False
     calls: list[str] = field(default_factory=list)
     _turn: int = 0
 
@@ -330,3 +384,29 @@ class FakeBackend:
         self.refine_asked.append({"check": check.id, "failure": failure, "change": change})
         answer = self.refine_answer or {"verdict": "unsure", "reason": "fake reviewer has no answer"}
         return dict(answer), self.cost_per_call
+
+    def gather_mcp_context(
+        self, ask: str, servers: list[Any], repo: Path, calls: list[dict[str, Any]], max_items: int = 8
+    ) -> tuple[list[Any], float, str]:
+        import anyio
+
+        from .mcpctx import make_mcp_guard
+
+        self.calls.append("mcp")
+        guard = make_mcp_guard(calls)
+        for tool in self.mcp_tool_calls:
+            anyio.run(guard, {"tool_name": tool, "tool_input": {"query": "fake"}}, None, None)
+        return [dict(i) for i in self.mcp_items], self.cost_per_call, ""
+
+    def rate_context(self, ticket_text: str, listing: str, lens: str, question: str) -> tuple[list[Any], float]:
+        import re
+
+        self.calls.append(f"rate:{lens}")
+        if self.rating_fails:
+            raise RuntimeError("fake reviewer failed")
+        table = self.ratings.get(lens, {})
+        out = []
+        for m in re.finditer(r"^\[(i\d+)\] \S+ (.+?): ", listing, re.M):
+            ref = m.group(2)
+            out.append({"id": m.group(1), "score": table.get(ref, 7.0), "reason": f"fake {lens} reviewer"})
+        return out, self.cost_per_call

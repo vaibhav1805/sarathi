@@ -263,6 +263,11 @@ def _node_note(n: Node) -> str:
         if d.get("added"):
             note += f"\n+{len(d['added'])} check{'s' if len(d['added']) != 1 else ''}"
         return note
+    if n.kind == "mcp" and "servers" in d:
+        note = f"\n{len(d.get('items', []))} items from {len(d['servers'])} servers"
+        return note + (f"\n{d['denied_calls']} write calls refused" if d.get("denied_calls") else "")
+    if n.kind == "relevance" and "kept" in d:
+        return f"\nkept {d['kept']}, dropped {len(d.get('dropped', []))}"
     if n.kind == "implement" and d.get("stop_blocks"):
         return f"\nsent back {d['stop_blocks']}x at stop"
     return ""

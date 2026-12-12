@@ -307,7 +307,16 @@ def main() -> int:
         steps = [step_rename_route, step_update_callers]
         if size != "off":
             steps = [step_rename_route, step_update_callers_and_relabel, step_restore_label]
-        backend = FakeBackend(contract=NARROW, revisions=[WIDE], steps=steps, cost_per_call=0.02)
+        # The fake relevance reviewers call two word-match hits unrelated: the Instana agent script
+        # ("endpoint") and the CI workflow ("checkout" as in actions/checkout). A real run asks a model.
+        noise = {"Swarm/instana-agent.sh": 1, ".github/workflows/push.yml": 0}
+        backend = FakeBackend(
+            contract=NARROW,
+            revisions=[WIDE],
+            steps=steps,
+            cost_per_call=0.02,
+            ratings={"change": noise, "risk": noise},
+        )
         council = None if size == "off" else Council(FakeCouncil(COUNCIL_SCRIPT, cost_per_call=0.02), size=size)
     store = Store(repo.parent / "sarathi.db")  # outside the repo, so repo-wide checks never search it
     cfg = RunConfig(budget_usd=args.budget, crossdep_db=str(db), deliver=not args.contract_only)
@@ -318,6 +327,9 @@ def main() -> int:
     if out.discovery is not None:
         print("\n--- what Sarathi found for the ticket ---")
         print(out.discovery.render())
+        for d in out.discovery.dropped:
+            why = "; ".join(f"{lens} {r['score']:g}: {r['reason']}" for lens, r in d["reviews"].items())
+            print(f"dropped {d['ref']} ({why})")
     sys.stdout.flush()
     if args.out:
         write_outputs(Path(args.out), out, store, graph, repo, crossdep, db)

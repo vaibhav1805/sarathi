@@ -40,6 +40,23 @@ spread over several services when the ticket names none. The contract must state
 assumptions about those points; a contract that states none goes back to the
 model once. You read those assumptions when you approve the contract.
 
+Next, Sarathi asks the MCP servers you already set up for Claude Code (the
+repo's `.mcp.json`, and your user and local servers in `~/.claude.json`) for
+what the repo can't tell it: related tickets, design pages, incidents, owners.
+A separate agent with no file, shell or web tools does the asking, and a hook
+lets it call only tools whose names read as lookups (`get`, `list`, `search`,
+`read`, ...). Anything that sounds like a write (`create`, `update`, `comment`,
+`transition`, ...) is refused before it runs, and every call, allowed or not, is
+recorded. Sarathi never installs, adds or signs in to a server. `--no-mcp` skips
+this step.
+
+Then two reviewers with no tools score every item from 0 to 10, one asking
+whether a developer would have to read or edit it, the other whether it could
+break because of the change. An item is dropped only when both score it below 4.
+Services and anything the ticket names are always kept, and if a reviewer fails
+to answer, nothing is dropped. The dropped items stay in the plan graph with
+each reviewer's score and reason. `--no-relevance` keeps everything.
+
 Discovery only reads. Files that look like secrets (`.env`, keys, credential
 files) are skipped, lines that look like credentials are masked, and the
 contract writer and reviewers are refused reads of those files. The ticket goes
@@ -164,7 +181,7 @@ worker. Both are checked after a model turn, so one turn can go slightly over.
 ## Plan graph
 
 Every step is a node in one SQLite file, with edges and a progress log:
-context, ticket and discover (for `--issue`), impact, contract, baseline, each implement and verify, each replan,
+context, ticket, discover, mcp and relevance (for `--issue`), impact, contract, baseline, each implement and verify, each replan,
 delivery. `sarathi show <run> --events` prints it; `--dot` draws it.
 
 <p align="center">

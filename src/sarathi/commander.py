@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import checklint, discover, impact, protect, refine
+from . import checklint, discover, impact, mcpctx, protect, refine, relevance
 from . import council as council_mod
 from .backends import Backend, Hooks
 from .context import gather
@@ -39,6 +39,11 @@ class RunConfig:
     impact_depth: int = 2  # how many hops of callers the contract must cover
     stop_on_repeat: bool = True  # stop when the same checks fail on two attempts in a row
     refine: bool = True  # before stopping, ask a separate reviewer whether those checks are wrong
+    mcp: bool = True  # with a ticket, ask the MCP servers already set up for context (read-only tools only)
+    mcp_home: str | None = None  # where ~/.claude.json lives (default $HOME)
+    mcp_configs: list[str] = field(default_factory=list)  # more MCP config files to read
+    relevance: bool = True  # with a ticket, reviewers drop discovered items the ticket does not need
+    relevance_threshold: float = 4.0  # dropped only when every reviewer scores an item below this (0-10)
 
 
 @dataclass
@@ -315,11 +320,48 @@ class Commander:
         self.store.set_node(n_t, "done", ticket.to_dict())
         n_d = self.store.add_node(run_id, "discover", "Find the code, docs and history the ticket touches", after=n_t)
         found = discover.discover(repo, ticket, graph)
-        ctx.discovery = found.render()
-        ctx.gaps = found.gaps
         self.store.set_node(n_d, "done", found.to_dict())
         self.echo(f"discovery: {len(found.items)} items for {', '.join(found.terms) or 'no terms'}")
+        if self.cfg.mcp:
+            n_d = self._mcp_context(run_id, n_d, repo, ticket, found)
+        if self.cfg.relevance and found.items:
+            n_d = self._relevance(run_id, n_d, ticket, found)
+        ctx.discovery = found.render()
+        ctx.gaps = found.gaps
         return n_d, found
+
+    def _mcp_context(self, run_id: str, after: str, repo: Path, ticket: Ticket, found: discover.Discovery) -> str:
+        """Ask the MCP servers already set up for context; only read-only tools, every call recorded."""
+        servers = mcpctx.find_servers(repo, self.cfg.mcp_home, self.cfg.mcp_configs)
+        if not servers:
+            return after
+        n = self.store.add_node(run_id, "mcp", "Ask connected tools for context", after=after)
+        res = mcpctx.McpResult(servers=servers)
+        try:
+            raw, res.cost_usd, res.error = self.backend.gather_mcp_context(
+                mcpctx.ask_for(ticket.as_prompt(""), found.render()), servers, repo, res.calls
+            )
+            res.items = mcpctx.clean_items(raw, servers, 8)
+        except Exception as e:  # a broken server must not stop the run
+            res.error = str(e)[:300]
+        self.store.add_cost(run_id, n, res.cost_usd)
+        for it in res.items:
+            found.items.append(
+                discover.Item("mcp", f"{it['server']}: {it['ref']}", f"{it['why']} (via {it['tool']})", 0.0, [it["summary"]])
+            )
+        self.store.set_node(n, "failed" if res.error and not res.items else "done", res.to_dict())
+        self.echo(f"mcp: {len(res.items)} items from {', '.join(s.name for s in servers)}")
+        return n
+
+    def _relevance(self, run_id: str, after: str, ticket: Ticket, found: discover.Discovery) -> str:
+        """Separate reviewers drop what the ticket does not need; the dropped items stay on the plan graph."""
+        n = self.store.add_node(run_id, "relevance", "Drop context the ticket does not need", after=after)
+        res = relevance.review(self.backend, ticket.as_prompt(""), found, self.cfg.relevance_threshold)
+        self.store.add_cost(run_id, n, res.cost_usd)
+        relevance.apply(found, res)
+        self.store.set_node(n, "done", res.to_dict())
+        self.echo(f"relevance: kept {len(res.kept)}, dropped {len(res.dropped)}")
+        return n
 
     def _done(self, out: Outcome, run_id: str, repo: Path, contract: GoalContract, report: Report, after: str) -> Outcome:
         out.report = report

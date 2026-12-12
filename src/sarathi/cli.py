@@ -84,6 +84,11 @@ def _ticket(args: argparse.Namespace):
         raise SystemExit(f"sarathi: could not read {args.issue}: {exc}") from None
 
 
+def _context_cfg(args: argparse.Namespace) -> dict:
+    """Ticket context switches shared by run and contract."""
+    return {"mcp": not args.no_mcp, "mcp_configs": args.mcp_config or [], "relevance": not args.no_relevance}
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     if args.job:
         return _run_job(args)
@@ -101,6 +106,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         impact_depth=args.impact_depth,
         stop_on_repeat=not args.no_stop_on_repeat,
         refine=not args.no_refine,
+        **_context_cfg(args),
     )
     backend = _backend(args)
     cmd = Commander(
@@ -194,7 +200,9 @@ def cmd_contract(args: argparse.Namespace) -> int:
     ticket = _ticket(args)
     _workspace_crossdep(args)
     store = Store(args.db)
-    cfg = RunConfig(budget_usd=None, deliver=False, crossdep_db=args.crossdep_db, impact_depth=args.impact_depth)
+    cfg = RunConfig(
+        budget_usd=None, deliver=False, crossdep_db=args.crossdep_db, impact_depth=args.impact_depth, **_context_cfg(args)
+    )
     backend = _backend(args)
     out = Commander(backend, store, cfg, approve=lambda c: False, council=_council(args, backend)).run(
         args.prompt or "", args.repo, ticket=ticket
@@ -214,20 +222,25 @@ def cmd_discover(args: argparse.Namespace) -> int:
     """Read a ticket and show the context Sarathi would hand the model. No model is called."""
     from .discover import discover
     from .impact import graph_for
+    from .mcpctx import find_servers
 
     ticket = _ticket(args)
     _workspace_crossdep(args)
     ctx = gather(args.repo, crossdep_db=args.crossdep_db)
     graph = graph_for(Path(args.repo).resolve(), ctx.crossdep_db, ctx.crossdep_bin)
     found = discover(args.repo, ticket, graph)
+    servers = [s.describe() for s in find_servers(args.repo)]
     if args.json:
-        print(json.dumps({"ticket": ticket.to_dict(), "discovery": found.to_dict()}, indent=2))
+        print(json.dumps({"ticket": ticket.to_dict(), "discovery": found.to_dict(), "mcp_servers": servers}, indent=2))
         return 0
     print(f"{ticket.key}: {ticket.title}" + (f"\n{ticket.url}" if ticket.url else ""))
     print()
     print(found.render())
     if found.skipped_secret:
         print(f"\n({found.skipped_secret} files that look like secrets were skipped)")
+    if servers:
+        names = ", ".join(f"{s['name']} ({s['source']})" for s in servers)
+        print(f"\nA run would also ask these MCP servers, read-only, and then drop unrelated items: {names}")
     return 0
 
 
@@ -404,6 +417,17 @@ def main(argv: list[str] | None = None) -> int:
             "--no-refresh", action="store_true", help="don't rescan the workspace's crossdep database when the code moved"
         )
 
+    def ticket_flags(sp: argparse.ArgumentParser) -> None:
+        sp.add_argument(
+            "--no-mcp", action="store_true", help="with --issue, do not ask the MCP servers already set up for context"
+        )
+        sp.add_argument(
+            "--mcp-config", action="append", help="another MCP config file to read (JSON with mcpServers); repeatable"
+        )
+        sp.add_argument(
+            "--no-relevance", action="store_true", help="with --issue, keep everything discovery found (no relevance review)"
+        )
+
     issue_help = (
         "work on a ticket: a GitHub issue URL or owner/repo#N, a Jira key (needs JIRA_BASE_URL, JIRA_EMAIL, "
         "JIRA_API_TOKEN), or a saved issue JSON file. The request text, if given, adds instructions."
@@ -412,6 +436,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("prompt", nargs="?", default="")
     r.add_argument("--issue", help=issue_help)
     common(r)
+    ticket_flags(r)
     r.add_argument("--budget", type=float, default=5.0, help="cost cap for the whole run in USD (default 5)")
     r.add_argument("--max-attempts", type=int, default=3)
     r.add_argument(
@@ -436,6 +461,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("prompt", nargs="?", default="")
     c.add_argument("--issue", help=issue_help)
     common(c)
+    ticket_flags(c)
     c.add_argument("--out", help="write the contract JSON here")
     c.set_defaults(func=cmd_contract)
 

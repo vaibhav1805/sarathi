@@ -137,6 +137,8 @@ Honest numbers, including the run that failed. Full write-up: [evidence](docs/ev
   credential files and masks credential-looking lines; the contract writer and
   reviewers are refused reads of those files. Ticket text is passed as quoted
   data, never as instructions.
+- **MCP servers are only read.** Sarathi uses the servers you already set up,
+  never adds or signs in to one, and its MCP agent may call only lookup tools.
 - **Never merges.** The furthest it goes is a draft PR with `--pr`.
 
 More in [SECURITY.md](SECURITY.md) and the [FAQ](docs/faq.md).

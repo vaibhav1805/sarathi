@@ -47,3 +47,9 @@ def minishop_graph():
             "loadgen->web": [Evidence("docker-compose.yaml", 20, "http address in HOST", "crossdep:compose")],
         },
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_personal_mcp_config(tmp_path_factory, monkeypatch):
+    """Runs must not pick up the MCP servers of whoever runs the tests."""
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
