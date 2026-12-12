@@ -49,8 +49,8 @@ STAGES: dict[str, str] = {
     "plan_council": "Reviewers check the contract before code changes",
     "work": "Worker implements against the contract",
     "verify": "Sarathi runs every check itself",
-    "security": "A security reviewer checks the finished change",
     "change_council": "Reviewers check the finished change",
+    "security": "A security reviewer checks the finished change",
 }
 ORDER = tuple(STAGES)
 FLOOR = ("contract", "work", "verify", "security")  # for a code change

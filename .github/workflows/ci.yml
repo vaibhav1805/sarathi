@@ -51,7 +51,7 @@ jobs:
       - name: Install
         run: |
           pip install -e .
-          go install github.com/vaibhav1805/crossdep/cmd/crossdep@v0.2.1
+          go install github.com/vaibhav1805/crossdep/cmd/crossdep@v0.2.3
       - name: robot-shop demo (mocked model)
         run: python -u examples/robot_shop_demo.py --crossdep "$(go env GOPATH)/bin/crossdep"
       - name: robot-shop demo from a vague ticket (mocked model)

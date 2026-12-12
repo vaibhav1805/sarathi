@@ -32,7 +32,7 @@ def plan_for(prompt, modes=None, size="auto", **kw):
 def test_a_named_rename_with_callers_gets_the_smallest_loop():
     plan, warns = plan_for("rename payment /pay to /checkout", services=["payment"], callers=2)
     assert plan.kind == "change" and not warns
-    assert plan.names() == ["contract", "plan_council", "work", "verify", "security", "change_council"]
+    assert plan.names() == ["contract", "plan_council", "work", "verify", "change_council", "security"]
     assert plan.plan_seats == ["impact", "security"]  # payment code gets a security seat
     assert plan.change_seats == ["impact"]
     skipped = {c.stage: c.reason for c in plan.skipped}
@@ -281,6 +281,21 @@ def test_security_stops_the_run_after_its_rounds(repo, tmp_path):
     )
     assert out.status == "stuck" and any("after 1 round" in w for w in out.warnings)
     assert "eval on input" in out.report.summary()
+
+
+def test_security_rounds_hold_with_the_default_stuck_stop(repo, tmp_path):
+    """The same security finding twice is not a broken check: the default stuck stop leaves it to the rounds."""
+    high = {
+        "verdict": "object",
+        "reason": "r",
+        "add_checks": [],
+        "findings": [{"severity": "blocker", "level": "critical", "issue": "eval on input", "evidence": "app.py:2"}],
+    }
+    fb = FakeBackend(CONTRACT, steps=[rename_with_eval] * 5)
+    out, *_ = _run(repo, tmp_path, "rename old_name to new_name", fb, {"change:security": [high]}, max_attempts=5, design="off")
+    assert out.status == "stuck" and any("after 2 round" in w for w in out.warnings)
+    assert not any("same checks failed on two attempts" in w for w in out.warnings)
+    assert out.attempts == 3
 
 
 def test_security_off_is_the_persons_choice(repo, tmp_path):

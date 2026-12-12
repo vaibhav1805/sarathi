@@ -45,7 +45,7 @@ jobs:
           DEMO: ${{ inputs.demo }}
         run: |
           pip install -e .
-          case "$DEMO" in robot-shop*) go install github.com/vaibhav1805/crossdep/cmd/crossdep@v0.2.1 ;; esac
+          case "$DEMO" in robot-shop*) go install github.com/vaibhav1805/crossdep/cmd/crossdep@v0.2.3 ;; esac
       - name: Check inputs and secrets
         env:
           BUDGET: ${{ inputs.budget }}
