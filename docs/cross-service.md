@@ -40,17 +40,24 @@ Without crossdep, Sarathi still works; it just has no callers to check.
    changed files to services; a changed service that has direct callers, and
    that the contract neither declares nor protects as a caller, fails the run.
 
-**Same service name in two repos.** crossdep 0.2.2 keeps one node per service
-name, so when two scanned repos both deploy a `user` service, the second repo's
-manifests attach their edges to the first repo's `user`
-([crossdep#2](https://github.com/vaibhav1805/crossdep/issues/2)). Until a fixed
-crossdep is pinned, Sarathi guards against it: a repo whose files list a
-service's own dependencies, other than the service's home repo, is taken to
-deploy a service of that name. A caller whose evidence comes only from such a
-repo is set aside as unverified. The contract model sees it listed apart, it
-needs no check, and it does not count in the scope check. Real callers from
-other repos (a mobile app calling `payment`) are kept. `sarathi init` warns
-when it finds such names, and the model is told which repos share them.
+**Same service name in two repos.** crossdep 0.2.3 and later keep them apart.
+When two scanned repos both deploy a `user` service, the graph holds
+`robot-shop/user` and `sock-shop/user`; a name only one repo uses stays plain
+(`web`). Sarathi works with those ids directly. A request or ticket that says
+only `user` means the `user` in the repo you run Sarathi in, or every repo's
+`user` when yours has none. The contract must name services by their graph id,
+and `sarathi init` lists the names it found split this way.
+
+With crossdep 0.2.2 or earlier (`--crossdep-version` or your own binary), the
+graph keeps one node per name, so the second repo's manifests attach their edges
+to the first repo's `user`
+([crossdep#2](https://github.com/vaibhav1805/crossdep/issues/2)). Sarathi still
+guards against that there: a repo whose files list a service's own
+dependencies, other than the service's home repo, is taken to deploy a service
+of that name. A caller whose evidence comes only from such a repo is set aside
+as unverified. The contract model sees it listed apart, it needs no check, and
+it does not count in the scope check. Real callers from other repos (a mobile
+app calling `payment`) are kept. `sarathi init` warns when it finds such names.
 
 ## Walkthrough: robot-shop
 
