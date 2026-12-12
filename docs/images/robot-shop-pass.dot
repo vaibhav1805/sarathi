@@ -1,0 +1,15 @@
+digraph plan {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=12, labelloc=t, bgcolor="white", pad=0.4, nodesep=0.3, ranksep=0.35,
+         label="The real robot-shop run that passed (model-written contract)\ndone on attempt 1 · $0.16 of work, $0.34 for the contract, $0.50 in all"];
+  node  [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", color="#137333", fillcolor="#e6f4ea", margin="0.16,0.06"];
+  edge  [color="#5f6368", arrowsize=0.7];
+  ctx  [label="context\nrepo context gathered"];
+  imp  [label="impact\ncallers of payment: web, load, load-gen"];
+  back [label="contract, first draft\nno check for web or load-gen: sent back", color="#b06000", fillcolor="#fef7e0"];
+  con  [label="contract, second draft\n12 checks · all 3 callers covered · lint clean"];
+  base [label="baseline · 6/12\nfails before work, as it should"];
+  i1 [label="implement #1\nworker edits payment, web, load-gen\nand adds a route test"];
+  v1 [label="verify #1 · 12/12\nevery check passes"];
+  del [label="deliver\ncommitted on a sarathi/<run> branch"];
+  ctx->imp->back->con->base->i1->v1->del;
+}

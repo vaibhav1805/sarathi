@@ -113,13 +113,13 @@ Details for each part: [concepts](docs/concepts.md).
 
 ## What real runs show
 
-Honest numbers, including the run that failed. Full write-up: [evidence](docs/evidence.md).
+Honest numbers, including the runs that failed. Full write-up: [evidence](docs/evidence.md).
 
 | Run | Model | Result | Cost |
 | --- | --- | --- | --- |
 | `textkit` accent bug | Real model, through a gateway | Model-written contract with 5 blocking checks. Passed on the first attempt. | $0.27 |
 | robot-shop: rename payment's `/pay/<id>` to `/checkout/<id>` | Scripted | A payment-only contract is sent back; the worker is sent back until web and the load generator are updated. Runs in CI. | none |
-| Same robot-shop task | Real model | The contract ($0.19) checked all 3 callers crossdep found. The run **failed**: one check's regex could never match, though the edit was right. Check lint and the stuck stop were built because of it. Not yet rerun. | $1.03 in total |
+| Same robot-shop task | Real model | **Passed on the first attempt** on the fourth run: the contract checked all 3 callers crossdep found, and the worker passed all 12 checks. The three runs before it failed on Sarathi's own mistakes, and check lint, the stuck stop and check refinement came out of them. | $0.50 for the run that passed; $2.15 over all 4 |
 
 ## Safety in one screen
 
@@ -170,7 +170,7 @@ offer claude.ai sign-in. All options: [model access](docs/model-access.md).
 
 ## Status
 
-v0.2, pre-alpha. CI runs about 95 tests and two scripted demos on Python
+v0.2, pre-alpha. CI runs about 110 tests and two scripted demos on Python
 3.10 to 3.13. Not yet on PyPI (the name will be `sarathi-agent`); install from
 source. Expect breaking changes.
 

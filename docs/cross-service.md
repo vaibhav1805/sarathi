@@ -61,14 +61,17 @@ crossdep shows that `web` calls payment through its nginx `/api/payment/` route,
 and that two load generators (`load` and `load-gen`) call `web`. A payment-only
 contract would accept an attempt that leaves all three posting to the old route.
 
-With a real model, the contract (cost $0.19) checked every caller:
+In the real-model run that passed, the model's first draft left out web and
+load-gen, so Sarathi sent it back. The second draft checked every caller:
 
 <p align="center">
-  <img src="images/robot-shop-callers.svg" alt="robot-shop: payment is being changed. web calls it at one hop through the nginx /api/payment/ route; load and load-gen call it at two hops via web. The model wrote one check per caller: web-caller-updated, load-k8s-caller-ok and loadgen-caller-updated. A note says a caller with no check and no waiver sends the contract back to the model once, and if still missing the run stops before any code is written." width="900">
+  <img src="images/robot-shop-callers.svg" alt="robot-shop: payment is being changed. web calls it at one hop through the nginx /api/payment/ route; load and load-gen call it at two hops via web. The model wrote checks for every caller: web-calls-checkout and web-nginx-proxy-intact for web, load-k8s-intact for load, and loadgen-calls-checkout and loadgen-compose-intact for load-gen. A note says a caller with no check and no waiver sends the contract back to the model once, and if still missing the run stops before any code is written." width="900">
 </p>
 
 The model also wrote its own test for the new route, because robot-shop has
-none. What happened next is in [evidence](evidence.md#robot-shop-with-a-real-model).
+none. The worker passed all 12 checks on its first attempt; the full story,
+including the three runs that failed first, is in
+[evidence](evidence.md#robot-shop-with-a-real-model).
 
 Try the scripted version (free, needs `crossdep` on `PATH` and network access
 to fetch robot-shop at a pinned commit):

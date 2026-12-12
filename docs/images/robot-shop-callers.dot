@@ -1,6 +1,6 @@
 digraph callers {
   graph [rankdir=LR, fontname="Helvetica", fontsize=12, labelloc=t, bgcolor="white", pad=0.4, nodesep=0.45, ranksep=1.1,
-         label="robot-shop, \"rename payment's /pay/<id> route to /checkout/<id>\"\nWhat crossdep found, and the check the model wrote for each caller (real run)"];
+         label="robot-shop, \"rename payment's /pay/<id> route to /checkout/<id>\"\nWhat crossdep found, and the checks the model wrote for each caller (the real run that passed)"];
   node  [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", color="#3367d6", fillcolor="#e8f0fe", margin="0.16,0.08"];
   edge  [fontname="Helvetica", fontsize=9, color="#5f6368", fontcolor="#5f6368", arrowsize=0.7];
 
@@ -9,9 +9,9 @@ digraph callers {
   load    [label="load\n2 hops, via web\n(Kubernetes deployment)"];
   loadgen [label="load-gen\n2 hops, via web\n(the load generator script)"];
 
-  web -> payment     [label="  checked: web-caller-updated", color="#137333", fontcolor="#137333", penwidth=1.6];
-  load -> payment    [label="  checked: load-k8s-caller-ok", color="#137333", fontcolor="#137333", penwidth=1.6];
-  loadgen -> payment [label="  checked: loadgen-caller-updated", color="#137333", fontcolor="#137333", penwidth=1.6];
+  web -> payment     [label="  checked: web-calls-checkout,\n  web-nginx-proxy-intact", color="#137333", fontcolor="#137333", penwidth=1.6];
+  load -> payment    [label="  checked: load-k8s-intact", color="#137333", fontcolor="#137333", penwidth=1.6];
+  loadgen -> payment [label="  checked: loadgen-calls-checkout,\n  loadgen-compose-intact", color="#137333", fontcolor="#137333", penwidth=1.6];
 
   gap [shape=note, style=filled, color="#c5221f", fillcolor="#fce8e6",
        label="A caller with no check and no waiver?\nThe contract goes back to the model once.\nStill missing: the run stops before any code is written."];
