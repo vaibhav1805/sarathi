@@ -30,11 +30,13 @@ deliver.
 | `--claude-cli` | `$SARATHI_CLAUDE_CLI` or the SDK's bundled CLI | Path to a `claude` binary to use |
 | `--crossdep-db` | `$CROSSDEP_DB`, or `crossdep.db` in the repo | crossdep database for caller checks |
 | `--impact-depth` | `2` | How many hops of callers to include |
+| `--council` | `auto` | Review council at the plan and change gates: `auto` sizes it by risk (1 to 3 reviewers), `1`/`2`/`3` fixes the size, `off` skips it. See [review council](../council.md) |
+| `--council-model` | `$SARATHI_COUNCIL_MODEL`, else `--model` | Model for the reviewers |
 
 Not flags: the Stop hook sends the worker back up to 3 times per attempt.
 
 Exit code: 0 when the run is `done`; 1 when it is `failed`, `stuck`,
-`over_budget` or `cancelled`.
+`council_blocked`, `over_budget` or `cancelled`.
 
 ## `sarathi contract "<prompt>"` or `sarathi contract --issue <ticket>`
 
@@ -84,6 +86,7 @@ With no run id, list runs. With one, print its plan graph.
 | `SARATHI_HOME` | Folder for the state database |
 | `SARATHI_MODEL` | Default model id |
 | `SARATHI_CLAUDE_CLI` | Default `claude` binary |
+| `SARATHI_COUNCIL_MODEL` | Default model for the review council |
 | `CROSSDEP_DB` | Default crossdep database |
 | `GITHUB_TOKEN` or `GH_TOKEN` | Reads private GitHub issues over the REST API when `gh` is not installed and signed in |
 | `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` | Read a Jira issue by key (Jira Cloud REST v3, https only). Without them, save the issue as JSON and pass the file |

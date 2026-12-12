@@ -3,6 +3,8 @@
     python examples/robot_shop_demo.py                  # offline: scripted model, no cost
     python examples/robot_shop_demo.py --real           # real Claude Code; needs model access
     python examples/robot_shop_demo.py --real --contract-only   # real model writes the contract, no code changes
+    python examples/robot_shop_demo.py --no-council     # offline, without the review council
+    python examples/robot_shop_demo.py --real --council auto    # real run with the review council
 
     # The same run in two steps, so a person can read the contract before any code changes:
     python examples/robot_shop_demo.py --real --contract-only --out step1
@@ -40,6 +42,7 @@ from pathlib import Path
 from sarathi import impact
 from sarathi.backends import ClaudeBackend, FakeBackend
 from sarathi.commander import Commander, RunConfig
+from sarathi.council import ClaudeCouncil, Council, FakeCouncil
 from sarathi.impact import CrossdepGraph
 from sarathi.store import Store
 from sarathi.ticket import read as read_ticket
@@ -130,6 +133,82 @@ def step_update_callers(repo: Path, _: int) -> None:
         p.write_text(p.read_text().replace("/api/payment/pay/", "/api/payment/checkout/"))
 
 
+# --- review council (offline script) -----------------------------------------------------------
+# What the reviewers say in the offline demo. The findings are true of robot-shop at PINNED; the real
+# council (--real --council auto) reads the repo and writes its own.
+
+# route-renamed matches the decorator text. It also passes if /checkout/<id> ends up on another
+# function, or if the handler is cut down: nothing proves the order flow still sits behind the route.
+HANDLER_CHECK = {
+    "id": "checkout-route-on-order-handler",
+    "description": "POST /checkout/<id> is served by the order handler (the function that calls queueOrder)",
+    "kind": "command",
+    "run": 'python -c "import ast, sys\n'
+    "t = ast.parse(open('payment/payment.py').read())\n"
+    "def route(d):\n"
+    "    return isinstance(d, ast.Call) and getattr(d.func, 'attr', '') == 'route' and bool(d.args)"
+    " and getattr(d.args[0], 'value', None) == '/checkout/<id>'"
+    " and any(k.arg == 'methods' and 'POST' in ast.literal_eval(k.value) for k in d.keywords)\n"
+    "fs = [f for f in ast.walk(t) if isinstance(f, ast.FunctionDef) and any(route(d) for d in f.decorator_list)]\n"
+    "calls = {getattr(c.func, 'id', getattr(c.func, 'attr', '')) for f in fs for c in ast.walk(f) if isinstance(c, ast.Call)}\n"
+    "sys.exit(0 if len(fs) == 1 and 'queueOrder' in calls else 1)\"",
+    "blocking": True,
+}
+APPROVE = {"verdict": "approve", "findings": [], "add_checks": []}
+COUNCIL_SCRIPT = {
+    "plan:scope": [{**APPROVE, "reason": "The checks prove the rename and that each caller moves with it; nothing extra."}],
+    "plan:tests": [
+        {
+            **APPROVE,
+            "reason": "route-renamed only matches decorator text, so a route on the wrong function would pass it."
+            " Adding a check that the order handler serves the new route.",
+            "findings": [{"severity": "note", "issue": "route-renamed is text-only", "evidence": "route-renamed"}],
+            "add_checks": [HANDLER_CHECK],
+        }
+    ],
+    "plan:impact": [
+        {
+            **APPROVE,
+            "reason": "No caller outside the contract: K8s/Istio/canary.yaml routes payment by host, not path,"
+            " and the helm and DCOS manifests name no route.",
+            "findings": [{"severity": "note", "issue": "Istio canary routes by host", "evidence": "K8s/Istio/canary.yaml:9"}],
+        }
+    ],
+    "change:scope": [
+        {
+            "verdict": "object",
+            "reason": "The change edits user-facing text nobody asked for.",
+            "findings": [
+                {
+                    "severity": "blocker",
+                    "issue": "the payment button label changed from 'Pay Now' to 'Checkout'; the request renames an API"
+                    " route, not the UI",
+                    "evidence": "web/static/payment.html:31",
+                }
+            ],
+            "add_checks": [],
+        },
+        {**APPROVE, "reason": "Only the route and its two callers change."},
+    ],
+}
+
+
+def step_update_callers_and_relabel(repo: Path, turn: int) -> None:
+    """What agents sometimes do: update the callers, and 'tidy' the button text to match the new name."""
+    step_update_callers(repo, turn)
+    p = repo / "web" / "static" / "payment.html"
+    p.write_text(p.read_text().replace('ng-click="pay();">Pay Now<', 'ng-click="pay();">Checkout<'))
+
+
+def step_restore_label(repo: Path, _: int) -> None:
+    p = repo / "web" / "static" / "payment.html"
+    p.write_text(p.read_text().replace('ng-click="pay();">Checkout<', 'ng-click="pay();">Pay Now<'))
+
+
+def council_report(store: Store, run_id: str) -> list[dict]:
+    return [{"title": n.title, "attempt": n.attempt, **(n.detail or {})} for n in store.nodes(run_id) if n.kind == "council"]
+
+
 def sh(*args: str, cwd: Path | None = None) -> str:
     return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout
 
@@ -161,6 +240,7 @@ def write_outputs(d: Path, out, store: Store, graph: CrossdepGraph, repo: Path, 
         "branch": out.delivery.branch if out.delivery else None,
         "commit": out.delivery.commit if out.delivery else None,
         "checks": [r.__dict__ for r in out.report.results] if out.report else [],
+        "council": council_report(store, out.run_id),
     }
     (d / "result.json").write_text(json.dumps(result, indent=2))
     (d / "plan.dot").write_text(store.to_dot(out.run_id))
@@ -196,6 +276,13 @@ def main() -> int:
     ap.add_argument("--contract", default=None, help="use this contract JSON instead of deriving one")
     ap.add_argument("--out", default=None, help="write the contract, graphs and result to this directory")
     ap.add_argument("--issue", default=None, help="start from this ticket (issue JSON file, GitHub URL or Jira key)")
+    ap.add_argument(
+        "--council",
+        choices=["auto", "off", "1", "2", "3"],
+        default=None,
+        help="review council size (default: auto offline, off with --real so real runs only pay for it when asked)",
+    )
+    ap.add_argument("--no-council", action="store_true", help="same as --council off")
     args = ap.parse_args()
     ticket = read_ticket(args.issue) if args.issue else None
     if not args.crossdep:
@@ -212,17 +299,21 @@ def main() -> int:
     print("payment's callers per crossdep:", ", ".join(f"{n} ({d} hop)" for n, d, _ in graph.dependents("payment", 2)))
     print()
 
+    size = "off" if args.no_council else (args.council or ("off" if args.real else "auto"))
     if args.real:
         backend = ClaudeBackend(model=args.model)
+        council = None if size == "off" else Council(ClaudeCouncil(backend), size=size)
     else:
-        backend = FakeBackend(
-            contract=NARROW, revisions=[WIDE], steps=[step_rename_route, step_update_callers], cost_per_call=0.02
-        )
+        steps = [step_rename_route, step_update_callers]
+        if size != "off":
+            steps = [step_rename_route, step_update_callers_and_relabel, step_restore_label]
+        backend = FakeBackend(contract=NARROW, revisions=[WIDE], steps=steps, cost_per_call=0.02)
+        council = None if size == "off" else Council(FakeCouncil(COUNCIL_SCRIPT, cost_per_call=0.02), size=size)
     store = Store(repo.parent / "sarathi.db")  # outside the repo, so repo-wide checks never search it
     cfg = RunConfig(budget_usd=args.budget, crossdep_db=str(db), deliver=not args.contract_only)
     approve = (lambda c: False) if args.contract_only else None
     given = json.loads(Path(args.contract).read_text()) if args.contract else None
-    cmd = Commander(backend, store, cfg, approve=approve, echo=print, graph=graph)
+    cmd = Commander(backend, store, cfg, approve=approve, echo=print, graph=graph, council=council)
     out = cmd.run("" if ticket else PROMPT, repo, contract=given, ticket=ticket)
     if out.discovery is not None:
         print("\n--- what Sarathi found for the ticket ---")
@@ -240,6 +331,20 @@ def main() -> int:
     if stops and "sent back" in stops[0]["message"]:
         print("\nFirst attempt:", stops[0]["message"])
         print("A payment-only contract (route-renamed, payment-parses) passes that attempt, and it breaks checkout.")
+
+    gates = council_report(store, out.run_id)
+    if gates:
+        print("\nReview council:")
+        for g in gates:
+            seats = ", ".join(f"{x['lens']} {x['verdict']}" for x in g.get("seats", []))
+            added = ", ".join(c["id"] for c in g.get("added", []))
+            print(f"  {g['title']}: {seats}" + (f"; added {added}" if added else ""))
+            for x in g.get("seats", []):
+                if x["verdict"] == "object":
+                    print(
+                        f"    {x['lens']} objected: "
+                        + "; ".join(f["issue"] for f in x["findings"] if f.get("severity") == "blocker")
+                    )
 
     ok = out.status == "done" or (args.contract_only and out.status == "cancelled" and out.contract is not None)
     return 0 if ok else 1

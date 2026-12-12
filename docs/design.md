@@ -39,6 +39,7 @@ Sarathi takes those jobs so one prompt is enough.
 | Check lint | Finds checks that can never pass, such as a `$` mid-pattern in `grep -E`. Derived contracts go back once; saved ones are refused. | `checklint.py` |
 | Stuck stop | The same checks failing on two attempts in a row stops the run as `stuck`. `--no-stop-on-repeat` turns it off. | `commander.py` |
 | Check refinement | Before that stop, a separate read-only reviewer (never the worker) judges each failing check against the change. If it says the check is wrong it names paths to leave out; Sarathi then runs the same command on a copy of the repo without them. Used on its own only when every path is a file the run added and none is protected; a different check, or any other path, needs a yes. Every proposal is a `refine` node in the plan graph. `--no-refine` turns it off. | `refine.py` |
+| Review council | Independent read-only reviewers, one lens each (scope, tests, impact), sized by risk. At the plan gate they can add checks or object (the contract is derived again once, then the run stops as `council_blocked`); at the change gate objections become failing report lines and drive a re-plan. They can only make the contract stricter; deterministic checks still decide done. See [review council](council.md). | `council.py` |
 | Saved contracts | `sarathi contract --out` and `run --contract`: read and edit the contract before any code changes. | `cli.py` |
 | Ticket input | `--issue` reads a GitHub issue or Jira issue; discovery finds code, docs, Graphify nodes, commits and services with a reason for each, records them in the plan graph, and lists what the ticket leaves open. The contract must state assumptions for those. | `ticket.py`, `discover.py` |
 | Secret guard | Discovery skips secret-looking files and masks credential-looking lines; read-only agents are refused reads of those files. | `secretfiles.py`, `hooks.py` |
@@ -96,6 +97,7 @@ src/sarathi/
   contract.py   goal contract schema and validation
   checklint.py  finds checks that can never pass (misplaced regex anchors)
   refine.py     narrows a check that keeps failing while the work is right
+  council.py    review council: independent reviewers at the plan and change gates
   verifier.py   independent checks (commands, files, advisory reviews)
   policy.py     command deny list and protected-path matching
   hooks.py      Stop hook (verifier) and PreToolUse guard

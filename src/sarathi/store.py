@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY,
   prompt TEXT NOT NULL,
   repo TEXT NOT NULL,
-  status TEXT NOT NULL,            -- running | done | failed | over_budget | cancelled
+  status TEXT NOT NULL,            -- running | done | failed | stuck | council_blocked | over_budget | cancelled
   contract_json TEXT,
   budget_usd REAL,
   cost_usd REAL NOT NULL DEFAULT 0,
@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE TABLE IF NOT EXISTS nodes (
   id TEXT PRIMARY KEY,
   run_id TEXT NOT NULL REFERENCES runs(id),
-  kind TEXT NOT NULL,              -- context | contract | implement | verify | replan | refine | deliver
+  kind TEXT NOT NULL,              -- context | contract | council | implement | verify | replan | refine | deliver
   title TEXT NOT NULL,
   status TEXT NOT NULL,            -- pending | running | done | failed | skipped
   attempt INTEGER NOT NULL DEFAULT 0,
@@ -255,6 +255,14 @@ def _node_note(n: Node) -> str:
         for i in d["items"]:
             kinds[i["kind"]] = kinds.get(i["kind"], 0) + 1
         return "\n" + ", ".join(f"{v} {k}" for k, v in kinds.items()) if kinds else "\nnothing matched"
+    if n.kind == "council" and d.get("seats") is not None:  # review council (council.py)
+        seats = d["seats"]
+        note = f"\n{len(seats)} seat{'s' if len(seats) != 1 else ''}: " + ", ".join(s.get("lens", "?") for s in seats)
+        if d.get("objections"):
+            note += "\nobjects: " + ", ".join(d["objections"])
+        if d.get("added"):
+            note += f"\n+{len(d['added'])} check{'s' if len(d['added']) != 1 else ''}"
+        return note
     if n.kind == "implement" and d.get("stop_blocks"):
         return f"\nsent back {d['stop_blocks']}x at stop"
     return ""
