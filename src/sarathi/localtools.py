@@ -70,6 +70,14 @@ def _git_check(args: list[str]) -> str | None:
     return None
 
 
+def _gh_check(args: list[str]) -> str | None:
+    """`gh search` asks all of GitHub; keep it to a repo or owner, so the request's words are not sent as a
+    search of every public repo (and the answer is about this project, not lookalikes)."""
+    if args[0] == "search" and not any(a.split("=", 1)[0] in {"--repo", "-R", "--owner"} for a in args[1:]):
+        return "`gh search` must name --repo OWNER/REPO or --owner OWNER; a search of all of GitHub is not allowed"
+    return None
+
+
 def _aws_check(args: list[str]) -> str | None:
     if len(args) < 2:
         return "give a service and an operation, for example `ec2 describe-instances`"
@@ -168,10 +176,11 @@ CATALOG: dict[str, Rule] = {
             ("shortlog",),
             ("blame",),
             ("grep",),
+            ("version",),
         ],  # fmt: skip
         deny_flags={"-c", "-C", "--git-dir", "--work-tree", "--no-index"},
         check=_git_check,
-        what="git history and state of the repo: log, show, diff, blame, grep, branch, remote -v",
+        what="git history and state of the repo: log, show, diff, blame, grep, branch, remote -v, version",
     ),
     "gh": Rule(
         allow=[
@@ -190,7 +199,8 @@ CATALOG: dict[str, Rule] = {
             ("search", "code"),
         ],  # fmt: skip
         deny_flags={"--web", "-w", "--hostname", "--log", "--log-failed"},
-        what="GitHub through gh: issues, pull requests, workflow runs, code search",
+        check=_gh_check,
+        what="GitHub through gh: issues, pull requests, workflow runs, and search inside one repo or owner (--repo/--owner)",
     ),
     "aws": Rule(
         deny_flags={"--profile", "--endpoint-url", "--debug", "--no-verify-ssl"},
@@ -242,6 +252,8 @@ def check(tool: str, args: list[str], catalog: dict[str, Rule] | None = None) ->
     bad = _words(args) & rule.deny_words
     if bad:
         return f"`{sorted(bad)[0]}` is never read"
+    if args == ["--version"] and ("version",) in rule.allow:
+        return None  # `git --version` is `git version`
     if rule.allow and args[0].startswith("-"):
         return "put the subcommand first, flags after it"
     if rule.allow:

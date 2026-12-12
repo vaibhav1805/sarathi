@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import sys
+import threading
 from pathlib import Path
 
 from . import __version__
@@ -108,6 +110,7 @@ def _context_cfg(args: argparse.Namespace) -> dict:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
+    _exit_on_sigterm()
     if args.job:
         return _run_job(args)
     from .commander import Commander, RunConfig
@@ -212,15 +215,23 @@ def _run_job(args: argparse.Namespace) -> int:
         job.save()
         return 0 if out.status in ("done", "answered") else 1
     except BaseException as exc:  # record why, whatever it was, then re-raise
-        job.status, job.error = "failed", f"{type(exc).__name__}: {exc}"
+        killed = isinstance(exc, (KeyboardInterrupt, SystemExit))
+        job.status, job.error = ("stopped" if killed else "failed"), f"{type(exc).__name__}: {exc}"
         job.save()
         raise
+
+
+def _exit_on_sigterm() -> None:
+    """Turn SIGTERM into SystemExit, so a killed run unwinds and is marked stopped instead of running."""
+    if threading.current_thread() is threading.main_thread() and hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
 
 
 def cmd_contract(args: argparse.Namespace) -> int:
     """Derive the contract the same way `run` does (callers checked, auto checks added), then stop."""
     from .commander import Commander, RunConfig
 
+    _exit_on_sigterm()
     ticket = _ticket(args)
     _workspace_crossdep(args)
     store = Store(args.db)
@@ -228,7 +239,7 @@ def cmd_contract(args: argparse.Namespace) -> int:
         budget_usd=None, deliver=False, crossdep_db=args.crossdep_db, impact_depth=args.impact_depth, **_context_cfg(args)
     )
     backend = _backend(args)
-    out = Commander(backend, store, cfg, approve=lambda c: False, council=_council(args, backend)).run(
+    out = Commander(backend, store, cfg, council=_council(args, backend), stop_at_contract=True).run(
         args.prompt or "", args.repo, ticket=ticket
     )
     for w in out.warnings:
@@ -292,6 +303,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 def cmd_show(args: argparse.Namespace) -> int:
     store = Store(args.db)
+    for rid in store.reaped:
+        print(f"note: run {rid} still said running, but its process is gone; it is now marked stopped", file=sys.stderr)
     if not args.run_id:
         for r in store.runs():
             print(f"{r['id']}  {r['status']:<11} ${r['cost_usd']:.4f}  {r['prompt'][:70]}")

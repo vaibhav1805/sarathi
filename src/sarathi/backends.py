@@ -14,6 +14,7 @@ a key. `FakeBackend` replays scripted behaviour for tests and demos.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,6 +22,22 @@ from typing import Any, Protocol
 
 from .context import RepoContext
 from .contract import CONTRACT_SCHEMA, Criterion, GoalContract
+
+TOKEN_KEYS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+_INFLIGHT = threading.local()  # the model call in progress on this thread: tokens so far
+
+
+def inflight_usage() -> dict[str, Any] | None:
+    """Tokens the model call in progress on this thread has used so far, or None when no call is running.
+
+    The Agent SDK reports dollars only in the ResultMessage at the end of a call, so when a run is killed
+    mid-call these token counts are all that is known about that call's spend."""
+    usage = getattr(_INFLIGHT, "usage", None)
+    return dict(usage) if usage else None
+
+
+def clear_inflight() -> None:
+    _INFLIGHT.usage = None
 
 
 @dataclass
@@ -165,6 +182,8 @@ class ClaudeBackend:
         from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, query
 
         result: dict[str, Any] = {"structured": None, "cost": 0.0, "text": "", "error": None, "sid": None}
+        seen: dict[str, dict[str, Any]] = {}  # message id -> its usage (several blocks of one message repeat it)
+        _INFLIGHT.usage = {"model": None, **dict.fromkeys(TOKEN_KEYS, 0)}
 
         async def go() -> None:
             async for msg in query(prompt=prompt, options=options):
@@ -172,6 +191,12 @@ class ClaudeBackend:
                     for b in msg.content:
                         if isinstance(b, TextBlock):
                             result["text"] = b.text
+                    if isinstance(msg.usage, dict):
+                        seen[msg.message_id or str(len(seen))] = msg.usage
+                        _INFLIGHT.usage = {
+                            "model": msg.model,
+                            **{k: sum(int(u.get(k) or 0) for u in seen.values()) for k in TOKEN_KEYS},
+                        }
                 elif isinstance(msg, ResultMessage):
                     result["cost"] = msg.total_cost_usd or 0.0
                     result["structured"] = msg.structured_output
@@ -181,7 +206,12 @@ class ClaudeBackend:
                     if msg.result:
                         result["text"] = msg.result
 
-        anyio.run(go)
+        try:
+            anyio.run(go)
+        except Exception:  # an ordinary error: the caller reports it. A kill (KeyboardInterrupt,
+            _INFLIGHT.usage = None  # SystemExit) keeps the count so the run can record it.
+            raise
+        _INFLIGHT.usage = None  # finished: the ResultMessage gave the dollars
         return result, result["cost"], result["text"]
 
     def derive_contract(self, prompt: str, ctx: RepoContext, feedback: str = "") -> tuple[dict[str, Any], float]:
@@ -283,7 +313,7 @@ class ClaudeBackend:
         """The discovery agent: no built-in tools; Sarathi's own read-only tools plus read-only MCP lookups."""
         from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
 
-        from .explore import EXPLORE_SCHEMA, EXPLORE_SYSTEM, LOCAL_SERVER, make_guard, sdk_server
+        from .explore import ANSWER_TOOLS, EXPLORE_SCHEMA, EXPLORE_SYSTEM, LOCAL_SERVER, make_guard, sdk_server
 
         servers = {s.name: s.config for s in box.sources.servers}
         servers[LOCAL_SERVER] = sdk_server(box)
@@ -295,7 +325,7 @@ class ClaudeBackend:
             tools=[],  # no built-in file, shell or web tools at all
             mcp_servers=servers,
             strict_mcp_config=True,  # only these servers, not whatever else is configured
-            allowed_tools=[f"mcp__{name}" for name in servers],
+            allowed_tools=[*(f"mcp__{name}" for name in servers), *ANSWER_TOOLS],
             setting_sources=[],
             max_turns=max_turns,
             max_budget_usd=budget_usd,

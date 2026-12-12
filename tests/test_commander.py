@@ -90,6 +90,14 @@ def test_rejected_contract_cancels(sample_repo, tmp_path):
     assert out.status == "cancelled" and fb.calls == ["derive"]
 
 
+def test_contract_only_run_ends_as_contract_not_cancelled(sample_repo, tmp_path):
+    fb = FakeBackend(FAKE_CONTRACT, steps=[step_right])
+    store = Store(tmp_path / "s.db")
+    out = Commander(fb, store, RunConfig(), stop_at_contract=True).run("x", sample_repo)
+    assert out.status == "contract" and out.contract is not None and fb.calls == ["derive"]
+    assert store.run(out.run_id)["status"] == "contract"
+
+
 def test_baseline_warning_when_contract_tests_nothing(sample_repo, tmp_path):
     weak = {"goal": "g", "criteria": [{"id": "t", "kind": "command", "run": "true", "blocking": True}]}
     out, _ = _run(sample_repo, tmp_path, FakeBackend(weak), deliver=False)

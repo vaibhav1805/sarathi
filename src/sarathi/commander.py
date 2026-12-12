@@ -21,7 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import checklint, discover, explore, impact, protect, refine, relevance, scan, stages
+from . import backends, checklint, discover, explore, impact, protect, refine, relevance, scan, stages
 from . import council as council_mod
 from .backends import Backend, Hooks
 from .config import lag_text, workspace_lag
@@ -112,7 +112,9 @@ class Commander:
         graph: impact.DepGraph | None = None,
         approve_refinement: Callable[[Criterion, Criterion, str], bool] | None = None,
         council: council_mod.Council | None = None,  # review council (council.py); None = no council
+        stop_at_contract: bool = False,  # `sarathi contract`: end at the contract with status "contract"
     ) -> None:
+        self.stop_at_contract = stop_at_contract
         self.backend = backend
         self.council = council
         self.approve_refinement = approve_refinement
@@ -128,6 +130,8 @@ class Commander:
         self._security_blocks = 0
         self._plan_shown = ""
         self._design_attempt = 0
+        self._explore_error = ""  # why the last explore stage failed, if it did
+        self._out: Outcome | None = None  # the run in progress, for helpers that add warnings
 
     # -- helpers ------------------------------------------------------------
     def _remaining(self, run_id: str) -> float | None:
@@ -155,6 +159,33 @@ class Commander:
 
     # -- main ---------------------------------------------------------------
     def run(self, prompt: str, repo: str | Path, contract: dict | None = None, ticket: Ticket | None = None) -> Outcome:
+        """Run one request (see `_run`). A run that is interrupted (Ctrl-C, SIGTERM, a crash) is not left
+        showing "running": it is marked stopped or failed, with what is known of the spend in progress."""
+        self.run_id = None
+        try:
+            return self._run(prompt, repo, contract, ticket)
+        except BaseException as exc:
+            if self.run_id is not None and self.store.run(self.run_id)["status"] == "running":
+                self._interrupted(self.run_id, exc)
+            raise
+
+    def _interrupted(self, run_id: str, exc: BaseException) -> None:
+        killed = isinstance(exc, (KeyboardInterrupt, SystemExit))
+        why = "stopped mid-run" if killed else f"crashed: {type(exc).__name__}: {str(exc)[:200]}"
+        usage = backends.inflight_usage() if killed else None
+        backends.clear_inflight()
+        data = None
+        if usage and any(usage.get(k) for k in backends.TOKEN_KEYS):
+            data = {"unfinished_call": usage}
+            why += (
+                f"; the model call in progress had used {usage['input_tokens']} input, {usage['output_tokens']} output"
+                f" and {usage['cache_read_input_tokens']} cache-read tokens. The SDK reports dollars only when a call"
+                " finishes, so that call's spend is not in the run's cost"
+            )
+        self.store.stop_run(run_id, "stopped" if killed else "failed", why, data=data)
+        self.echo(f"run {run_id}: {'stopped' if killed else 'failed'} ({why})")
+
+    def _run(self, prompt: str, repo: str | Path, contract: dict | None = None, ticket: Ticket | None = None) -> Outcome:
         """Run one request. `contract` skips derivation and uses a contract written earlier
         (for example by `sarathi contract`, so a person can read it before any code changes).
         It is still checked against the callers, and Sarathi's own checks are added again.
@@ -169,6 +200,8 @@ class Commander:
         given = contract
         run_id = self.run_id = self.store.create_run(prompt, str(repo), self.cfg.budget_usd)
         out = Outcome(run_id=run_id, status="running")
+        self._out = out
+        self._explore_error = ""
         self._cap = self.cfg.budget_usd
         self._plan = None
         self._fx = {}
@@ -220,6 +253,7 @@ class Commander:
             callers=len(pre),
             given_contract=given is not None,
             explore_available=self.cfg.explore,
+            web=self.cfg.research_web,
         )
         n_ctx = self._plan_loop(out, run_id, n_ctx, sig)
         plan = self._plan
@@ -231,6 +265,8 @@ class Commander:
             n_ctx, out.discovery = self._explore_prompt(run_id, n_ctx, repo, prompt, ctx)
             if out.discovery is None:
                 self._fx["explore"] = {"changed": False, "how": "nothing set up beyond the repo to explore", "ran": False}
+            elif self._explore_error:
+                self._fx["explore"] = {"changed": False, "how": f"failed: {self._explore_error}", "failed": True}
             else:
                 self._fx["explore"] = {
                     "changed": bool(out.discovery.items),
@@ -306,6 +342,8 @@ class Commander:
             self.echo("The loop changed since it was planned:\n" + plan.render())
         self.echo(contract.render())
 
+        if self.stop_at_contract:  # asked only for the contract; nothing was turned down
+            return self._finish(out, "contract")
         if self.approve is not None and not self.approve(contract):
             return self._finish(out, "cancelled")
 
@@ -507,6 +545,8 @@ class Commander:
         if self.council is None or plan is None or plan.kind != "change":
             return []
         stage = "plan_council" if gate == council_mod.PLAN else "change_council"
+        if any(c.stage == stage and c.reason == stages.GIVEN_WHY for c in plan.skipped):
+            return []  # a given contract is not reviewed again before work (stages.finish)
         if self.council.size != "auto":  # --council N: the risk-sized default picks N seats
             return council_mod.seats_for(self.council.size, contract, changed) if plan.has(stage) else []
         planned = list(plan.plan_seats if gate == council_mod.PLAN else plan.change_seats) if plan.has(stage) else []
@@ -543,11 +583,13 @@ class Commander:
         if not hasattr(self.backend, "stage_agent"):
             self.store.set_node(n, "skipped", {"reason": "this backend has no stage agent"})
             return n
+        prior_art = stage == "research" and self.cfg.research_web and stages.looks_new_tool(prompt)
         ask = "\n\n".join(
             p
             for p in (
                 f"Request: {prompt}",
                 ctx.research if stage == "design" else "",
+                stages.PRIOR_ART_ASK if prior_art else "",
                 extra,
                 "Repo facts:\n" + ctx.render(),
             )
@@ -566,7 +608,7 @@ class Commander:
             self.store.set_node(n, "failed", {"error": error or "empty answer"})
             self.store.log(run_id, "warning", msg, n)
             self.echo("warning: " + msg)
-            self._fx[stage] = {"changed": None, "how": "gave no answer"}
+            self._fx[stage] = {"changed": None, "how": f"failed: {error or 'empty answer'}", "failed": True}
             return n
         if stage == "research":
             open_q = [str(q) for q in answer.get("open_questions") or [] if str(q).strip()]
@@ -580,6 +622,10 @@ class Commander:
                 if out.answer
                 else f"{len(reqs)} requirement(s) and {len(open_q)} open point(s) went into the contract"
             )
+            art = [a for a in answer.get("prior_art") or [] if isinstance(a, dict) and a.get("name")]
+            if art:
+                changed = True
+                how += f"; {len(art)} existing tool(s) found"
         else:
             ctx.design = stages.render_design(answer)
             d = answer.get("decision")
@@ -668,7 +714,9 @@ class Commander:
                 if stage == "verify" and ran:
                     fx = self._verify_effect(out.run_id)
             ran = fx.get("ran", ran)
-            effects.append(stages.Effect(stage, ran, round(costs.get(stage, 0.0), 6), fx["changed"], fx["how"]))
+            effects.append(
+                stages.Effect(stage, ran, round(costs.get(stage, 0.0), 6), fx["changed"], fx["how"], bool(fx.get("failed")))
+            )
         out.effects = effects
         n = self.store.add_node(out.run_id, "loop", "Record which stages changed the outcome")
         self.store.set_node(n, "done", {"effects": [e.__dict__ for e in effects], "status": out.status})
@@ -819,10 +867,13 @@ class Commander:
         if explore_on:
             before = len(found.items)
             n_d = self._explore(run_id, n_d, repo, request, found)
-            self._fx["explore"] = {
-                "changed": len(found.items) > before,
-                "how": f"{len(found.items) - before} item(s) added to what the repo search found",
-            }
+            if self._explore_error:
+                self._fx["explore"] = {"changed": False, "how": f"failed: {self._explore_error}", "failed": True}
+            else:
+                self._fx["explore"] = {
+                    "changed": len(found.items) > before,
+                    "how": f"{len(found.items) - before} item(s) added to what the repo search found",
+                }
         if self.cfg.relevance and found.items:
             n_d = self._relevance(run_id, n_d, request, found)
         ctx.discovery = found.render()
@@ -853,6 +904,7 @@ class Commander:
             mcp_configs=cfg.mcp_configs,
             workspace_repos=cfg.workspace_repos,
         )
+        self._explore_error = ""
         if not sources.outside_repo():
             return after  # nothing beyond the repo itself, which the worker reads anyway
         n = self.store.add_node(run_id, "explore", "Explore connected tools, local tools and workspace repos", after=after)
@@ -885,7 +937,15 @@ class Commander:
                     [it["summary"]],
                 )
             )
-        self.store.set_node(n, "failed" if res.error and not res.items else "done", res.to_dict())
+        failed = bool(res.error) and not res.items
+        self.store.set_node(n, "failed" if failed else "done", res.to_dict())
+        self._explore_error = res.error if failed else ""
+        if failed:  # optional, so the run goes on; but say so, or "0 items" reads like "nothing to find"
+            msg = f"the explore stage failed, so the run goes on without it: {res.error}"
+            if self._out is not None:
+                self._out.warnings.append(msg)
+            self.store.log(run_id, "warning", msg, n)
+            self.echo("warning: " + msg)
         denied = sum(1 for c in res.calls if not c.get("allowed"))
         self.echo(
             f"explore: {len(res.items)} items from {len(res.calls)} calls"

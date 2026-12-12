@@ -133,6 +133,29 @@ def test_seats_can_only_add_valid_safe_new_checks(repo):
     assert s.added[0].blocking is False  # a model's opinion never decides done
     assert any("can never pass" in r for r in s.rejected) and any("already has this check" in r for r in s.rejected)
     assert len(s.added) + len(s.rejected) == 3  # at most three proposals per seat; the fourth is dropped
+
+
+def test_a_check_with_a_bad_service_link_is_kept_without_the_link(repo):
+    """Reviewers often label a good check with something that is not a caller->service edge. The check
+    stays; the label moves into its evidence, and the summary says so (it used to be refused silently)."""
+    c = GoalContract.from_dict(CONTRACT)
+    answer = {
+        "verdict": "approve", "reason": "ok", "findings": [],
+        "add_checks": [
+            {"id": "cli", "description": "CLI still parses", "kind": "command", "run": "true", "blocking": True,
+             "protects": "CLI users"},
+            {"id": "edge", "description": "d", "kind": "command", "run": "true", "blocking": True,
+             "protects": "web->nowhere", "evidence": "app.py:1"},
+        ],
+    }  # fmt: skip
+    v = Council(FakeCouncil({"plan:tests": [answer]})).review(PLAN, c, repo, lenses=["tests"], known_services={"web", "payment"})
+    s = v.seats[0]
+    assert [x.id for x in s.added] == ["council-tests-cli", "council-tests-edge"] and s.rejected == []
+    assert all(x.protects is None for x in s.added)
+    assert s.added[0].evidence == "protects CLI users"
+    assert s.added[1].evidence == "protects web->nowhere; app.py:1"
+    assert "not caller->service" in s.adjusted[0] and "nowhere not in the dependency graph" in s.adjusted[1]
+    assert "kept check: cli" in v.summary()
     bad = {**APPROVE, "add_checks": [{"id": "bad", "description": "d", "kind": "file_exists", "blocking": True}]}
     s = Council(FakeCouncil({"plan:scope": [bad]})).review(PLAN, c, repo, lenses=["scope"]).seats[0]
     assert not s.added and "not a valid check" in s.rejected[0] and "needs 'path'" in s.rejected[0]
@@ -213,9 +236,11 @@ def test_only_objecting_seats_look_again(repo, tmp_path):
     assert plan == ["plan:scope", "plan:tests", "plan:tests"]
 
 
-def test_a_given_contract_is_never_derived_again(repo, tmp_path):
-    out, fb, _, _ = _run(repo, tmp_path, {"plan:scope": [obj("wrong goal")]}, contract=CONTRACT)
-    assert out.status == "council_blocked" and "derive" not in fb.calls
+def test_a_given_contract_is_not_reviewed_or_derived_again(repo, tmp_path):
+    """--contract passes a contract a person already read: no plan gate, no derivation (it costs money)."""
+    out, fb, fc, _ = _run(repo, tmp_path, {"plan:scope": [obj("never asked")]}, contract=CONTRACT)
+    assert out.status == "done" and "derive" not in fb.calls
+    assert not [a for a in fc.asked if a["key"].startswith("plan:")]
 
 
 def test_a_contract_the_council_already_reviewed_skips_the_plan_gate(repo, tmp_path):

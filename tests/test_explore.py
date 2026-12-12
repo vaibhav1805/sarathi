@@ -36,6 +36,10 @@ REAL_AVAILABLE = localtools.available  # captured before conftest swaps it out f
         ("git", ["log", "-5", "--oneline"]),
         ("git", ["branch", "-a"]),
         ("gh", ["issue", "view", "42"]),
+        ("gh", ["search", "code", "crossdep", "--repo", "acme/shop"]),
+        ("gh", ["search", "issues", "timeout", "--owner=acme"]),
+        ("git", ["version"]),
+        ("git", ["--version"]),
         ("aws", ["ecs", "describe-services", "--cluster", "shop"]),
         ("aws", ["sts", "get-caller-identity"]),
         ("gcloud", ["run", "services", "list"]),
@@ -71,6 +75,8 @@ def test_read_only_commands_are_allowed(tool, args):
         ("kubectl", ["-n", "shop", "get", "pods"], "subcommand first"),
         ("gh", ["api", "/user"], "not allowed"),
         ("gh", ["auth", "token"], "not allowed"),
+        ("gh", ["search", "code", "crossdep"], "all of GitHub"),
+        ("gh", ["search", "prs", "fix login"], "all of GitHub"),
         ("aws", ["secretsmanager", "list-secrets"], "secrets"),
         ("aws", ["ec2", "describe-instances", "--profile", "prod"], "switches context"),
         ("aws", ["s3", "cp", "a", "b"], "describe-*"),
@@ -471,7 +477,7 @@ def test_claude_backend_agent_has_no_builtin_tools(monkeypatch, tmp_path):
     o = seen[0]
     assert o.tools == [] and o.strict_mcp_config and o.setting_sources == []
     assert list(o.mcp_servers) == ["atlassian", explore.LOCAL_SERVER]
-    assert o.allowed_tools == ["mcp__atlassian", f"mcp__{explore.LOCAL_SERVER}"]
+    assert o.allowed_tools == ["mcp__atlassian", f"mcp__{explore.LOCAL_SERVER}", "StructuredOutput"]
     assert o.mcp_servers[explore.LOCAL_SERVER]["type"] == "sdk"
     assert o.max_budget_usd == 0.3 and o.max_turns == 12
     assert o.hooks["PreToolUse"][0].matcher == ".*"

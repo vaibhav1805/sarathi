@@ -434,3 +434,29 @@ def test_loop_flags_reach_the_run_config(monkeypatch):
         cfg = RunConfig(**seen)
         assert (cfg.loop, cfg.design, cfg.research, cfg.security) == ("rules", "off", "always", "off")
         assert cfg.research_web and cfg.security_rounds == 1 and not cfg.scanners and cfg.design_budget_usd == 0.1
+
+
+def test_a_new_tool_with_web_search_gets_a_prior_art_look(repo, tmp_path):
+    research = {
+        "summary": "a git tool for concurrent agents",
+        "requirements": ["each agent gets its own branch"],
+        "open_questions": [],
+        "answer": "",
+        "evidence": [],
+        "prior_art": [{"name": "git worktree", "what": "several checkouts of one repo", "fit": "borrow from it"}],
+    }
+    fb = FakeBackend(CONTRACT, steps=[rename], stage_answers={"research": [research]})
+    prompt = "Build a new CLI tool that lets concurrent agents share one git repo"
+    out, store, _ = _run(repo, tmp_path, prompt, fb, research_web=True, design="off")
+    assert out.status == "done", out.warnings
+    asked = dict(fb.stage_asked)["research"]
+    assert stages.PRIOR_ART_ASK in asked
+    assert "Prior art (existing tools):" in fb.context.research and "git worktree" in fb.context.research
+    research_fx = next(e for e in out.effects if e.stage == "research")
+    assert "1 existing tool(s) found" in research_fx.how
+
+
+def test_no_prior_art_look_without_web_search(repo, tmp_path):
+    plan, _ = plan_for("Build a new CLI tool that lets concurrent agents share one git repo")
+    skipped = {c.stage: c.reason for c in plan.skipped}
+    assert "research" not in plan.names() and "--research-web" in skipped["research"]

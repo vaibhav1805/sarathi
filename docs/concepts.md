@@ -65,9 +65,8 @@ incidents and alerts, what is deployed and how, and callers in other repos.
 It runs when the [loop planner](loop.md) picks it. The rules planner picks it
 for a ticket, a business request, or a request that names no file,
 route or service.
-`--no-explore` turns it off. A saved contract does not skip it; pass
-`--no-explore --research off --design off` with `--contract` to skip discovery,
-research and design. What it may do is enforced in code, not by its prompt:
+`--no-explore` turns it off, and a run with a saved contract (`--contract`)
+skips it. What it may do is enforced in code, not by its prompt:
 
 - It has no built-in tools: no shell, no file writes, no web.
 - Local commands go through an allowlist of read-only subcommands per tool. For
@@ -77,7 +76,9 @@ research and design. What it may do is enforced in code, not by its prompt:
   switch context, cluster, profile, project or account, or pass credentials, are
   refused, so it works in your current context only. Secrets (`kubectl get
   secrets`, `aws secretsmanager`, `gcloud auth`, `helm get values`, `docker
-  inspect`, `terraform output`, `gh api`) are never read. Commands run without a
+  inspect`, `terraform output`, `gh api`) are never read. `gh search` must name
+  a repo or an owner (`--repo`, `--owner`), so a query never goes to all of
+  GitHub. Commands run without a
   shell, with a timeout, and without `ANTHROPIC_*`, `CLAUDE_CODE_*`, `OPENROUTER*` or
   `SARATHI_*` variables. Cloud credentials stay, so the tools work in your
   current context.
@@ -93,6 +94,10 @@ research and design. What it may do is enforced in code, not by its prompt:
   adds or signs in to a server.
 - It has its own budget (`--explore-budget`, default $0.50, never more than what
   is left of the run's budget) and turn limit.
+
+If the discovery agent fails (an error, or no answer), the run warns that it
+went on without it, and the stage is recorded as failed, not as a stage that
+found nothing.
 
 Every call it makes, allowed or refused, is an entry on the `explore` node of the
 plan graph, with what came back. Each item it returns names its source (`files`,
@@ -295,6 +300,13 @@ check refinement and the relevance review are not capped mid-call. Sarathi
 checks the total before each attempt, and passes what is left to the SDK as
 `max_budget_usd` for the worker and each capped stage. Both are checked after a
 model turn, so one turn can go slightly over.
+
+The SDK reports what a model call cost only when the call finishes. If a run is
+killed mid-call (Ctrl-C, `kill`, a stopped job), that call's dollars are not in
+the run's cost. Sarathi records the tokens the call had used so far on the
+run's log instead, and marks the run `stopped`. A run whose process died without
+a chance to say so (`kill -9`, a crash, a closed laptop) is marked `stopped` the
+next time any `sarathi` command opens the state file.
 
 `sarathi contract` on its own has no run-wide cap. Discovery, research, design
 and the planner keep their own caps there; contract derivation and the

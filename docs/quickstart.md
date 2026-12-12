@@ -181,17 +181,15 @@ To read and edit the contract before any code changes, split the run:
 sarathi contract "slugs break for accented titles, fix it" --out contract.json \
   --loop rules --no-explore --research off --design off --council off   # cheapest look
 # read contract.json, tighten a check, protect another test
-sarathi run "slugs break for accented titles, fix it" --contract contract.json \
-  --no-explore --research off --design off
+sarathi run "slugs break for accented titles, fix it" --contract contract.json
 ```
 
 `contract` has no run budget cap. Discovery, research and design keep their own
 caps there, but contract derivation and the council are not capped, so the flags
 above give the cheapest draft.
 
-A saved contract skips derivation, but it does not skip discovery, research or
-design: pass `--no-explore --research off --design off` with `--contract`, as
-above. Sarathi still lints its checks, checks the callers of the services it
+A saved contract skips derivation and the stages that shaped it: discovery,
+research, design and the plan gate. Sarathi still lints its checks, checks the callers of the services it
 changes, and runs the security review. Check a contract on its own at any time
 with `sarathi verify contract.json`.
 
