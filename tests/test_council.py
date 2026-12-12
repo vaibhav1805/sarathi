@@ -143,7 +143,7 @@ def test_a_check_with_a_bad_service_link_is_kept_without_the_link(repo):
         "verdict": "approve", "reason": "ok", "findings": [],
         "add_checks": [
             {"id": "cli", "description": "CLI still parses", "kind": "command", "run": "true", "blocking": True,
-             "protects": "gitsplit CLI users"},
+             "protects": "CLI users"},
             {"id": "edge", "description": "d", "kind": "command", "run": "true", "blocking": True,
              "protects": "web->nowhere", "evidence": "app.py:1"},
         ],
@@ -152,7 +152,7 @@ def test_a_check_with_a_bad_service_link_is_kept_without_the_link(repo):
     s = v.seats[0]
     assert [x.id for x in s.added] == ["council-tests-cli", "council-tests-edge"] and s.rejected == []
     assert all(x.protects is None for x in s.added)
-    assert s.added[0].evidence == "protects gitsplit CLI users"
+    assert s.added[0].evidence == "protects CLI users"
     assert s.added[1].evidence == "protects web->nowhere; app.py:1"
     assert "not caller->service" in s.adjusted[0] and "nowhere not in the dependency graph" in s.adjusted[1]
     assert "kept check: cli" in v.summary()
