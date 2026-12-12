@@ -64,7 +64,7 @@ def test_ticket_run_discovers_and_records_context(minishop, minishop_graph, tmp_
     out, store = run(minishop, minishop_graph, fb, tmp_path)
     assert out.status == "done", out.warnings
     nodes = store.nodes(out.run_id)
-    assert [n.kind for n in nodes][:5] == ["context", "ticket", "discover", "impact", "contract"]
+    assert [n.kind for n in nodes][:6] == ["context", "ticket", "discover", "relevance", "impact", "contract"]
     ticket_node, disc = nodes[1], nodes[2]
     assert ticket_node.detail["key"] == "acme/minishop#12" and ticket_node.detail["gaps"]
     refs = {i["ref"]: i["why"] for i in disc.detail["items"]}

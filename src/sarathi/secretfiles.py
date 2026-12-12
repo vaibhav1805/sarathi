@@ -52,6 +52,10 @@ _SECRET_LINE = re.compile(
     r"|sk-[A-Za-z0-9_-]{20,}"
     r"|xox[abposr]-[A-Za-z0-9-]{10,}"
     r"|AIza[0-9A-Za-z_-]{30,}"
+    r"|[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@"  # credentials inside a URL
+    r"|(?i:bearer\s+[A-Za-z0-9._~+/=-]{16,})"
+    r"|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}"  # JWT
+    r"|(?i:(client[_-]?secret|access[_-]?key|session[_-]?token|auth)\s*[:=]\s*['\"]?[^\s'\"]{12,})"
     r"|(?i:(password|passwd|secret|token|api[_-]?key|private[_-]?key)\s*[:=]\s*['\"]?[^\s'\"]{8,}))"
 )
 

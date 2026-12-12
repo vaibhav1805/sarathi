@@ -40,6 +40,56 @@ spread over several services when the ticket names none. The contract must state
 assumptions about those points; a contract that states none goes back to the
 model once. You read those assumptions when you approve the contract.
 
+Next, a **discovery agent** explores what is set up on your machine for what the
+repo alone can't tell: the MCP servers you already set up for Claude Code (the
+repo's `.mcp.json`, your user and local servers in `~/.claude.json`, so Jira,
+Confluence, Datadog and the like), local command-line tools (`kubectl`, `helm`,
+`docker`, `gh`, `git`, `aws`, `gcloud`, `az`, `terraform`), and the other repos of
+the workspace `sarathi init` set up. It looks for related tickets and pages,
+incidents and alerts, what is deployed and how, and callers in other repos.
+
+It runs for a plain prompt too, not only with `--issue`, whenever there is
+something beyond the repo to look at. What it may do is enforced in code, not by
+its prompt:
+
+- It has no built-in tools: no shell, no file writes, no web.
+- Local commands go through an allowlist of read-only subcommands per tool. For
+  `kubectl` that is `get`, `describe`, `top`, `explain`, `api-resources`,
+  `version`, `config current-context` and `config get-contexts`; never `exec`,
+  `apply`, `delete`, `edit`, `port-forward`, `scale` or `rollout`. Flags that
+  switch context, cluster, profile, project or account, or pass credentials, are
+  refused, so it works in your current context only. Secrets (`kubectl get
+  secrets`, `aws secretsmanager`, `gcloud auth`, `helm get values`, `docker
+  inspect`, `terraform output`, `gh api`) are never read. Commands run without a
+  shell, with a timeout, and without Sarathi's model credentials.
+- Command output is cleaned before the model sees it: environment variable
+  values are hidden, and lines that look like credentials (tokens, keys,
+  passwords, URLs with a password in them) are masked.
+- Files are read through Sarathi's own tools, only inside the repo and the
+  workspace's repos, never hidden folders (except CI config such as `.github`)
+  and never files that look like secrets.
+- MCP tools are allowed only when their names read as lookups (`get`, `list`,
+  `search`, `read`, ...). Anything that sounds like a write (`create`, `update`,
+  `comment`, `transition`, ...) is refused before it runs. Sarathi never installs,
+  adds or signs in to a server.
+- It has its own budget (`--explore-budget`, default $0.50, never more than what
+  is left of the run's budget) and turn limit.
+
+Every call it makes, allowed or refused, is an entry on the `explore` node of the
+plan graph, with what came back. Each item it returns names its source (`files`,
+`local:<tool>` or `mcp:<server>`), the call it came from, and why it matters; an
+item from a source it did not have, or a file it could not have read, is
+dropped. Switches: `--no-explore` (no agent), `--no-mcp`, `--no-local-tools`,
+`--no-workspace`.
+
+Then two reviewers with no tools score every item found, by the word search and
+the agent, from 0 to 10, one asking
+whether a developer would have to read or edit it, the other whether it could
+break because of the change. An item is dropped only when both score it below 4.
+Services and anything the ticket names are always kept, and if a reviewer fails
+to answer, nothing is dropped. The dropped items stay in the plan graph with
+each reviewer's score and reason. `--no-relevance` keeps everything.
+
 Discovery only reads. Files that look like secrets (`.env`, keys, credential
 files) are skipped, lines that look like credentials are masked, and the
 contract writer and reviewers are refused reads of those files. The ticket goes
@@ -164,7 +214,7 @@ worker. Both are checked after a model turn, so one turn can go slightly over.
 ## Plan graph
 
 Every step is a node in one SQLite file, with edges and a progress log:
-context, ticket and discover (for `--issue`), impact, contract, baseline, each implement and verify, each replan,
+context, ticket and discover (for `--issue`), explore and relevance, impact, contract, baseline, each implement and verify, each replan,
 delivery. `sarathi show <run> --events` prints it; `--dot` draws it.
 
 <p align="center">

@@ -17,6 +17,13 @@ deliver.
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--issue` | | Start from a ticket: a GitHub issue URL, `owner/repo#N`, a Jira key, or a saved issue JSON file. A prompt given as well adds instructions. See [ticket input](../concepts.md#ticket-input-and-discovery) |
+| `--no-explore` | off | No discovery agent: don't explore MCP servers, local tools or workspace repos before the contract. See [ticket input and discovery](../concepts.md#ticket-input-and-discovery) |
+| `--no-mcp` | off | Discovery agent: don't ask the MCP servers already set up |
+| `--no-local-tools` | off | Discovery agent: don't run local tools (`kubectl`, `helm`, `gh`, ...) |
+| `--no-workspace` | off | Discovery agent: don't read the workspace's other repos |
+| `--mcp-config FILE` | | Another MCP config file (JSON with `mcpServers`) to read as well; repeatable |
+| `--explore-budget` | `0.5` | Cost cap for the discovery agent, in USD, inside the run's budget |
+| `--no-relevance` | off | Keep everything discovery found instead of dropping what reviewers call unrelated |
 | `--repo` | `.` | Repository to work in (one per run) |
 | `--budget` | `5` | Cost cap for the whole run, in USD |
 | `--max-attempts` | `3` | Fresh attempts before the run fails |
@@ -47,13 +54,13 @@ added), print it, and stop. Runs with no budget cap.
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--out FILE` | | Write the contract JSON here, for `run --contract` |
-| `--issue`, `--repo`, `--model`, `--claude-cli`, `--crossdep-db`, `--impact-depth` | as for `run` | |
+| `--issue`, `--no-explore`, `--no-mcp`, `--no-local-tools`, `--no-workspace`, `--mcp-config`, `--explore-budget`, `--no-relevance`, `--repo`, `--model`, `--claude-cli`, `--crossdep-db`, `--impact-depth` | as for `run` | |
 
 ## `sarathi discover --issue <ticket>`
 
 Read a ticket and print what Sarathi would hand the model: the code, docs,
 code-graph nodes, commits and services it found, why it picked each, and what
-the ticket leaves open. No model is called and nothing is changed.
+the ticket leaves open. No model is called and nothing is changed. It also lists the MCP servers, local tools and workspace repos a run's discovery agent would explore.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |

@@ -137,6 +137,11 @@ Honest numbers, including the run that failed. Full write-up: [evidence](docs/ev
   credential files and masks credential-looking lines; the contract writer and
   reviewers are refused reads of those files. Ticket text is passed as quoted
   data, never as instructions.
+- **Discovery only reads.** The discovery agent uses the MCP servers you already
+  set up (never adds or signs in to one) and only their lookup tools; local tools
+  only through a read-only allowlist in your current context (no `kubectl exec`,
+  `apply` or `delete`, no Secrets, no context switch); files only inside your
+  repos. Environment values and credential-looking lines are hidden from it.
 - **Never merges.** The furthest it goes is a draft PR with `--pr`.
 
 More in [SECURITY.md](SECURITY.md) and the [FAQ](docs/faq.md).
