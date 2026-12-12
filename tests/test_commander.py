@@ -94,3 +94,12 @@ def test_state_inside_repo_is_never_committed(sample_repo):
     assert out.status == "done"
     files = _git(sample_repo, "show", "--name-only", "--format=", "HEAD").split()
     assert sorted(files) == ["tests/test_unicode.py", "textkit/slug.py"]
+
+
+def test_malformed_contract_gets_one_more_try(sample_repo, tmp_path):
+    bad = {"goal": "g", "criteria": [{"id": "r", "kind": "review", "question": "?", "blocking": True}]}
+    fb = FakeBackend(bad, revisions=[FAKE_CONTRACT], steps=[step_partial, step_right])
+    out, _ = _run(sample_repo, tmp_path, fb, deliver=False)
+    assert out.status == "done", out.warnings
+    assert fb.calls.count("derive") == 2
+    assert "rejected" in fb.feedback[1] and "deterministic" in fb.feedback[1]

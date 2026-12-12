@@ -245,7 +245,14 @@ class Commander:
         for round_ in (1, 2):
             raw, cost = self.backend.derive_contract(prompt, ctx, feedback)
             self.store.add_cost(run_id, n_con, cost)
-            contract = GoalContract.from_dict(raw, prompt=prompt)
+            try:
+                contract = GoalContract.from_dict(raw, prompt=prompt)
+            except ContractError as exc:
+                # a malformed answer gets one more try with the reason, like a coverage gap
+                feedback = f"the contract was rejected: {exc}. Fix that and answer again."
+                self.store.log(run_id, "contract", f"contract sent back (round {round_}): {exc}", n_con)
+                self.echo(f"contract sent back: {exc}")
+                continue
             if graph is None:
                 return contract, []
             feedback, callers = self._impact_feedback(graph, repo, contract)
@@ -253,6 +260,8 @@ class Commander:
                 return contract, callers
             self.store.log(run_id, "contract", f"contract sent back (round {round_}): {feedback}", n_con)
             self.echo(f"contract sent back: {feedback}")
+        if feedback.startswith("the contract was rejected"):
+            raise ContractError(feedback)
         raise ContractError("contract still leaves callers unchecked: " + feedback)
 
     def _impact_feedback(self, graph, repo: Path, contract: GoalContract) -> tuple[str, list[impact.Caller]]:

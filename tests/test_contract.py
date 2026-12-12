@@ -58,3 +58,24 @@ def test_protected_path_must_be_relative():
 def test_schema_is_strict():
     assert CONTRACT_SCHEMA["additionalProperties"] is False
     assert set(CONTRACT_SCHEMA["required"]) >= {"goal", "criteria", "protected_paths"}
+
+
+def test_evidence_after_an_edge_is_moved_out_of_it():
+    from sarathi.contract import GoalContract, split_edge
+
+    assert split_edge("web->payment (compose.yaml:153)") == ("web->payment", "(compose.yaml:153)")
+    assert split_edge(" load -> payment ") == ("load->payment", "")
+    assert split_edge("payment") == ("payment", "")
+    c = GoalContract.from_dict(
+        {
+            "goal": "g",
+            "services": ["payment"],
+            "criteria": [
+                {"id": "t", "kind": "command", "run": "true", "protects": "web->payment (web/app.js:3)"},
+            ],
+            "waivers": [{"edge": "web->payment (docker-compose.yaml:153, web/entrypoint.sh:42)", "reason": "proxy only"}],
+        }
+    )
+    assert c.criteria[0].protects == "web->payment"
+    assert c.waivers[0].edge == "web->payment"
+    assert c.waivers[0].reason == "proxy only (docker-compose.yaml:153, web/entrypoint.sh:42)"

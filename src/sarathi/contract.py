@@ -11,6 +11,20 @@ CHECK_KINDS = ("command", "file_exists", "file_contains", "review")
 # Added by Sarathi itself, never by the model.
 AUTO_KINDS = ("function_unchanged", "impact_scope")
 EDGE_RE = re.compile(r"^[\w.-]+->[\w.-]+$")
+_EDGE_LEAD = re.compile(r"^\s*([\w.-]+)\s*->\s*([\w.-]+)(.*)$", re.S)
+
+
+def split_edge(text: str) -> tuple[str, str]:
+    """'web->payment (docker-compose.yaml:153)' -> ('web->payment', '(docker-compose.yaml:153)').
+
+    Models sometimes put evidence after the edge. Keep the edge; hand back the rest.
+    Text that does not start with an edge is returned unchanged, for validate() to reject.
+    """
+    m = _EDGE_LEAD.match(text or "")
+    if not m:
+        return text, ""
+    return f"{m.group(1)}->{m.group(2)}", m.group(3).strip()
+
 
 # JSON schema handed to the model when it derives a contract. Kept flat and
 # strict so a model's answer either validates or is rejected, never guessed at.
@@ -44,7 +58,9 @@ CONTRACT_SCHEMA: dict[str, Any] = {
                     "blocking": {"type": "boolean", "description": "If false the result is reported but never blocks done."},
                     "protects": {
                         "type": "string",
-                        "description": "'caller->service' when this check proves a caller of a changed service still works.",
+                        "pattern": EDGE_RE.pattern,
+                        "description": "'caller->service' when this check proves a caller of a changed service still works."
+                        " Only the edge, nothing after it.",
                     },
                 },
             },
@@ -56,7 +72,14 @@ CONTRACT_SCHEMA: dict[str, Any] = {
                 "type": "object",
                 "additionalProperties": False,
                 "required": ["edge", "reason"],
-                "properties": {"edge": {"type": "string"}, "reason": {"type": "string"}},
+                "properties": {
+                    "edge": {
+                        "type": "string",
+                        "pattern": EDGE_RE.pattern,
+                        "description": "Only 'caller->service'; put evidence in the reason.",
+                    },
+                    "reason": {"type": "string"},
+                },
             },
         },
         "assumptions": {"type": "array", "items": {"type": "string"}},
@@ -122,6 +145,12 @@ class Waiver:
     reason: str
 
 
+def _waiver(w: dict[str, Any]) -> Waiver:
+    edge, rest = split_edge(str(w["edge"]))
+    reason = str(w.get("reason", ""))
+    return Waiver(edge, f"{reason} {rest}".strip() if rest else reason)
+
+
 @dataclass
 class GoalContract:
     goal: str
@@ -171,7 +200,7 @@ class GoalContract:
                     path=c.get("path"),
                     pattern=c.get("pattern"),
                     question=c.get("question"),
-                    protects=c.get("protects") or None,
+                    protects=split_edge(c["protects"])[0] if c.get("protects") else None,
                     expect=c.get("expect"),
                 )
                 for c in data["criteria"]
@@ -180,7 +209,7 @@ class GoalContract:
                 goal=str(data["goal"]),
                 criteria=criteria,
                 services=[str(a) for a in data.get("services", [])],
-                waivers=[Waiver(str(w["edge"]), str(w.get("reason", ""))) for w in data.get("waivers", [])],
+                waivers=[_waiver(w) for w in data.get("waivers", [])],
                 assumptions=[str(a) for a in data.get("assumptions", [])],
                 out_of_scope=[str(a) for a in data.get("out_of_scope", [])],
                 protected_paths=[str(a) for a in data.get("protected_paths", [])],
