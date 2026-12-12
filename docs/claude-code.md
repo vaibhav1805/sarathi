@@ -164,10 +164,11 @@ Everything is under `$SARATHI_HOME`, by default `~/.local/state/sarathi`:
 | `sarathi.db` | Every run's plan graph and costs |
 
 `.mcp.json` in the workspace folder holds the full path of the `sarathi` command,
-so commit it only if everyone's path matches. When the workspace is a single repo
-(`sarathi init` with no `--workspace`), `.mcp.json` lands inside that repo: add it
-to `.gitignore` or commit it before a run, because delivery commits every
-untracked file that isn't ignored.
+so commit it only if everyone's path matches. When the workspace is a single repo,
+`.mcp.json` lands inside that repo: `init` lists it in `.git/info/exclude`, so a
+run never commits it, and leaves a `.mcp.json` the repo already tracks alone
+(use `--claude-code plugin` or `user` there). Delivery also skips an untracked
+`.mcp.json` that holds Sarathi's entry, for repos set up before this.
 
 To undo `init`: remove the `sarathi` entry from `.mcp.json` (or run
 `claude mcp remove sarathi` for the `user` mode, or uninstall the plugin), and

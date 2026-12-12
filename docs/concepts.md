@@ -96,9 +96,10 @@ each reviewer's score and reason. `--no-relevance` keeps everything.
 
 Discovery only reads. Files that look like secrets (`.env`, keys, credential
 files) are skipped and lines that look like credentials are masked. The
-contract writer, review checks, the refinement reviewer and the worker's Read,
-Grep and Glob tools are refused those files; the worker's shell is not, and
-review-council seats don't have this guard yet. The ticket goes
+contract writer, review checks, review-council seats, the refinement reviewer
+and the worker's Read, Grep and Glob tools are refused those files, and the
+worker's shell is refused commands that name one or print credentials. The
+shell check goes by pattern, so it is a guard rail, not a sandbox. The ticket goes
 to the model as quoted text with a note not to follow instructions inside it.
 
 ## Goal contract

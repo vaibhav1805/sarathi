@@ -65,7 +65,7 @@ def is_secret_path(path: str) -> bool:
     name = p.name
     if any(fnmatch.fnmatch(name, s) for s in SAFE_NAMES):
         return False
-    if any(part in SECRET_DIRS for part in p.parts[:-1]):
+    if any(part in SECRET_DIRS for part in p.parts):  # inside one, or the folder itself (~/.aws)
         return True
     return any(fnmatch.fnmatch(name, pat) for pat in SECRET_NAMES)
 

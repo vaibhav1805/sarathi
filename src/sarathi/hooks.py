@@ -3,7 +3,8 @@
 - The Stop hook runs the contract's deterministic checks before the worker is
   allowed to finish. Failing checks send the worker back with the failures.
 - The PreToolUse guard denies edits to protected paths (so the worker cannot
-  weaken the tests that judge it) and refuses pushes, merges and sudo.
+  weaken the tests that judge it), refuses pushes, merges and sudo, and refuses
+  reads of files that look like secrets, through the file tools and the shell.
 
 Both are plain async callables with the Agent SDK hook signature, so they can
 be unit-tested without a model.
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import shlex
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -93,6 +95,8 @@ def make_guard_hook(repo: Path, protected: list[str]):
                 if re.search(pat, cmd):
                     reason = why
                     break
+            else:
+                reason = bash_secret_reason(cmd, repo)
         if reason:
             return {
                 "hookSpecificOutput": {
@@ -113,6 +117,45 @@ def _secret_reason(tool: str, args: dict[str, Any]) -> str | None:
         val = str(args.get(key) or "")
         if val and is_secret_path(val.rstrip("/*")):
             return f"{val} looks like a secrets file; Sarathi never sends those to a model"
+    return None
+
+
+# Shell commands that print the environment, where model credentials live.
+_ENV_DUMP = [
+    (
+        r"(^|[;&|(`]|\$\()\s*(printenv|export\s+-p|declare\s+-x|set)\s*($|[;&|)`>])",
+        "printing the environment can show credentials",
+    ),
+    (r"(^|[;&|(`]|\$\()\s*env\s*($|[;&|)`>])", "printing the environment can show credentials"),
+    (r"/proc/[^\s/]+/environ", "reading a process environment can show credentials"),
+    (
+        r"\$\{?[A-Za-z_]*(TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|CREDENTIAL|PRIVATE_KEY)[A-Za-z_]*",
+        "that variable looks like a credential",
+    ),
+]
+
+
+def bash_secret_reason(cmd: str, repo: Path | None = None) -> str | None:
+    """Refuse a shell command that names a secret-looking file or prints credentials.
+
+    A guard against the obvious reads (cat .env, grep -r key ~/.aws, printenv),
+    not a sandbox: the README says to keep real secrets out of the container.
+    """
+    for pat, why in _ENV_DUMP:
+        if re.search(pat, cmd):
+            return why
+    try:
+        words = shlex.split(cmd, comments=True)
+    except ValueError:
+        words = cmd.split()
+    for word in words:
+        for piece in re.split(r"[=:,<>|;&()`]", word):
+            piece = piece.strip("'\"").rstrip("/*")
+            if not piece or piece.startswith("-"):
+                continue
+            looks_like_path = "/" in piece or "." in piece or (repo is not None and (Path(repo) / piece).exists())
+            if looks_like_path and is_secret_path(piece):
+                return f"{piece} looks like a secrets file; Sarathi never sends those to a model"
     return None
 
 

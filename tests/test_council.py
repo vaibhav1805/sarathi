@@ -3,6 +3,7 @@
 import subprocess
 from pathlib import Path
 
+import anyio
 import pytest
 
 from sarathi import cli
@@ -299,6 +300,11 @@ def test_claude_council_wires_a_read_only_reviewer(repo, monkeypatch):
     assert o.model == "claude-main-model" and o.max_budget_usd == 0.4
     assert {"Write", "Edit", "Bash"} <= set(o.disallowed_tools) and o.allowed_tools == ["Read", "Grep", "Glob"]
     assert o.output_format == {"type": "json_schema", "schema": COUNCIL_SCHEMA}
+    # seats get the same secret-file guard as the other read-only agents
+    (matcher,) = o.hooks["PreToolUse"]
+    assert matcher.matcher == "Read|Grep|Glob"
+    out = anyio.run(matcher.hooks[0], {"tool_name": "Read", "tool_input": {"file_path": ".env"}}, None, None)
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
 
     monkeypatch.setenv("SARATHI_COUNCIL_MODEL", "claude-cheap-model")
     assert ClaudeCouncil(b).model == "claude-cheap-model"

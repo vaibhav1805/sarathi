@@ -295,3 +295,27 @@ def test_init_warns_about_same_named_services_across_repos(home, workspace, monk
     rep = bootstrap.init(workspace, crossdep=str(FAKE), claude_code="none", echo=lambda m: None)
     warn = [s.detail for s in rep.steps if s.status == "warn"]
     assert any("user (also in sock-shop)" in w and "--exclude" in w for w in warn)
+
+
+def test_init_on_one_repo_keeps_its_mcp_json_out_of_git(home, tmp_path):
+    repo = _git_repo(tmp_path / "solo")
+    rep = bootstrap.init(repo, crossdep=str(FAKE), echo=lambda _: None)
+    assert rep.ok, rep.to_dict()
+    assert json.loads((repo / ".mcp.json").read_text())["mcpServers"]["sarathi"]
+    entry = [st for st in rep.steps if st.name == "Claude Code entry"][0]
+    assert "info/exclude" in entry.detail
+    # nothing for a run's delivery to commit
+    status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=repo, capture_output=True, text=True)
+    assert status.stdout == ""
+    # a rerun doesn't add the line twice
+    bootstrap.init(repo, crossdep=str(FAKE), echo=lambda _: None)
+    assert (repo / ".git" / "info" / "exclude").read_text().count("/.mcp.json") == 1
+
+
+def test_init_leaves_a_tracked_mcp_json_alone(home, tmp_path):
+    repo = _git_repo(tmp_path / "solo", {".mcp.json": '{"mcpServers": {"team": {"command": "x"}}}\n'})
+    before = (repo / ".mcp.json").read_text()
+    rep = bootstrap.init(repo, crossdep=str(FAKE), echo=lambda _: None)
+    entry = [st for st in rep.steps if st.name == "Claude Code entry"][0]
+    assert entry.status == "warn" and "part of the repo" in entry.detail
+    assert (repo / ".mcp.json").read_text() == before

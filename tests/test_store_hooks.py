@@ -64,3 +64,34 @@ def test_guard_hook(tmp_path):
     assert not deny("Edit", {"file_path": str(tmp_path / "src/app.py")})
     assert not deny("Bash", {"command": "python -m pytest -q"})
     assert not deny("Read", {"file_path": "/etc/hosts"})
+
+
+def test_guard_hook_refuses_shell_reads_of_secrets(tmp_path):
+    (tmp_path / "credentials").write_text("x")
+    g = make_guard_hook(tmp_path, [])
+    deny = lambda cmd: _decision(_call(g, {"tool_name": "Bash", "tool_input": {"command": cmd}})) == "deny"  # noqa: E731
+    for cmd in [
+        "cat .env",
+        "source .env.local && pytest",
+        "docker run --env-file=.env app",
+        "grep -r key ~/.aws/",
+        "less ~/.ssh/id_rsa",
+        "cat config/prod.pem",
+        "cat credentials",
+        "terraform show terraform.tfstate",
+        "printenv",
+        "env | grep ANTHROPIC",
+        "echo $ANTHROPIC_AUTH_TOKEN",
+        "cat /proc/self/environ",
+    ]:
+        assert deny(cmd), cmd
+    for cmd in [
+        "python -m pytest -q",
+        "cat .env.example",
+        "env FOO=1 pytest",
+        "echo $HOME",
+        "export PATH=$PATH:/opt/bin",
+        "pytest tests/test_secretfiles.py",
+        "grep -F '$' app.py",
+    ]:
+        assert not deny(cmd), cmd

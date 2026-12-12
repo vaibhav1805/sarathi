@@ -31,8 +31,11 @@ A way around any of these is a security bug, and we want to hear about it.
   output goes to the model after masking. Masking misses values it doesn't
   recognise. Use `--no-local-tools`, `--no-mcp` or `--no-explore` where that
   matters.
-- **Secret-file guards have gaps.** The worker's shell and review-council
-  reviewers are not yet refused reads of secret-looking files.
+- **Secret-file guards are patterns, not a sandbox.** Every agent's file tools,
+  review-council reviewers included, are refused secret-looking files, and the
+  worker's shell is refused commands that name one or print credentials. A
+  script that reads a secret indirectly, or a content search across the repo,
+  can still reach one.
 - **Delivery commits the whole working tree.** Every non-ignored change is
   committed on `sarathi/<run>`, and pushed with `--pr`. Start from a clean
   checkout.
