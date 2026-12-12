@@ -42,6 +42,7 @@ class RepoContext:
     crossdep_db: str | None = None
     crossdep_bin: str | None = None
     graphify_graph: str | None = None
+    impact: str = ""  # callers of the services the request names, from crossdep
 
     def render(self) -> str:
         parts = [f"Repo root: {self.root}"]
@@ -51,9 +52,11 @@ class RepoContext:
             parts.append("Convention files (read them): " + ", ".join(self.conventions))
         if self.crossdep_db:
             parts.append(
-                f"crossdep dependency database: {self.crossdep_db} (MCP tools available: "
-                "get_dependencies, get_dependents, find_services, get_owner)"
+                f"crossdep dependency database: {self.crossdep_db} (MCP tools available: get_dependencies, "
+                "get_dependents, get_edge_evidence, get_edge_code, find_services, get_owner)"
             )
+        if self.impact:
+            parts.append(self.impact)
         if self.graphify_graph:
             parts.append(f"Graphify code graph: {self.graphify_graph}")
         listing = "\n".join(self.files) + ("\n... (truncated)" if self.truncated else "")

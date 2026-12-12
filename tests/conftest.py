@@ -18,3 +18,32 @@ def sample_repo(tmp_path: Path) -> Path:
     run("git", "add", "-A")
     run("git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "init")
     return repo
+
+
+def _git_init(repo: Path) -> None:
+    run = lambda *a: subprocess.run(a, cwd=repo, check=True, capture_output=True)  # noqa: E731
+    run("git", "init", "-q", "-b", "main")
+    run("git", "add", "-A")
+    run("git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "init")
+
+
+@pytest.fixture
+def minishop(tmp_path: Path) -> Path:
+    """payment <- web (frontend + gateway) <- loadgen, as a git repo."""
+    repo = tmp_path / "shop"
+    shutil.copytree(ROOT / "tests" / "fixtures" / "minishop", repo)
+    _git_init(repo)
+    return repo
+
+
+@pytest.fixture
+def minishop_graph():
+    from sarathi.impact import Evidence, StaticGraph
+
+    return StaticGraph(
+        owners={"payment": "payment", "web": "web", "gateway": "web", "loadgen": "loadgen"},
+        edges={
+            "web->payment": [Evidence("docker-compose.yaml", 12, "compose depends_on", "crossdep:compose")],
+            "loadgen->web": [Evidence("docker-compose.yaml", 20, "http address in HOST", "crossdep:compose")],
+        },
+    )

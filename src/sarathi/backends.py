@@ -38,7 +38,7 @@ class Hooks:
 
 
 class Backend(Protocol):
-    def derive_contract(self, prompt: str, ctx: RepoContext) -> tuple[dict[str, Any], float]: ...
+    def derive_contract(self, prompt: str, ctx: RepoContext, feedback: str = "") -> tuple[dict[str, Any], float]: ...
     def work(self, brief: str, repo: Path, hooks: Hooks, budget_usd: float | None) -> WorkResult: ...
     def review(self, question: str, repo: Path, contract: GoalContract) -> tuple[bool, str, float]: ...
 
@@ -58,7 +58,18 @@ Rules for the contract:
 - Keep the existing test suite green: add a criterion that runs it when one exists.
 - Use kind=review only for things no command can judge (naming, docs tone); mark them blocking=false
   unless the request is about exactly that.
-- Put existing tests the worker could weaken in protected_paths.
+- Put existing tests the worker could weaken in protected_paths. To protect one test or function and
+  leave the rest of the file editable, write path::name (a pytest node id, Class::method, a Go TestX,
+  a JS it() title).
+- Cross-service impact: list in `services` every service whose behaviour or API this change alters
+  (use the crossdep names). For EVERY caller of those services named in the repo facts or found with
+  the dependency tools (get_dependents, get_edge_evidence, get_edge_code), add a blocking check that
+  proves the caller still works after the change and set its `protects` to "caller->service". Look at
+  the caller's real call sites (the file:line evidence) and check those: a route it requests still
+  exists, a client it uses still matches, or update-and-check the caller as part of the change.
+  Callers reached through a gateway or another service count too. If a caller truly cannot be
+  affected, add a waiver {edge, reason} instead. Sarathi rejects a contract that leaves a caller
+  neither checked nor waived.
 - Write assumptions you had to make, and what is out of scope.
 - Never include commands that push, deploy, delete outside the repo or need secrets.
 Do not modify any files."""
@@ -125,7 +136,7 @@ class ClaudeBackend:
         anyio.run(go)
         return result, result["cost"], result["text"]
 
-    def derive_contract(self, prompt: str, ctx: RepoContext) -> tuple[dict[str, Any], float]:
+    def derive_contract(self, prompt: str, ctx: RepoContext, feedback: str = "") -> tuple[dict[str, Any], float]:
         from claude_agent_sdk import ClaudeAgentOptions
 
         mcp = self._mcp(ctx)
@@ -141,7 +152,10 @@ class ClaudeBackend:
             max_turns=40,
             output_format={"type": "json_schema", "schema": CONTRACT_SCHEMA},
         )
-        res, cost, _ = self._run(f"Request: {prompt}\n\nRepo facts:\n{ctx.render()}", opts)
+        ask = f"Request: {prompt}\n\nRepo facts:\n{ctx.render()}"
+        if feedback:
+            ask += f"\n\nYour previous contract was rejected. Fix this and answer again:\n{feedback}"
+        res, cost, _ = self._run(ask, opts)
         if res["error"] or not isinstance(res["structured"], dict):
             raise RuntimeError(f"contract derivation failed: {res['error'] or 'no structured output'}")
         return res["structured"], cost
@@ -199,6 +213,7 @@ class FakeBackend:
     """Scripted backend for tests and the offline demo.
 
     contract: what derive_contract returns.
+    revisions: what later derive_contract calls return (after Sarathi sends a contract back).
     steps: one callable per worker *turn*; each edits the repo. Between turns
       the Stop hook runs exactly like it does with a real model, so a block
       sends the fake worker on to its next step.
@@ -206,14 +221,21 @@ class FakeBackend:
 
     contract: dict[str, Any]
     steps: list[Step] = field(default_factory=list)
+    revisions: list[dict[str, Any]] = field(default_factory=list)
+    feedback: list[str] = field(default_factory=list)
+    context: Any = None
     cost_per_call: float = 0.01
     review_verdict: bool = True
     calls: list[str] = field(default_factory=list)
     _turn: int = 0
 
-    def derive_contract(self, prompt: str, ctx: RepoContext) -> tuple[dict[str, Any], float]:
+    def derive_contract(self, prompt: str, ctx: RepoContext, feedback: str = "") -> tuple[dict[str, Any], float]:
+        n = self.calls.count("derive")
         self.calls.append("derive")
-        return dict(self.contract), self.cost_per_call
+        self.feedback.append(feedback)
+        self.context = ctx
+        pick = self.contract if n == 0 or not self.revisions else self.revisions[min(n - 1, len(self.revisions) - 1)]
+        return dict(pick), self.cost_per_call
 
     def work(self, brief: str, repo: Path, hooks: Hooks, budget_usd: float | None) -> WorkResult:
         import anyio

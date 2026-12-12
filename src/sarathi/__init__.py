@@ -5,4 +5,4 @@ Sarathi turns a vague prompt into a goal contract (an explicit list of what
 decides "done" with an independent verifier instead of the agent's own word.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

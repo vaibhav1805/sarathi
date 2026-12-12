@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import __version__
 from .context import gather
-from .contract import ContractError, GoalContract
+from .contract import GoalContract
 from .store import Store
 from .verifier import Verifier
 
@@ -44,6 +44,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         open_pr=args.pr,
         deliver=not args.no_deliver,
         crossdep_db=args.crossdep_db,
+        impact_depth=args.impact_depth,
     )
     cmd = Commander(_backend(args), store, cfg, approve=None if args.yes else _approve_interactive, echo=print)
     out = cmd.run(args.prompt, args.repo)
@@ -57,24 +58,30 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_contract(args: argparse.Namespace) -> int:
-    ctx = gather(args.repo, crossdep_db=args.crossdep_db)
-    raw, cost = _backend(args).derive_contract(args.prompt, ctx)
-    try:
-        c = GoalContract.from_dict(raw, prompt=args.prompt)
-    except ContractError as exc:
-        print(f"model returned an invalid contract: {exc}", file=sys.stderr)
-        print(json.dumps(raw, indent=2))
+    """Derive the contract the same way `run` does (callers checked, auto checks added), then stop."""
+    from .commander import Commander, RunConfig
+
+    store = Store(args.db)
+    cfg = RunConfig(budget_usd=None, deliver=False, crossdep_db=args.crossdep_db, impact_depth=args.impact_depth)
+    out = Commander(_backend(args), store, cfg, approve=lambda c: False).run(args.prompt, args.repo)
+    for w in out.warnings:
+        print(f"warning: {w}", file=sys.stderr)
+    if out.contract is None:
         return 1
     if args.out:
-        Path(args.out).write_text(c.to_json())
-    print(c.render())
-    print(f"\n(cost ${cost:.4f})", file=sys.stderr)
+        Path(args.out).write_text(out.contract.to_json())
+    print(out.contract.render())
+    print(f"\n(cost ${out.cost_usd:.4f})", file=sys.stderr)
     return 0
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
+    from .impact import graph_for
+
     c = GoalContract.from_dict(json.loads(Path(args.contract).read_text()))
-    report = Verifier(Path(args.repo)).verify(c, include_reviews=False)
+    ctx = gather(args.repo, crossdep_db=args.crossdep_db)
+    graph = graph_for(Path(args.repo), ctx.crossdep_db, ctx.crossdep_bin)
+    report = Verifier(Path(args.repo), graph=graph).verify(c, include_reviews=False)
     print(report.summary())
     return 0 if report.passed else 1
 
@@ -107,6 +114,9 @@ def main(argv: list[str] | None = None) -> int:
             help="path to your installed `claude` (default: $SARATHI_CLAUDE_CLI, else the CLI bundled with the Agent SDK)",
         )
         sp.add_argument("--crossdep-db", default=None, help="crossdep database for cross-service context")
+        sp.add_argument(
+            "--impact-depth", type=int, default=2, help="hops of callers the contract must check or waive (default 2)"
+        )
 
     r = sub.add_parser("run", help="derive a contract, run the worker, verify, deliver")
     r.add_argument("prompt")
@@ -127,6 +137,7 @@ def main(argv: list[str] | None = None) -> int:
     v = sub.add_parser("verify", help="run a contract's deterministic checks")
     v.add_argument("contract")
     v.add_argument("--repo", default=".")
+    v.add_argument("--crossdep-db", default=None, help="crossdep database, for the impact-scope check")
     v.set_defaults(func=cmd_verify)
 
     s = sub.add_parser("show", help="list runs, or show one run's plan graph")

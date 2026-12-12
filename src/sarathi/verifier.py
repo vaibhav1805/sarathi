@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+from . import protect
 from .contract import Criterion, GoalContract
 from .policy import CommandPolicy, PolicyError
 
@@ -65,12 +66,14 @@ class Verifier:
         reviewer: Reviewer | None = None,
         timeout: float = 600,
         env: dict[str, str] | None = None,
+        graph=None,
     ) -> None:
         self.repo = Path(repo).resolve()
         self.policy = policy or CommandPolicy()
         self.reviewer = reviewer
         self.timeout = timeout
         self.env = env
+        self.graph = graph  # impact.DepGraph, for kind=impact_scope
 
     def verify(self, contract: GoalContract, include_reviews: bool = True) -> Report:
         report = Report()
@@ -99,6 +102,10 @@ class Verifier:
                     return CheckResult(c.id, False, c.blocking, f"{c.path} not found")
                 ok = re.search(c.pattern or "", p.read_text(errors="replace"), re.MULTILINE) is not None
                 return CheckResult(c.id, ok, c.blocking, "pattern found" if ok else f"/{c.pattern}/ not in {c.path}")
+            if c.kind == "function_unchanged":
+                return self._function(c)
+            if c.kind == "impact_scope":
+                return self._scope(c, contract)
             if c.kind == "review":
                 if self.reviewer is None:
                     return CheckResult(c.id, not c.blocking, c.blocking, "no reviewer configured")
@@ -107,6 +114,26 @@ class Verifier:
         except PolicyError as exc:
             return CheckResult(c.id, False, c.blocking, str(exc))
         return CheckResult(c.id, False, c.blocking, f"unknown kind {c.kind}")
+
+    def _function(self, c: Criterion) -> CheckResult:
+        entry = f"{c.path}::{c.pattern}"
+        self._safe_path(c.path or "")
+        now = protect.snapshot(self.repo, entry)
+        if now is None:
+            return CheckResult(c.id, False, c.blocking, f"{entry} was removed or can no longer be found")
+        if now != c.expect:
+            return CheckResult(c.id, False, c.blocking, f"{entry} was changed; it is protected")
+        return CheckResult(c.id, True, c.blocking, "unchanged")
+
+    def _scope(self, c: Criterion, contract: GoalContract) -> CheckResult:
+        if self.graph is None:
+            return CheckResult(c.id, True, c.blocking, "no dependency graph; scope not checked")
+        from .impact import scope_violations
+
+        bad, summary = scope_violations(self.graph, self.repo, contract)
+        if bad:
+            return CheckResult(c.id, False, c.blocking, "; ".join(bad))
+        return CheckResult(c.id, True, c.blocking, summary)
 
     def _command(self, c: Criterion) -> CheckResult:
         cmd = c.run or ""

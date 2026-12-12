@@ -10,13 +10,15 @@ so the graph grows to show what actually happened.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import impact, protect
 from .backends import Backend, Hooks
 from .context import gather
-from .contract import ContractError, GoalContract
+from .contract import ContractError, Criterion, GoalContract
 from .delivery import Delivery, deliver
 from .hooks import make_guard_hook, make_stop_hook
 from .store import Store
@@ -32,6 +34,7 @@ class RunConfig:
     deliver: bool = True
     crossdep_db: str | None = None
     check_timeout: float = 600
+    impact_depth: int = 2  # how many hops of callers the contract must cover
 
 
 @dataclass
@@ -65,12 +68,14 @@ class Commander:
         config: RunConfig | None = None,
         approve: Callable[[GoalContract], bool] | None = None,
         echo: Callable[[str], None] | None = None,
+        graph: impact.DepGraph | None = None,
     ) -> None:
         self.backend = backend
         self.store = store
         self.cfg = config or RunConfig()
         self.approve = approve
         self.echo = echo or (lambda s: None)
+        self.graph = graph
 
     # -- helpers ------------------------------------------------------------
     def _remaining(self, run_id: str) -> float | None:
@@ -105,20 +110,42 @@ class Commander:
             {"files": len(ctx.files), "tests": ctx.test_commands, "crossdep": ctx.crossdep_db, "graphify": ctx.graphify_graph},
         )
 
+        graph = self.graph or impact.graph_for(repo, ctx.crossdep_db, ctx.crossdep_bin)
+        if graph is not None:
+            n_imp0 = self.store.add_node(run_id, "impact", "Find callers of the services the request names", after=n_ctx)
+            named = impact.services_named(prompt, graph.services())
+            pre = impact.callers_of(graph, repo, named, self.cfg.impact_depth)
+            ctx.impact = impact.render(pre)
+            self.store.set_node(n_imp0, "done", {"services": named, "callers": [c.edge for c in pre]})
+            n_ctx = n_imp0
+
         # 1. Goal contract ---------------------------------------------------
         n_con = self.store.add_node(run_id, "contract", "Derive the goal contract", after=n_ctx)
         self.store.set_node(n_con, "running")
+        feedback = ""
+        callers: list[impact.Caller] = []
         try:
-            raw, cost = self.backend.derive_contract(prompt, ctx)
-            self.store.add_cost(run_id, n_con, cost)
-            contract = GoalContract.from_dict(raw, prompt=prompt)
+            for round_ in (1, 2):
+                raw, cost = self.backend.derive_contract(prompt, ctx, feedback)
+                self.store.add_cost(run_id, n_con, cost)
+                contract = GoalContract.from_dict(raw, prompt=prompt)
+                if graph is None:
+                    break
+                feedback, callers = self._impact_feedback(graph, repo, contract)
+                if not feedback:
+                    break
+                self.store.log(run_id, "contract", f"contract sent back (round {round_}): {feedback}", n_con)
+                self.echo(f"contract sent back: {feedback}")
+            else:
+                raise ContractError("contract still leaves callers unchecked: " + feedback)
         except (ContractError, RuntimeError) as exc:
             self.store.set_node(n_con, "failed", {"error": str(exc)})
             out.warnings.append(str(exc))
             return self._finish(out, "failed")
+        out.warnings += self._add_auto_checks(contract, repo, graph is not None)
         out.contract = contract
         self.store.set_run(run_id, contract_json=contract.to_json())
-        self.store.set_node(n_con, "done", contract.to_dict())
+        self.store.set_node(n_con, "done", {**contract.to_dict(), "callers": [c.edge for c in callers]})
         self.echo(contract.render())
 
         if self.approve is not None and not self.approve(contract):
@@ -126,6 +153,7 @@ class Commander:
 
         verifier = Verifier(
             repo,
+            graph=graph,
             timeout=self.cfg.check_timeout,
             reviewer=_BackendReviewer(self.backend, lambda c: self.store.add_cost(run_id, None, c)),
         )
@@ -206,6 +234,70 @@ class Commander:
                 prev = n_rep
         out.report = report
         return self._finish(out, "failed")
+
+    # -- contract checks ----------------------------------------------------
+    def _impact_feedback(self, graph, repo: Path, contract: GoalContract) -> tuple[str, list[impact.Caller]]:
+        known = set(graph.services())
+        unknown = [s for s in contract.services if s not in known]
+        if unknown:
+            return (
+                f"services {', '.join(unknown)} are not in the dependency graph; use these names: {', '.join(sorted(known))}",
+                [],
+            )
+        callers = impact.callers_of(graph, repo, contract.services, self.cfg.impact_depth)
+        gaps = impact.coverage_gaps(contract, callers)
+        if not gaps:
+            return "", callers
+        detail = impact.render([c for c in callers if c.edge in gaps])
+        return (
+            "these callers of the changed services have no blocking check with protects set and no waiver: "
+            + ", ".join(gaps)
+            + "\n"
+            + detail
+        ), callers
+
+    @staticmethod
+    def _add_auto_checks(contract: GoalContract, repo: Path, have_graph: bool) -> list[str]:
+        """Checks Sarathi adds itself: protected functions stay unchanged; changes stay in scope."""
+        warnings = []
+        ids = {c.id for c in contract.criteria}
+
+        def uid(base: str) -> str:
+            base = re.sub(r"[^A-Za-z0-9_.-]+", "-", base).strip("-")[:60] or "check"
+            n, out = 2, base
+            while out in ids:
+                out, n = f"{base}-{n}", n + 1
+            ids.add(out)
+            return out
+
+        for entry in contract.protected_paths:
+            parts = protect.split(entry)
+            if parts is None:
+                continue
+            fp = protect.snapshot(repo, entry)
+            if fp is None:
+                warnings.append(f"protected {entry} was not found before work; not checked")
+                continue
+            path, names = parts
+            contract.criteria.append(
+                Criterion(
+                    id=uid("keep-" + names[-1]),
+                    description=f"Protected {entry} is unchanged",
+                    kind="function_unchanged",
+                    path=path,
+                    pattern="::".join(names),
+                    expect=fp,
+                )
+            )
+        if have_graph:
+            contract.criteria.append(
+                Criterion(
+                    id=uid("impact-scope"),
+                    description="Every service the change touches that has callers is covered by this contract",
+                    kind="impact_scope",
+                )
+            )
+        return warnings
 
     # -- text ---------------------------------------------------------------
     @staticmethod

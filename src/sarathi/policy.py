@@ -44,8 +44,12 @@ class CommandPolicy:
 
 
 def is_protected(rel_path: str, protected: list[str]) -> bool:
+    """Whole-file protection. Entries naming one function (path::name) leave the file
+    editable; Sarathi checks those functions separately (see protect.py)."""
     rel = rel_path.lstrip("./")
     for pat in protected:
+        if "::" in pat:
+            continue
         p = pat.lstrip("./")
         if rel == p or fnmatch.fnmatch(rel, p) or rel.startswith(p.rstrip("/") + "/"):
             return True

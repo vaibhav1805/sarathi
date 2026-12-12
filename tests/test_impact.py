@@ -1,0 +1,115 @@
+import json
+import os
+import subprocess
+from pathlib import Path
+
+from sarathi import impact
+from sarathi.contract import GoalContract
+
+FAKE_CROSSDEP = str(Path(__file__).parent / "fakes" / "crossdep")
+
+
+def contract(**kw):
+    base = {
+        "goal": "rename payment's pay route",
+        "services": ["payment"],
+        "criteria": [{"id": "c", "description": "d", "kind": "command", "run": "true"}],
+    }
+    base.update(kw)
+    return GoalContract.from_dict(base)
+
+
+def test_call_sites_find_every_caller(minishop):
+    hits = {(f, n) for f, n, _ in impact.call_sites(minishop, "payment")}
+    assert ("web/static/app.js", 3) in hits
+    assert ("gateway/nginx.conf", 1) in hits
+    assert ("loadgen/run.py", 5) in hits
+    assert not any(f.startswith("payment/") for f, _ in hits)
+
+
+def test_callers_include_transitive_with_call_sites(minishop, minishop_graph):
+    callers = {c.edge: c for c in impact.callers_of(minishop_graph, minishop, ["payment"], depth=2)}
+    assert set(callers) == {"web->payment", "loadgen->payment"}
+    web = callers["web->payment"]
+    assert web.depth == 1
+    assert {e.file for e in web.evidence} >= {"docker-compose.yaml", "web/static/app.js", "gateway/nginx.conf"}
+    lg = callers["loadgen->payment"]
+    assert lg.depth == 2 and lg.via == "web"
+    assert any(e.file == "loadgen/run.py" and e.origin == "call-site" for e in lg.evidence)
+    text = impact.render(list(callers.values()))
+    assert "loadgen->payment" in text and "2 hops via web" in text and "loadgen/run.py:5" in text
+
+
+def test_only_direct_callers_at_depth_one(minishop, minishop_graph):
+    assert [c.edge for c in impact.callers_of(minishop_graph, minishop, ["payment"], depth=1)] == ["web->payment"]
+
+
+def test_services_named():
+    assert impact.services_named("Rename payment's /pay route", ["payment", "web", "load-gen"]) == ["payment"]
+    assert impact.services_named("the load-gen breaks", ["load", "load-gen"]) == ["load-gen"]
+
+
+def test_coverage_gaps_and_waivers(minishop, minishop_graph):
+    callers = impact.callers_of(minishop_graph, minishop, ["payment"], depth=2)
+    assert impact.coverage_gaps(contract(), callers) == ["web->payment", "loadgen->payment"]
+    c = contract(
+        criteria=[
+            {"id": "web", "description": "d", "kind": "command", "run": "true", "protects": "web->payment"},
+            {
+                "id": "adv",
+                "description": "d",
+                "kind": "command",
+                "run": "true",
+                "protects": "loadgen->payment",
+                "blocking": False,
+            },
+        ]
+    )
+    assert impact.coverage_gaps(c, callers) == ["loadgen->payment"]  # advisory checks don't count
+    c.waivers = GoalContract.from_dict(
+        {**c.to_dict(), "waivers": [{"edge": "loadgen->payment", "reason": "load tests only"}]}
+    ).waivers
+    assert impact.coverage_gaps(c, callers) == []
+
+
+def test_scope_violations(minishop, minishop_graph):
+    assert impact.scope_violations(minishop_graph, minishop, contract()) == ([], "changed services: none")
+    (minishop / "payment" / "app.py").write_text("# changed\n")
+    (minishop / "web" / "static" / "app.js").write_text("// changed\n")
+    bad, _ = impact.scope_violations(minishop_graph, minishop, contract())
+    assert len(bad) == 1 and bad[0].startswith("web changed") and "loadgen" in bad[0]
+    ok = contract(criteria=[{"id": "w", "description": "d", "kind": "command", "run": "true", "protects": "web->payment"}])
+    assert impact.scope_violations(minishop_graph, minishop, ok)[0] == []  # updating a protected caller is fine
+
+
+def test_scope_outside_git(tmp_path, minishop_graph):
+    assert impact.scope_violations(minishop_graph, tmp_path, contract())[0] == []
+
+
+def test_repo_relative(tmp_path):
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web" / "Dockerfile").write_text("x")
+    assert impact.repo_relative(tmp_path, "robot-shop/web/Dockerfile") == "web/Dockerfile"
+    assert impact.repo_relative(tmp_path, "elsewhere/x") == "elsewhere/x"
+
+
+def test_crossdep_cli_graph(minishop):
+    g = impact.CrossdepGraph(FAKE_CROSSDEP, "unused.db", minishop)
+    assert g.services() == ["payment", "web", "loadgen"]
+    assert g.owner("gateway/nginx.conf") == "web"
+    assert g.owner("nowhere/x") is None
+    assert g.dependents("payment", 2) == [("web", 1, 0.75), ("loadgen", 2, 0.75)]
+    ev = g.evidence("web", "payment")
+    assert ev[0].file == "shop/docker-compose.yaml" and ev[0].line == 12 and ev[0].origin == "crossdep:compose"
+    edges = [c.edge for c in impact.callers_of(g, minishop, ["payment"], 2)]
+    assert edges == ["web->payment", "loadgen->payment"]
+
+
+def test_crossdep_cli_failure_is_empty(tmp_path):
+    g = impact.CrossdepGraph(str(tmp_path / "missing-binary"), "x.db", tmp_path)
+    assert g.services() == [] and g.dependents("a", 1) == [] and g.owner("a") is None
+
+
+def test_fake_cli_is_valid_json():
+    out = subprocess.run([FAKE_CROSSDEP, "services", "--json"], capture_output=True, text=True, env=os.environ)
+    assert json.loads(out.stdout)

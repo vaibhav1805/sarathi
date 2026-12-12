@@ -45,7 +45,9 @@ prompt ──► context ──► goal contract ──► (you approve) ──�
 
 - **Goal contract.** A small JSON document derived from your prompt and the repo:
   the goal, a list of criteria ("done means…"), assumptions, what is out of scope,
-  and files the worker must not edit (for example existing tests it could weaken).
+  and files or single functions the worker must not edit (for example existing
+  tests it could weaken). With a crossdep database it also covers the callers of
+  the services it changes (see below).
   Every contract needs at least one *blocking deterministic* check: a command
   that must exit 0, a file that must exist, or a file that must match a pattern.
   Review questions for a fresh model are allowed but are advisory only.
@@ -123,12 +125,50 @@ products offer claude.ai sign-in.
 
 ## Cross-service context
 
-If a [crossdep](https://github.com/vaibhav1805/crossdep) database is found
-(`--crossdep-db`, `$CROSSDEP_DB` or `crossdep.db` in the repo) and the
-`crossdep` binary is on `PATH`, Sarathi gives the contract step crossdep's
-read-only MCP tools, so the contract can account for services that call the
-code being changed. A Graphify `graph.json` in `graphify-out/` is mentioned in
-the context too.
+Seen from one service, an API change is often trivial. The callers are what
+break. When Sarathi has a [crossdep](https://github.com/vaibhav1805/crossdep)
+database (`--crossdep-db`, `$CROSSDEP_DB` or `crossdep.db` in the repo) and the
+`crossdep` binary on `PATH`, the contract has to account for them:
+
+1. **Before the contract.** Sarathi asks crossdep who calls the services your
+   prompt names, up to two hops (`--impact-depth`), and finds the real call sites
+   (gateway routes such as `/api/payment/`, `http://payment:` URLs, `PAYMENT_HOST`
+   variables). The deriving model sees each caller with file-and-line evidence,
+   and gets crossdep's MCP tools (`get_dependents`, `get_edge_evidence`,
+   `get_edge_code`, ...).
+2. **After the contract.** The contract lists the `services` it changes. Every
+   caller of those services needs a blocking check marked
+   `"protects": "caller->service"`, or a waiver with a reason. If one is missing,
+   the contract goes back to the model once with the gaps and their evidence;
+   if it is still missing, the run stops before any code is written.
+3. **After each attempt.** The `impact-scope` check maps the changed files to
+   services. Changing a service that has callers, when the contract neither
+   declares it nor protects it as a caller, fails the run's checks.
+
+`examples/robot_shop_demo.py` runs this on
+[robot-shop](https://github.com/instana/robot-shop) at a pinned commit: renaming
+payment's `/pay/<id>` route. crossdep shows that the web frontend calls it
+through its nginx gateway, and that the load generator calls the gateway. A
+payment-only contract would accept the first attempt, which leaves both callers
+posting to the old route; with the callers in the contract, the worker is sent
+back until they are updated. CI runs it with a scripted model.
+
+### Protecting one test or function
+
+A protected path can name a single function instead of a file, so the worker
+can still add tests next to it:
+
+```
+tests/test_slugify.py::test_basic            # pytest node id (also Class::method, [params] ignored)
+cart/cart_test.go::TestAddItem               # Go
+web/cart.spec.js::adds an item               # a JS it()/test() title
+src/test/java/CartTest.java::addsItem        # Java / Kotlin method
+```
+
+Sarathi fingerprints each one before work and adds a blocking check that it
+still exists unchanged.
+
+A Graphify `graph.json` in `graphify-out/` is mentioned in the context too.
 
 ## Important caveats
 
@@ -156,6 +196,8 @@ src/sarathi/
   commander.py  the loop: context, contract, attempts, replan, delivery
   store.py      SQLite plan graph, costs and progress log
   context.py    repo context (files, README, conventions, test commands)
+  impact.py     callers of changed services, via crossdep; coverage and scope checks
+  protect.py    function-level protection (path::name)
   delivery.py   branch, commit, optional draft PR
   cli.py        `sarathi` command
 ```

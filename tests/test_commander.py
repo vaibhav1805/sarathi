@@ -85,3 +85,12 @@ def test_no_deliver_leaves_tree_uncommitted(sample_repo, tmp_path):
     out, _ = _run(sample_repo, tmp_path, FakeBackend(FAKE_CONTRACT, steps=[step_partial, step_right]), deliver=False)
     assert out.status == "done" and out.delivery is None
     assert "textkit/slug.py" in _git(sample_repo, "status", "--porcelain")
+
+
+def test_state_inside_repo_is_never_committed(sample_repo):
+    store = Store(sample_repo / ".sarathi" / "sarathi.db")  # state kept inside the repo
+    fb = FakeBackend(FAKE_CONTRACT, steps=[step_partial, step_right])
+    out = Commander(fb, store, RunConfig()).run("x", sample_repo)
+    assert out.status == "done"
+    files = _git(sample_repo, "show", "--name-only", "--format=", "HEAD").split()
+    assert sorted(files) == ["tests/test_unicode.py", "textkit/slug.py"]

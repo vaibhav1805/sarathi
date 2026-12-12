@@ -1,6 +1,6 @@
 name: Real model demo
 
-# Manual only. Runs the sample-repo demo against a real model through the
+# Manual only. Runs a demo against a real model through the
 # Claude Agent SDK. Needs either the ANTHROPIC_API_KEY secret, or both
 # ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN (a gateway such as OpenRouter).
 on:
@@ -12,6 +12,14 @@ on:
       model:
         description: "Model id (blank = Claude Code default)"
         default: ""
+      demo:
+        description: "Which demo"
+        type: choice
+        default: textkit
+        options:
+          - textkit
+          - robot-shop
+          - robot-shop-contract-only
 
 permissions:
   contents: read
@@ -25,8 +33,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-go@v5
+        if: startsWith(inputs.demo, 'robot-shop')
+        with:
+          go-version: stable
+          cache: false
       - name: Install
-        run: pip install -e .
+        env:
+          DEMO: ${{ inputs.demo }}
+        run: |
+          pip install -e .
+          case "$DEMO" in robot-shop*) go install github.com/vaibhav1805/crossdep/cmd/crossdep@v0.2.1 ;; esac
       - name: Check inputs and secrets
         env:
           BUDGET: ${{ inputs.budget }}
@@ -45,6 +62,7 @@ jobs:
           SECRET_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
           MODEL: ${{ inputs.model }}
           BUDGET: ${{ inputs.budget }}
+          DEMO: ${{ inputs.demo }}
         run: |
           # export only what is set, so an empty variable never overrides another option
           [ -n "$SECRET_API_KEY" ] && export ANTHROPIC_API_KEY="$SECRET_API_KEY"
@@ -52,4 +70,9 @@ jobs:
           [ -n "$SECRET_AUTH_TOKEN" ] && export ANTHROPIC_AUTH_TOKEN="$SECRET_AUTH_TOKEN"
           [ -n "$MODEL" ] && export SARATHI_MODEL="$MODEL"
           unset SECRET_API_KEY SECRET_BASE_URL SECRET_AUTH_TOKEN
-          python examples/demo.py --real --budget "$BUDGET"
+          case "$DEMO" in
+            textkit) python -u examples/demo.py --real --budget "$BUDGET" ;;
+            robot-shop) python -u examples/robot_shop_demo.py --real --budget "$BUDGET" --crossdep "$(go env GOPATH)/bin/crossdep" ;;
+            robot-shop-contract-only) python -u examples/robot_shop_demo.py --real --contract-only --budget "$BUDGET" --crossdep "$(go env GOPATH)/bin/crossdep" ;;
+            *) echo "::error::unknown demo"; exit 1 ;;
+          esac

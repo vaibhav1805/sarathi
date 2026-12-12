@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Stand-in for the crossdep CLI: canned --json answers for the minishop fixture."""
+import json
+import sys
+
+args = [a for a in sys.argv[1:]]
+cmd = args[0]
+EDGES = {
+    ("web", "payment"): [{"source": "shop/docker-compose.yaml", "line": 12, "detail": "compose depends_on", "reader": "compose"}],
+    ("loadgen", "web"): [{"source": "shop/docker-compose.yaml", "line": 20, "detail": "http address in HOST", "reader": "compose"}],
+}
+OWNERS = {"payment": "payment", "web": "web", "gateway": "web", "loadgen": "loadgen"}
+if cmd == "services":
+    out = [{"id": s, "kind": "service"} for s in ("payment", "web", "loadgen")]
+elif cmd == "owner":
+    top = args[1].split("/")[0]
+    out = {"query": args[1], "service": OWNERS.get(top)}
+    if out["service"] is None:
+        sys.exit(1)
+elif cmd == "dependents":
+    svc = args[1]
+    depth = int(args[args.index("--depth") + 1]) if "--depth" in args else 1
+    res, frontier, seen = [], [svc], set()
+    for d in range(1, depth + 1):
+        nxt = []
+        for s in frontier:
+            for (a, b) in EDGES:
+                if b == s and a not in seen and a != svc:
+                    seen.add(a)
+                    nxt.append(a)
+                    res.append({"node": a, "kind": "service", "depth": d, "confidence": 0.75})
+        frontier = nxt
+    out = {"service": svc, "dependents": res}
+elif cmd == "edge":
+    out = {"evidence": EDGES.get((args[1], args[2]), [])}
+else:
+    sys.exit(2)
+print(json.dumps(out))

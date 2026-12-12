@@ -19,8 +19,9 @@ class Delivery:
     note: str = ""
 
 
-# Never commit caches a check run may have left behind, even without a .gitignore.
+# Never commit Sarathi's own state, or caches a check run may have left behind, even without a .gitignore.
 _EXCLUDE = [
+    ":(exclude,glob)**/.sarathi/**",
     ":(exclude,glob)**/__pycache__/**",
     ":(exclude,glob)**/.pytest_cache/**",
     ":(exclude,glob)**/.ruff_cache/**",

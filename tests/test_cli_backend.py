@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 from demo import FAKE_CONTRACT
@@ -15,6 +16,41 @@ def test_cli_verify_and_show(sample_repo, tmp_path, capsys):
     assert cli.main(["verify", str(cfile), "--repo", str(sample_repo)]) == 1  # bug not fixed yet
     assert "[FAIL] accents-fixed" in capsys.readouterr().out
     assert cli.main(["--db", str(tmp_path / "s.db"), "show"]) == 0
+
+
+def test_cli_verify_with_crossdep_and_protected_function(minishop, tmp_path, capsys, monkeypatch):
+    from pathlib import Path
+
+    from sarathi import protect
+
+    fake = Path(__file__).parent / "fakes"
+    monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
+    (tmp_path / "x.db").write_text("")
+    c = {
+        "goal": "g",
+        "services": ["payment"],
+        "criteria": [
+            {"id": "ok", "description": "d", "kind": "command", "run": "true"},
+            {
+                "id": "keep-health",
+                "description": "d",
+                "kind": "function_unchanged",
+                "path": "payment/app.py",
+                "pattern": "health",
+                "expect": protect.snapshot(minishop, "payment/app.py::health"),
+            },
+            {"id": "impact-scope", "description": "d", "kind": "impact_scope"},
+        ],
+    }
+    cfile = tmp_path / "c.json"
+    cfile.write_text(json.dumps(c))
+    args = ["verify", str(cfile), "--repo", str(minishop), "--crossdep-db", str(tmp_path / "x.db")]
+    assert cli.main(args) == 0
+    (minishop / "gateway" / "nginx.conf").write_text("changed\n")
+    (minishop / "payment" / "app.py").write_text((minishop / "payment" / "app.py").read_text().replace('"OK"', '"ok"'))
+    assert cli.main(args) == 1
+    out = capsys.readouterr().out
+    assert "[FAIL] keep-health" in out and "[FAIL] impact-scope: web changed" in out
 
 
 def test_context(sample_repo):

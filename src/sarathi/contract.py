@@ -3,19 +3,28 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
 CHECK_KINDS = ("command", "file_exists", "file_contains", "review")
+# Added by Sarathi itself, never by the model.
+AUTO_KINDS = ("function_unchanged", "impact_scope")
+EDGE_RE = re.compile(r"^[\w.-]+->[\w.-]+$")
 
 # JSON schema handed to the model when it derives a contract. Kept flat and
 # strict so a model's answer either validates or is rejected, never guessed at.
 CONTRACT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["goal", "criteria", "assumptions", "out_of_scope", "protected_paths"],
+    "required": ["goal", "services", "criteria", "waivers", "assumptions", "out_of_scope", "protected_paths"],
     "properties": {
         "goal": {"type": "string", "description": "One sentence: the outcome the user wants."},
+        "services": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Services (crossdep names) whose behaviour or API this change alters. Empty if none.",
+        },
         "criteria": {
             "type": "array",
             "minItems": 1,
@@ -33,7 +42,21 @@ CONTRACT_SCHEMA: dict[str, Any] = {
                     "pattern": {"type": "string", "description": "kind=file_contains: regular expression."},
                     "question": {"type": "string", "description": "kind=review: a yes/no question for a fresh reviewer."},
                     "blocking": {"type": "boolean", "description": "If false the result is reported but never blocks done."},
+                    "protects": {
+                        "type": "string",
+                        "description": "'caller->service' when this check proves a caller of a changed service still works.",
+                    },
                 },
+            },
+        },
+        "waivers": {
+            "type": "array",
+            "description": "Callers you deliberately do not check, each with the reason.",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["edge", "reason"],
+                "properties": {"edge": {"type": "string"}, "reason": {"type": "string"}},
             },
         },
         "assumptions": {"type": "array", "items": {"type": "string"}},
@@ -41,7 +64,10 @@ CONTRACT_SCHEMA: dict[str, Any] = {
         "protected_paths": {
             "type": "array",
             "items": {"type": "string"},
-            "description": "Repo-relative paths or globs the worker must not edit (e.g. existing tests it could weaken).",
+            "description": (
+                "Repo-relative paths or globs the worker must not edit (e.g. existing tests it could weaken), "
+                "or one function/test as path::name (pytest node ids, Class::method, Go TestX, a JS it() title)."
+            ),
         },
     },
 }
@@ -62,11 +88,13 @@ class Criterion:
     path: str | None = None
     pattern: str | None = None
     question: str | None = None
+    protects: str | None = None
+    expect: str | None = None  # function_unchanged: fingerprint taken before work
 
     def validate(self) -> None:
         if not self.id or not self.id.strip():
             raise ContractError("criterion id is empty")
-        if self.kind not in CHECK_KINDS:
+        if self.kind not in CHECK_KINDS + AUTO_KINDS:
             raise ContractError(f"criterion {self.id}: unknown kind {self.kind!r}")
         if self.kind == "command" and not (self.run and self.run.strip()):
             raise ContractError(f"criterion {self.id}: kind=command needs 'run'")
@@ -76,6 +104,10 @@ class Criterion:
             raise ContractError(f"criterion {self.id}: kind=file_contains needs 'pattern'")
         if self.kind == "review" and not self.question:
             raise ContractError(f"criterion {self.id}: kind=review needs 'question'")
+        if self.kind == "function_unchanged" and not (self.path and self.pattern and self.expect):
+            raise ContractError(f"criterion {self.id}: kind=function_unchanged needs path, pattern and expect")
+        if self.protects and not EDGE_RE.match(self.protects):
+            raise ContractError(f"criterion {self.id}: protects must look like 'caller->service', got {self.protects!r}")
         if self.path and (self.path.startswith("/") or ".." in self.path.split("/")):
             raise ContractError(f"criterion {self.id}: path must stay inside the repo")
 
@@ -85,9 +117,17 @@ class Criterion:
 
 
 @dataclass
+class Waiver:
+    edge: str
+    reason: str
+
+
+@dataclass
 class GoalContract:
     goal: str
     criteria: list[Criterion]
+    services: list[str] = field(default_factory=list)
+    waivers: list[Waiver] = field(default_factory=list)
     assumptions: list[str] = field(default_factory=list)
     out_of_scope: list[str] = field(default_factory=list)
     protected_paths: list[str] = field(default_factory=list)
@@ -108,6 +148,11 @@ class GoalContract:
             # Done must be decided by something that can be re-run, never by
             # a model's opinion alone.
             raise ContractError("at least one blocking criterion must be deterministic (not kind=review)")
+        for w in self.waivers:
+            if not EDGE_RE.match(w.edge):
+                raise ContractError(f"waiver edge must look like 'caller->service', got {w.edge!r}")
+            if not w.reason.strip():
+                raise ContractError(f"waiver for {w.edge} needs a reason")
         for p in self.protected_paths:
             if p.startswith("/") or ".." in p.split("/"):
                 raise ContractError(f"protected path {p!r} must stay inside the repo")
@@ -126,12 +171,16 @@ class GoalContract:
                     path=c.get("path"),
                     pattern=c.get("pattern"),
                     question=c.get("question"),
+                    protects=c.get("protects") or None,
+                    expect=c.get("expect"),
                 )
                 for c in data["criteria"]
             ]
             contract = cls(
                 goal=str(data["goal"]),
                 criteria=criteria,
+                services=[str(a) for a in data.get("services", [])],
+                waivers=[Waiver(str(w["edge"]), str(w.get("reason", ""))) for w in data.get("waivers", [])],
                 assumptions=[str(a) for a in data.get("assumptions", [])],
                 out_of_scope=[str(a) for a in data.get("out_of_scope", [])],
                 protected_paths=[str(a) for a in data.get("protected_paths", [])],
@@ -152,7 +201,10 @@ class GoalContract:
 
     def render(self) -> str:
         """Human-readable contract, also used as the worker's brief."""
-        lines = [f"Goal: {self.goal}", "", "Done means:"]
+        lines = [f"Goal: {self.goal}"]
+        if self.services:
+            lines.append("Services changed: " + ", ".join(self.services))
+        lines += ["", "Done means:"]
         for c in self.criteria:
             tag = "" if c.blocking else " (advisory)"
             how = {
@@ -160,8 +212,13 @@ class GoalContract:
                 "file_exists": f"{c.path} exists",
                 "file_contains": f"{c.path} matches /{c.pattern}/",
                 "review": f"reviewer answers yes: {c.question}",
+                "function_unchanged": f"{c.path}::{c.pattern} is unchanged",
+                "impact_scope": "every changed service with callers is covered by this contract",
             }[c.kind]
-            lines.append(f"- [{c.id}]{tag} {c.description} -- checked by: {how}")
+            guard = f" [protects {c.protects}]" if c.protects else ""
+            lines.append(f"- [{c.id}]{tag}{guard} {c.description} -- checked by: {how}")
+        if self.waivers:
+            lines += ["", "Callers not checked, on purpose:"] + [f"- {w.edge}: {w.reason}" for w in self.waivers]
         if self.assumptions:
             lines += ["", "Assumptions:"] + [f"- {a}" for a in self.assumptions]
         if self.out_of_scope:
