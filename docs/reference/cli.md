@@ -172,7 +172,7 @@ Safe to run again. See [Set up once, start from Claude Code](../claude-code.md).
 | `--depth` | `2` | How many folder levels to look down for repos |
 | `--exclude REPO` | | Leave this repo out (folder name or path under the workspace; repeatable). Kept for `refresh` and later `init` runs. A clone of Sarathi itself is always left out |
 | `--crossdep PATH` | | Use this crossdep binary |
-| `--crossdep-version` | the pinned, tested release (0.2.3) | Release to download when none is found, checksum checked; `latest` asks GitHub |
+| `--crossdep-version` | the pinned, tested release (0.2.4) | Release to download when none is found, checksum checked; `latest` asks GitHub |
 | `--no-download` | off | Never download; fail if no crossdep is found |
 | `--docs` | off | Also run crossdep's model pass (structure docs, semantic search). Calls a model |
 | `--claude-code` | `project` | `project` (workspace `.mcp.json`), `plugin` or `user` (change your user settings, ask first), `none`. `plugin` needs `sarathi` on your `PATH` and stops with a message if it is not |
