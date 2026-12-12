@@ -405,8 +405,10 @@ def test_agent_budget_fits_inside_the_run(sample_repo, tmp_path, monkeypatch):
             return super().explore(ask, box, max_items, max_turns, budget_usd)
 
     fb = Recording(FAKE_CONTRACT, steps=[step_partial, step_right])
-    Commander(fb, Store(tmp_path / "s.db"), RunConfig(budget_usd=0.2, deliver=False)).run("x", sample_repo)
-    assert seen == {"max_items": 12, "max_turns": 30, "budget": 0.2}  # the run's own cap is lower than 0.5
+    cfg = RunConfig(budget_usd=0.2, explore_budget_usd=0.5, security_budget_usd=0.05, deliver=False)
+    Commander(fb, Store(tmp_path / "s.db"), cfg).run("x", sample_repo)
+    # what is left of the run's own cap, less the reserve for the security review, is lower than 0.5
+    assert seen == {"max_items": 12, "max_turns": 30, "budget": pytest.approx(0.15)}
 
 
 def test_background_run_from_claude_code_explores_too(sample_repo, tmp_path, monkeypatch):

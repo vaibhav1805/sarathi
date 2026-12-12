@@ -42,9 +42,9 @@ approval only if it grew. See [the loop](../loop.md).
 | `--design` | `auto` | Design stage (how this repo should make the change): `auto`, `off`, `always`. With `off`, a failed attempt doesn't add design either |
 | `--security` | `auto` | Security review of the finished change, part of the floor for every code change. `off` only by your choice, with a warning. `always` is accepted and today behaves like `auto`, since every code change already gets the review |
 | `--research-web` | off | Let the research stage search and fetch the web, and look for existing tools when the request builds a new one |
-| `--research-budget` | `0.30` | Cost cap for the research stage, in USD, inside the run's budget |
-| `--design-budget` | `0.30` | Cost cap for the design stage, in USD, inside the run's budget |
-| `--security-budget` | `0.25` | Cost cap per security review round, in USD |
+| `--research-budget` | 6% of `--budget` | A hard cost cap for the research stage, in USD. Without the flag the cap is the share ($0.30 of $5), and the stage may borrow up to one more share from unspent budget that is not reserved |
+| `--design-budget` | 6% of `--budget` | The same for the design stage |
+| `--security-budget` | 5% of `--budget` | A hard cost cap per security review round, in USD ($0.25 of $5 without the flag). One round's cap is kept back as the reserve |
 | `--security-rounds` | `2` | Times high or critical security findings may send the work back, within `--max-attempts`, before the run stops as `stuck` |
 | `--no-scanners` | off | Don't run bandit, gitleaks or semgrep on the changed files, even when installed |
 
@@ -57,7 +57,7 @@ approval only if it grew. See [the loop](../loop.md).
 | `--no-local-tools` | off | Discovery agent: don't run local tools (`kubectl`, `helm`, `gh`, ...) |
 | `--no-workspace` | off | Discovery agent: don't read the workspace's other repos |
 | `--mcp-config FILE` | | Another MCP config file (JSON with `mcpServers`) to read as well; repeatable |
-| `--explore-budget` | `0.5` | Cost cap for the discovery agent, in USD, inside the run's budget |
+| `--explore-budget` | 10% of `--budget` | A hard cost cap for the discovery agent, in USD. Without the flag the cap is the share ($0.50 of $5), and the agent may borrow up to one more share from unspent budget that is not reserved |
 | `--no-relevance` | off | Keep everything discovery found instead of dropping what reviewers call unrelated |
 
 **Review council**
@@ -71,7 +71,8 @@ approval only if it grew. See [the loop](../loop.md).
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--budget` | `5` | Cost cap for the whole run, in USD. Every stage counts toward it |
+| `--budget` | `5` | Cost cap for the whole run, in USD. Every stage counts toward it. One security round's cap is kept back as a reserve, so attempts and optional stages spend only the rest. If that can't cover another attempt, the run stops as `over_budget` before starting it, with the reason |
+| `--budget-buffer` | `0` | USD the run may spend on top of `--budget`, only to finish work already started: an attempt in flight, the security review and delivery. Nothing new starts on it. Using it prints a warning and is stored with the run. See [budget](../concepts.md#budget) |
 | `--max-attempts` | `3` | Fresh attempts before the run fails |
 | `--no-stop-on-repeat` | off | Keep going when the same checks fail on two attempts in a row |
 | `--no-refine` | off | Stop as `stuck` without asking a separate reviewer whether the failing check is wrong |
@@ -115,7 +116,7 @@ delivery flags and `--contract`, with the same defaults, plus:
 | `--out FILE` | | Write the contract JSON here, for `run --contract` |
 
 There is no run budget cap. The planner, discovery, research and design keep
-their own caps; contract derivation and the plan-gate council have none. For
+their own caps (the shares are taken of $5, with no borrowing); contract derivation and the plan-gate council have none. For
 the cheapest look at a contract, turn the optional stages off:
 
 ```bash
@@ -156,7 +157,11 @@ code 0 when every blocking check passes, else 1.
 ## `sarathi show [run-id]`
 
 With no run id, list runs. With one, print its plan graph, including the loop
-the planner picked.
+the planner picked, and then the run's [scorecard](../concepts.md#scorecard):
+checks, reviewer findings, stages, spend by stage with the cap, the buffer used
+and the floor reserve, questions to you, and time. When money stopped the run,
+the last line says why (`stopped: ...`). The scorecard is built from the state
+file, so a stopped or crashed run has one too.
 
 A run still marked `running` whose process is gone (killed, crashed) is marked
 `stopped` when any command opens the state file, and `show` notes it. Its log
@@ -241,6 +246,6 @@ All three run offline with scripted models unless you pass `--real`.
 
 | Script | What it shows | Flags |
 | --- | --- | --- |
-| `examples/demo.py` | A bug fix on a small repo: the loop, the contract, the worker sent back, the security review, `done (cost $0.0600)` (scripted costs) | `--real` (use Claude Code), `--budget` (default 1), `--stop-blocks` (default 3; 0 shows the replan path) |
+| `examples/demo.py` | A bug fix on a small repo: the loop, the contract, the worker sent back, the security review, `done (cost $0.0600)` (scripted costs), then the run's scorecard | `--real` (use Claude Code), `--budget` (default 1), `--stop-blocks` (default 3; 0 shows the replan path), `--out DIR` (also write `scorecard.json` there; use a folder outside the repo) |
 | `examples/business_demo.py` | A business request ("Let returning customers get 10% off their cart") gets research, design and assumptions. About a second; its $0.020 stage costs are made up | `--loop {auto,rules,full}` (default `auto`) |
 | `examples/robot_shop_demo.py` | A cross-service rename on robot-shop; callers are checked and a security finding is sent back. Needs network access (it fetches robot-shop at a pinned commit) and crossdep | `--real`, `--contract-only`, `--contract FILE`, `--budget` (default 3), `--model`, `--robot-shop PATH`, `--crossdep PATH`, `--out DIR`, `--issue FILE` (start from a ticket, for example `examples/issues/robot-shop-pay-to-checkout.json`), `--council {auto,off,1,2,3}` (default `auto` offline, `off` with `--real`), `--no-council`, `--no-explore`, `--loop {auto,rules,full}` (default `auto`) |

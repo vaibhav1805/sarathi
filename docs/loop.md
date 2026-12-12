@@ -138,19 +138,35 @@ the scanners off.
 ## Cost caps
 
 Each paid stage has its own cap inside the run's budget (`--budget`, default
-$5). These are caps, not measured costs:
+$5). With no flag, a stage's cap is a share of `--budget`. These are caps, not
+measured costs:
 
-| Stage | Cap | Flag |
-| --- | --- | --- |
-| Loop planner (`--loop auto`) | $0.10 | |
-| Discovery agent | $0.50 | `--explore-budget` |
-| Research | $0.30 | `--research-budget` |
-| Design | $0.30 | `--design-budget` |
-| Security review | $0.25 per round | `--security-budget` |
+| Stage | Cap with no flag | At the default $5 | Flag for a hard cap |
+| --- | --- | --- | --- |
+| Loop planner (`--loop auto`) | $0.10 | $0.10 | |
+| Discovery agent | 10% of `--budget` | $0.50 | `--explore-budget` |
+| Research | 6% of `--budget` | $0.30 | `--research-budget` |
+| Design | 6% of `--budget` | $0.30 | `--design-budget` |
+| Security review | 5% of `--budget` per round | $0.25 per round | `--security-budget` |
 
-No capped stage gets more than what is left of the run's budget. Contract derivation,
-review checks, check refinement and the relevance review count toward the
-budget but are not capped mid-call. See [Budget](concepts.md#budget).
+- **Borrowing.** A stage that needs more than its share may borrow up to one
+  more share from unspent budget that is not reserved. Its node records the
+  share and what it borrowed. A cap set with a flag is a hard cap and never
+  borrows.
+- **Reserve.** One security round's cap is kept back for the floor, so a change
+  that passes its checks can still be reviewed and delivered. Attempts and
+  optional stages spend only what is left after the reserve. If that can't
+  cover another attempt (judged by what the last one cost), the run stops as
+  `over_budget` before starting it and says why.
+- **Buffer.** `--budget-buffer` (default 0) may be spent on top of `--budget`,
+  only to finish work already started: an attempt in flight, the security
+  review and delivery. Nothing new starts on it. Using it prints a warning and
+  is stored with the run.
+
+Contract derivation, review checks, check refinement and the relevance review
+count toward the budget but are not capped mid-call. `sarathi show <run>`
+prints spend by stage, the cap, the buffer used and the reserve. See
+[Budget](concepts.md#budget).
 
 ## What each stage did
 
@@ -159,8 +175,8 @@ a reviewer added a check or objected, verification sent the worker back,
 security sent the work back, research put requirements and open points into the
 contract. Design shows "effect unknown" unless it ran after a failure and a
 later attempt passed. The record is printed (`stage effects:`), stored on the
-plan graph, and written to `result.json` (`stage_effects`) by the robot-shop
-demo's `--out`. A stage that failed (an error, or no answer) is shown as
+plan graph, kept in the run's [scorecard](concepts.md#scorecard), and written
+to `result.json` (`stage_effects`) by the robot-shop demo's `--out`. A stage that failed (an error, or no answer) is shown as
 `FAILED` with why, and the run warns that it went on without it. Nothing uses
 this record yet.
 
@@ -194,8 +210,8 @@ run-wide budget cap: `--loop rules --no-explore --research off --design off
 | `--research`, `--design` | `auto` | `auto` lets the planner decide, `off` never, `always` every run |
 | `--security` | `auto` | Part of the floor; `always` behaves like `auto`; `off` only by your choice, with a warning |
 | `--research-web` | off | Let research search and fetch the web, and look for existing tools when the request builds a new one |
-| `--research-budget`, `--design-budget` | `0.30` | Cost cap per stage, in USD, inside the run's budget |
-| `--security-budget` | `0.25` | Cost cap per security review round |
+| `--research-budget`, `--design-budget` | 6% of `--budget` each | A hard cost cap for that stage, in USD. Without it the stage may borrow up to one more share |
+| `--security-budget` | 5% of `--budget` | A hard cost cap per security review round. One round's cap is the reserve |
 | `--security-rounds` | `2` | Times high or critical findings may send the work back before the run stops as `stuck` |
 | `--no-scanners` | off | Don't run bandit, gitleaks or semgrep even when installed |
 | `--no-explore` | off | Never run the discovery agent |

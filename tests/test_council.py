@@ -287,7 +287,8 @@ def test_council_never_runs_on_failing_work(repo, tmp_path):
 
 def test_budget_gone_before_the_change_gate_delivers_nothing(repo, tmp_path):
     fb = FakeBackend(CONTRACT, steps=[rename], cost_per_call=0.5)
-    out, *_ = _run(repo, tmp_path, {}, fb=fb, budget_usd=1.01)
+    # $0.01 is kept back for the security review, so the worker's one $0.50 turn uses up the rest
+    out, *_ = _run(repo, tmp_path, {}, fb=fb, budget_usd=1.02, security_budget_usd=0.01)
     assert out.status == "over_budget" and any("council could review the change" in w for w in out.warnings)
 
 

@@ -2,6 +2,7 @@
 
     python examples/demo.py            # offline, scripted worker (no model, no cost)
     python examples/demo.py --real     # real Claude Code worker; needs model env vars
+    python examples/demo.py --out DIR  # also keep the run's scorecard.json in DIR (outside the repo)
 
 The request is deliberately vague: "slugs break for accented titles".
 """
@@ -15,6 +16,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from sarathi import scorecard
 from sarathi.backends import ClaudeBackend, FakeBackend
 from sarathi.commander import Commander, RunConfig
 from sarathi.store import Store
@@ -124,6 +126,7 @@ def main() -> int:
     ap.add_argument("--real", action="store_true", help="use Claude Code via the Agent SDK")
     ap.add_argument("--budget", type=float, default=1.0)
     ap.add_argument("--stop-blocks", type=int, default=3)
+    ap.add_argument("--out", default=None, help="also write the run's scorecard.json to this directory (outside the repo)")
     args = ap.parse_args()
 
     repo = make_workspace()
@@ -142,6 +145,11 @@ def main() -> int:
         print(subprocess.run(["git", "log", "--oneline", "-3"], cwd=repo, capture_output=True, text=True).stdout)
     for w in out.warnings:
         print(f"warning: {w}")
+    # the scorecard sits in the run store, beside the state file and outside the repo the run changed
+    card, path = scorecard.write(store, out.run_id, extra_dir=args.out)
+    print("\n=== scorecard ===")
+    print(scorecard.render(card))
+    print(f"scorecard: {path}" + (f" (and {Path(args.out) / scorecard.FILE})" if args.out else ""))
     return 0 if out.status == "done" else 1
 
 

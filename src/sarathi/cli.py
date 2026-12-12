@@ -120,6 +120,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     store = Store(args.db)
     cfg = RunConfig(
         budget_usd=args.budget,
+        budget_buffer_usd=args.budget_buffer,
         max_attempts=args.max_attempts,
         open_pr=args.pr,
         deliver=not args.no_deliver,
@@ -169,6 +170,7 @@ def _run_job(args: argparse.Namespace) -> int:
         store = Store(args.db)
         cfg = RunConfig(
             budget_usd=args.budget,
+            budget_buffer_usd=args.budget_buffer,
             max_attempts=args.max_attempts,
             open_pr=args.pr,
             deliver=not args.no_deliver,
@@ -312,10 +314,18 @@ def cmd_show(args: argparse.Namespace) -> int:
     if args.dot:
         print(store.to_dot(args.run_id), end="")
         return 0
+    from . import scorecard
+
     print(store.render(args.run_id))
     if args.events:
         for e in store.events(args.run_id):
             print(f"  [{e['kind']}] {e['message']}")
+    card = scorecard.build(store, args.run_id)  # from the store, so a stopped or crashed run has one too
+    print()
+    # the scorecard, with spend by stage, the cap, the buffer used and the floor reserve
+    print(scorecard.render(card))
+    if card["stop_reason"]:
+        print(f"\nstopped: {card['stop_reason']}")
     return 0
 
 
@@ -482,7 +492,12 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument(
             "--mcp-config", action="append", help="another MCP config file to read (JSON with mcpServers); repeatable"
         )
-        sp.add_argument("--explore-budget", type=float, default=0.5, help="cost cap for the discovery agent in USD (default 0.5)")
+        sp.add_argument(
+            "--explore-budget",
+            type=float,
+            default=None,
+            help="hard cost cap for the discovery agent in USD (default: 10%% of --budget, and it may borrow as much again)",
+        )
         sp.add_argument("--no-relevance", action="store_true", help="keep everything discovery found (no relevance review)")
         loop_flags(sp)
 
@@ -503,9 +518,22 @@ def main(argv: list[str] | None = None) -> int:
             help="security review of the change; part of the floor for code changes, off only by your choice",
         )
         sp.add_argument("--research-web", action="store_true", help="let the research stage search the web (off by default)")
-        sp.add_argument("--research-budget", type=float, default=0.30, help="cost cap for the research stage in USD")
-        sp.add_argument("--design-budget", type=float, default=0.30, help="cost cap for the design stage in USD")
-        sp.add_argument("--security-budget", type=float, default=0.25, help="cost cap per security review round in USD")
+        share = "of --budget, and it may borrow as much again from unspent budget"
+        sp.add_argument(
+            "--research-budget",
+            type=float,
+            default=None,
+            help=f"hard cost cap for the research stage in USD (default: 6%% {share})",
+        )
+        sp.add_argument(
+            "--design-budget", type=float, default=None, help=f"hard cost cap for the design stage in USD (default: 6%% {share})"
+        )
+        sp.add_argument(
+            "--security-budget",
+            type=float,
+            default=None,
+            help=f"hard cost cap per security review round in USD (default: 5%% {share}; one round's cap is kept in reserve)",
+        )
         sp.add_argument(
             "--security-rounds",
             type=int,
@@ -524,6 +552,13 @@ def main(argv: list[str] | None = None) -> int:
     common(r)
     ticket_flags(r)
     r.add_argument("--budget", type=float, default=5.0, help="cost cap for the whole run in USD (default 5)")
+    r.add_argument(
+        "--budget-buffer",
+        type=float,
+        default=0.0,
+        help="USD the run may spend past --budget, only to finish work already started: an attempt in flight, "
+        "the security review and delivery (default 0)",
+    )
     r.add_argument("--max-attempts", type=int, default=3)
     r.add_argument(
         "--no-stop-on-repeat",
