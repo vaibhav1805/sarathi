@@ -1,0 +1,87 @@
+import subprocess
+
+from demo import FAKE_CONTRACT, step_partial, step_right
+
+from sarathi.backends import FakeBackend
+from sarathi.commander import Commander, RunConfig
+from sarathi.store import Store
+
+
+def _run(repo, tmp_path, backend, **cfg):
+    store = Store(tmp_path / "state.db")
+    cfg.setdefault("budget_usd", 1.0)
+    out = Commander(backend, store, RunConfig(**cfg)).run("slugs break for accented titles", repo)
+    return out, store
+
+
+def _git(repo, *a):
+    return subprocess.run(["git", *a], cwd=repo, capture_output=True, text=True).stdout
+
+
+def test_stop_hook_path_delivers_on_branch(sample_repo, tmp_path):
+    fb = FakeBackend(FAKE_CONTRACT, steps=[step_partial, step_right])
+    out, store = _run(sample_repo, tmp_path, fb)
+    assert out.status == "done" and out.attempts == 1
+    assert out.report.passed and not out.warnings
+    assert [e["message"].split(":")[0] for e in store.events(out.run_id) if e["kind"] == "stop-check"] == [
+        "worker sent back",
+        "checks pass, worker may stop",
+    ]
+    assert out.delivery.branch == f"sarathi/{out.run_id}"
+    files = _git(sample_repo, "show", "--name-only", "--format=", "HEAD").split()
+    assert sorted(files) == ["tests/test_unicode.py", "textkit/slug.py"]  # no caches committed
+    assert "Sarathi-Run:" in _git(sample_repo, "log", "-1", "--format=%B")
+    assert _git(sample_repo, "branch", "--show-current").strip() == out.delivery.branch
+
+
+def test_replan_path(sample_repo, tmp_path):
+    fb = FakeBackend(FAKE_CONTRACT, steps=[step_partial, step_right])
+    out, store = _run(sample_repo, tmp_path, fb, stop_blocks=0)
+    assert out.status == "done" and out.attempts == 2
+    kinds = [n.kind for n in store.nodes(out.run_id)]
+    assert kinds == ["context", "contract", "verify", "implement", "verify", "replan", "implement", "verify", "deliver"]
+    assert store.edges(out.run_id)  # graph is connected
+    assert fb.calls.count("work") == 2
+
+
+def test_gives_up_after_max_attempts(sample_repo, tmp_path):
+    fb = FakeBackend(FAKE_CONTRACT, steps=[step_partial])
+    out, store = _run(sample_repo, tmp_path, fb, stop_blocks=0, max_attempts=2)
+    assert out.status == "failed" and out.attempts == 2
+    assert {f.id for f in out.report.failures} == {"accents-fixed", "full-suite"}
+    assert out.delivery is None
+    assert _git(sample_repo, "branch", "--show-current").strip() == "main"
+
+
+def test_budget_cap_stops_the_run(sample_repo, tmp_path):
+    fb = FakeBackend(FAKE_CONTRACT, steps=[step_partial], cost_per_call=0.3)
+    out, store = _run(sample_repo, tmp_path, fb, budget_usd=0.5, stop_blocks=5, max_attempts=5)
+    assert out.status == "over_budget"
+    # the cap is checked after each model turn, like the SDK's max_budget_usd, so one turn can overshoot
+    assert out.cost_usd <= 0.5 + 0.3 + 1e-9
+    assert out.attempts == 1
+
+
+def test_invalid_contract_fails_cleanly(sample_repo, tmp_path):
+    bad = {"goal": "g", "criteria": [{"id": "r", "kind": "review", "question": "?", "blocking": True}]}
+    out, store = _run(sample_repo, tmp_path, FakeBackend(bad))
+    assert out.status == "failed" and "deterministic" in out.warnings[0]
+
+
+def test_rejected_contract_cancels(sample_repo, tmp_path):
+    fb = FakeBackend(FAKE_CONTRACT, steps=[step_right])
+    store = Store(tmp_path / "s.db")
+    out = Commander(fb, store, RunConfig(), approve=lambda c: False).run("x", sample_repo)
+    assert out.status == "cancelled" and fb.calls == ["derive"]
+
+
+def test_baseline_warning_when_contract_tests_nothing(sample_repo, tmp_path):
+    weak = {"goal": "g", "criteria": [{"id": "t", "kind": "command", "run": "true", "blocking": True}]}
+    out, _ = _run(sample_repo, tmp_path, FakeBackend(weak), deliver=False)
+    assert out.status == "done" and "already passes" in out.warnings[0]
+
+
+def test_no_deliver_leaves_tree_uncommitted(sample_repo, tmp_path):
+    out, _ = _run(sample_repo, tmp_path, FakeBackend(FAKE_CONTRACT, steps=[step_partial, step_right]), deliver=False)
+    assert out.status == "done" and out.delivery is None
+    assert "textkit/slug.py" in _git(sample_repo, "status", "--porcelain")

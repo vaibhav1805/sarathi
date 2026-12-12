@@ -1,0 +1,227 @@
+"""Model backends.
+
+`ClaudeBackend` drives Claude Code through the Claude Agent SDK. Model access
+comes only from the environment, the same way Claude Code reads it:
+
+- ANTHROPIC_API_KEY, or
+- ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN for a gateway (for example
+  OpenRouter's Anthropic-compatible endpoint), or
+- CLAUDE_CODE_USE_BEDROCK=1 / CLAUDE_CODE_USE_VERTEX=1 with cloud credentials.
+
+SARATHI_MODEL optionally picks the model. Sarathi never reads, logs or stores
+a key. `FakeBackend` replays scripted behaviour for tests and demos.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+from .context import RepoContext
+from .contract import CONTRACT_SCHEMA, GoalContract
+
+
+@dataclass
+class WorkResult:
+    cost_usd: float = 0.0
+    summary: str = ""
+    session_id: str | None = None
+    error: str | None = None
+
+
+@dataclass
+class Hooks:
+    stop: Any
+    guard: Any
+
+
+class Backend(Protocol):
+    def derive_contract(self, prompt: str, ctx: RepoContext) -> tuple[dict[str, Any], float]: ...
+    def work(self, brief: str, repo: Path, hooks: Hooks, budget_usd: float | None) -> WorkResult: ...
+    def review(self, question: str, repo: Path, contract: GoalContract) -> tuple[bool, str, float]: ...
+
+
+DERIVE_SYSTEM = """You are the commander of a coding agent. A developer gave a short, possibly vague request.
+Before any code is written you turn it into a goal contract: an explicit list of what "done" means,
+where every item can be checked without asking the developer.
+
+Read the repository first (README, convention files, tests, the code the request touches). Use the
+dependency tools if they are available to see which other services a change could affect.
+
+Rules for the contract:
+- Prefer deterministic checks: commands that run the project's real tests, linters or a small script;
+  file_exists / file_contains for artefacts. Every check runs from the repo root on a clean machine.
+- Include at least one check that fails today and passes only when the request is met. If the repo has
+  no test for the behaviour, add a criterion requiring a new test file AND a command that runs it.
+- Keep the existing test suite green: add a criterion that runs it when one exists.
+- Use kind=review only for things no command can judge (naming, docs tone); mark them blocking=false
+  unless the request is about exactly that.
+- Put existing tests the worker could weaken in protected_paths.
+- Write assumptions you had to make, and what is out of scope.
+- Never include commands that push, deploy, delete outside the repo or need secrets.
+Do not modify any files."""
+
+WORKER_SYSTEM_APPEND = """You are working for Sarathi, a commander that judges your work only by the goal contract
+below, using checks it runs itself. Work until those checks pass. Do not edit protected files or the
+checks. Do not push, open pull requests, or merge: the commander does that. Keep changes minimal and in
+the repo's existing style. When you think you are done, stop; the commander will verify."""
+
+REVIEW_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["verdict", "reason"],
+    "properties": {"verdict": {"type": "boolean"}, "reason": {"type": "string"}},
+}
+
+
+class ClaudeBackend:
+    """Claude Code via the Agent SDK. Imported lazily so tests need no CLI."""
+
+    def __init__(self, model: str | None = None, mcp_servers: dict[str, Any] | None = None, max_turns: int = 80) -> None:
+        import os
+
+        self.model = model or os.environ.get("SARATHI_MODEL") or None
+        self.mcp_servers = mcp_servers or {}
+        self.max_turns = max_turns
+
+    def _mcp(self, ctx: RepoContext | None) -> dict[str, Any]:
+        servers = dict(self.mcp_servers)
+        if ctx and ctx.crossdep_db and ctx.crossdep_bin and "crossdep" not in servers:
+            servers["crossdep"] = {"type": "stdio", "command": ctx.crossdep_bin, "args": ["mcp", "--db", ctx.crossdep_db]}
+        return servers
+
+    @staticmethod
+    def _run(prompt: str, options: Any) -> tuple[Any, float, str]:
+        import anyio
+        from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, query
+
+        result: dict[str, Any] = {"structured": None, "cost": 0.0, "text": "", "error": None, "sid": None}
+
+        async def go() -> None:
+            async for msg in query(prompt=prompt, options=options):
+                if isinstance(msg, AssistantMessage):
+                    for b in msg.content:
+                        if isinstance(b, TextBlock):
+                            result["text"] = b.text
+                elif isinstance(msg, ResultMessage):
+                    result["cost"] = msg.total_cost_usd or 0.0
+                    result["structured"] = msg.structured_output
+                    result["sid"] = msg.session_id
+                    if msg.is_error:
+                        result["error"] = "; ".join(msg.errors or []) or msg.subtype
+                    if msg.result:
+                        result["text"] = msg.result
+
+        anyio.run(go)
+        return result, result["cost"], result["text"]
+
+    def derive_contract(self, prompt: str, ctx: RepoContext) -> tuple[dict[str, Any], float]:
+        from claude_agent_sdk import ClaudeAgentOptions
+
+        mcp = self._mcp(ctx)
+        opts = ClaudeAgentOptions(
+            cwd=str(ctx.root),
+            model=self.model,
+            system_prompt=DERIVE_SYSTEM,
+            allowed_tools=["Read", "Grep", "Glob"] + [f"mcp__{n}" for n in mcp],
+            disallowed_tools=["Write", "Edit", "MultiEdit", "Bash", "NotebookEdit", "WebFetch", "WebSearch"],
+            mcp_servers=mcp,
+            setting_sources=["project"],
+            max_turns=40,
+            output_format={"type": "json_schema", "schema": CONTRACT_SCHEMA},
+        )
+        res, cost, _ = self._run(f"Request: {prompt}\n\nRepo facts:\n{ctx.render()}", opts)
+        if res["error"] or not isinstance(res["structured"], dict):
+            raise RuntimeError(f"contract derivation failed: {res['error'] or 'no structured output'}")
+        return res["structured"], cost
+
+    def work(self, brief: str, repo: Path, hooks: Hooks, budget_usd: float | None) -> WorkResult:
+        from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
+
+        opts = ClaudeAgentOptions(
+            cwd=str(repo),
+            model=self.model,
+            system_prompt={"type": "preset", "preset": "claude_code", "append": WORKER_SYSTEM_APPEND},
+            allowed_tools=["Read", "Grep", "Glob", "Edit", "Write", "MultiEdit", "Bash", "TodoWrite"],
+            disallowed_tools=["WebFetch", "WebSearch"],
+            permission_mode="acceptEdits",
+            setting_sources=["project"],
+            max_turns=self.max_turns,
+            max_budget_usd=budget_usd,
+            hooks={
+                "PreToolUse": [HookMatcher(matcher="Write|Edit|MultiEdit|NotebookEdit|Bash", hooks=[hooks.guard])],
+                "Stop": [HookMatcher(hooks=[hooks.stop])],
+            },
+        )
+        res, cost, text = self._run(brief, opts)
+        return WorkResult(cost_usd=cost, summary=text[-2000:], session_id=res["sid"], error=res["error"])
+
+    def review(self, question: str, repo: Path, contract: GoalContract) -> tuple[bool, str, float]:
+        from claude_agent_sdk import ClaudeAgentOptions
+
+        opts = ClaudeAgentOptions(
+            cwd=str(repo),
+            model=self.model,
+            system_prompt=(
+                "You are an independent reviewer with no stake in the change. Inspect the working "
+                "tree (git diff is available through the files). Answer the question strictly."
+            ),
+            allowed_tools=["Read", "Grep", "Glob"],
+            disallowed_tools=["Write", "Edit", "MultiEdit", "Bash", "NotebookEdit"],
+            max_turns=20,
+            output_format={"type": "json_schema", "schema": REVIEW_SCHEMA},
+        )
+        res, cost, _ = self._run(f"Goal: {contract.goal}\nQuestion: {question}", opts)
+        s = res["structured"] or {}
+        return bool(s.get("verdict")), str(s.get("reason", res["error"] or "")), cost
+
+
+# --------------------------------------------------------------------------- fake
+
+Step = Callable[[Path, int], None]
+
+
+@dataclass
+class FakeBackend:
+    """Scripted backend for tests and the offline demo.
+
+    contract: what derive_contract returns.
+    steps: one callable per worker *turn*; each edits the repo. Between turns
+      the Stop hook runs exactly like it does with a real model, so a block
+      sends the fake worker on to its next step.
+    """
+
+    contract: dict[str, Any]
+    steps: list[Step] = field(default_factory=list)
+    cost_per_call: float = 0.01
+    review_verdict: bool = True
+    calls: list[str] = field(default_factory=list)
+    _turn: int = 0
+
+    def derive_contract(self, prompt: str, ctx: RepoContext) -> tuple[dict[str, Any], float]:
+        self.calls.append("derive")
+        return dict(self.contract), self.cost_per_call
+
+    def work(self, brief: str, repo: Path, hooks: Hooks, budget_usd: float | None) -> WorkResult:
+        import anyio
+
+        self.calls.append("work")
+        cost = 0.0
+        summary = "no steps"
+        while True:
+            if budget_usd is not None and cost + self.cost_per_call > budget_usd + 1e-9:
+                return WorkResult(cost_usd=cost, summary=summary, error="error_max_budget_usd")
+            if self._turn < len(self.steps):
+                self.steps[self._turn](repo, self._turn)
+                summary = f"applied step {self._turn}"
+            self._turn += 1
+            cost += self.cost_per_call
+            out = anyio.run(hooks.stop, {"hook_event_name": "Stop", "stop_hook_active": False}, None, None)
+            if out.get("decision") != "block":
+                return WorkResult(cost_usd=cost, summary=summary, session_id="fake")
+
+    def review(self, question: str, repo: Path, contract: GoalContract) -> tuple[bool, str, float]:
+        self.calls.append("review")
+        return self.review_verdict, "fake reviewer", self.cost_per_call

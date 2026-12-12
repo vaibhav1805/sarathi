@@ -1,0 +1,137 @@
+"""Command line: `sarathi run "fix the flaky checkout test" --repo .`"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+from . import __version__
+from .context import gather
+from .contract import ContractError, GoalContract
+from .store import Store
+from .verifier import Verifier
+
+
+def _default_db() -> str:
+    home = os.environ.get("SARATHI_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state", "sarathi")
+    return os.path.join(home, "sarathi.db")
+
+
+def _backend(args: argparse.Namespace):
+    from .backends import ClaudeBackend
+
+    return ClaudeBackend(model=args.model)
+
+
+def _approve_interactive(contract: GoalContract) -> bool:
+    if not sys.stdin.isatty():
+        print("Refusing to run unattended without --yes. Review the contract above.", file=sys.stderr)
+        return False
+    ans = input("\nRun the worker against this contract? [y/N] ").strip().lower()
+    return ans in ("y", "yes")
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    from .commander import Commander, RunConfig
+
+    store = Store(args.db)
+    cfg = RunConfig(
+        budget_usd=args.budget,
+        max_attempts=args.max_attempts,
+        open_pr=args.pr,
+        deliver=not args.no_deliver,
+        crossdep_db=args.crossdep_db,
+    )
+    cmd = Commander(_backend(args), store, cfg, approve=None if args.yes else _approve_interactive, echo=print)
+    out = cmd.run(args.prompt, args.repo)
+    print()
+    print(store.render(out.run_id))
+    for w in out.warnings:
+        print(f"warning: {w}")
+    if out.delivery:
+        print(f"delivery: {out.delivery.note}" + (f" {out.delivery.pr_url}" if out.delivery.pr_url else ""))
+    return 0 if out.status == "done" else 1
+
+
+def cmd_contract(args: argparse.Namespace) -> int:
+    ctx = gather(args.repo, crossdep_db=args.crossdep_db)
+    raw, cost = _backend(args).derive_contract(args.prompt, ctx)
+    try:
+        c = GoalContract.from_dict(raw, prompt=args.prompt)
+    except ContractError as exc:
+        print(f"model returned an invalid contract: {exc}", file=sys.stderr)
+        print(json.dumps(raw, indent=2))
+        return 1
+    if args.out:
+        Path(args.out).write_text(c.to_json())
+    print(c.render())
+    print(f"\n(cost ${cost:.4f})", file=sys.stderr)
+    return 0
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    c = GoalContract.from_dict(json.loads(Path(args.contract).read_text()))
+    report = Verifier(Path(args.repo)).verify(c, include_reviews=False)
+    print(report.summary())
+    return 0 if report.passed else 1
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    store = Store(args.db)
+    if not args.run_id:
+        for r in store.runs():
+            print(f"{r['id']}  {r['status']:<11} ${r['cost_usd']:.4f}  {r['prompt'][:70]}")
+        return 0
+    print(store.render(args.run_id))
+    if args.events:
+        for e in store.events(args.run_id):
+            print(f"  [{e['kind']}] {e['message']}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="sarathi", description="Commander for coding agents.")
+    p.add_argument("--version", action="version", version=f"sarathi {__version__}")
+    p.add_argument("--db", default=_default_db(), help="SQLite state file (default: $SARATHI_HOME/sarathi.db)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def common(sp: argparse.ArgumentParser) -> None:
+        sp.add_argument("--repo", default=".", help="repository to work in (one repo per run)")
+        sp.add_argument("--model", default=None, help="model id (default: $SARATHI_MODEL or Claude Code's default)")
+        sp.add_argument("--crossdep-db", default=None, help="crossdep database for cross-service context")
+
+    r = sub.add_parser("run", help="derive a contract, run the worker, verify, deliver")
+    r.add_argument("prompt")
+    common(r)
+    r.add_argument("--budget", type=float, default=5.0, help="cost cap for the whole run in USD (default 5)")
+    r.add_argument("--max-attempts", type=int, default=3)
+    r.add_argument("--yes", action="store_true", help="skip the contract approval prompt")
+    r.add_argument("--pr", action="store_true", help="push the branch and open a DRAFT pull request")
+    r.add_argument("--no-deliver", action="store_true", help="leave changes uncommitted")
+    r.set_defaults(func=cmd_run)
+
+    c = sub.add_parser("contract", help="only derive and print the goal contract")
+    c.add_argument("prompt")
+    common(c)
+    c.add_argument("--out", help="write the contract JSON here")
+    c.set_defaults(func=cmd_contract)
+
+    v = sub.add_parser("verify", help="run a contract's deterministic checks")
+    v.add_argument("contract")
+    v.add_argument("--repo", default=".")
+    v.set_defaults(func=cmd_verify)
+
+    s = sub.add_parser("show", help="list runs, or show one run's plan graph")
+    s.add_argument("run_id", nargs="?")
+    s.add_argument("--events", action="store_true")
+    s.set_defaults(func=cmd_show)
+
+    args = p.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,55 @@
+name: Real model demo
+
+# Manual only. Runs the sample-repo demo against a real model through the
+# Claude Agent SDK. Needs either the ANTHROPIC_API_KEY secret, or both
+# ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN (a gateway such as OpenRouter).
+on:
+  workflow_dispatch:
+    inputs:
+      budget:
+        description: "Cost cap in USD for the whole run (max 3)"
+        default: "1"
+      model:
+        description: "Model id (blank = Claude Code default)"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e .
+      - name: Check inputs and secrets
+        env:
+          BUDGET: ${{ inputs.budget }}
+          HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_GATEWAY: ${{ secrets.ANTHROPIC_BASE_URL != '' && secrets.ANTHROPIC_AUTH_TOKEN != '' }}
+        run: |
+          python -c "import os,sys; b=float(os.environ['BUDGET']); sys.exit(0 if 0 < b <= 3 else 'budget must be between 0 and 3')"
+          if [ "$HAS_KEY" != "true" ] && [ "$HAS_GATEWAY" != "true" ]; then
+            echo "::error::Add the ANTHROPIC_API_KEY secret, or ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN."
+            exit 1
+          fi
+      - name: Run demo with a real model
+        env:
+          SECRET_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SECRET_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
+          SECRET_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
+          MODEL: ${{ inputs.model }}
+          BUDGET: ${{ inputs.budget }}
+        run: |
+          # export only what is set, so an empty variable never overrides another option
+          [ -n "$SECRET_API_KEY" ] && export ANTHROPIC_API_KEY="$SECRET_API_KEY"
+          [ -n "$SECRET_BASE_URL" ] && export ANTHROPIC_BASE_URL="$SECRET_BASE_URL"
+          [ -n "$SECRET_AUTH_TOKEN" ] && export ANTHROPIC_AUTH_TOKEN="$SECRET_AUTH_TOKEN"
+          [ -n "$MODEL" ] && export SARATHI_MODEL="$MODEL"
+          unset SECRET_API_KEY SECRET_BASE_URL SECRET_AUTH_TOKEN
+          python examples/demo.py --real --budget "$BUDGET"
