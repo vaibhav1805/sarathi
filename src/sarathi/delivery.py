@@ -6,6 +6,7 @@ Sarathi never merges. Opening the draft PR needs `--pr` and an authenticated
 
 from __future__ import annotations
 
+import json
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,10 +39,26 @@ def is_git_repo(repo: Path) -> bool:
     return _git(repo, "rev-parse", "--is-inside-work-tree", check=False).returncode == 0
 
 
+def _local_setup(repo: Path) -> list[str]:
+    """Sarathi's own Claude Code entry, when `sarathi init` wrote it into this repo and git doesn't track it.
+
+    init now lists it in .git/info/exclude; this also covers repos set up before that.
+    """
+    path = repo / ".mcp.json"
+    if not path.is_file() or _git(repo, "ls-files", "--error-unmatch", "--", ".mcp.json", check=False).returncode == 0:
+        return []
+    try:
+        servers = json.loads(path.read_text()).get("mcpServers", {})
+    except (ValueError, AttributeError):
+        return []
+    return [":(exclude,top).mcp.json"] if isinstance(servers, dict) and "sarathi" in servers else []
+
+
 def changed_files(repo: Path) -> list[str]:
     if not is_git_repo(repo):
         return []
-    out = _git(repo, "status", "--porcelain", "--untracked-files=all", "--", ".", *_EXCLUDE, check=False).stdout
+    excl = _EXCLUDE + _local_setup(repo)
+    out = _git(repo, "status", "--porcelain", "--untracked-files=all", "--", ".", *excl, check=False).stdout
     return [line[3:] for line in out.splitlines() if line.strip()]
 
 
@@ -54,7 +71,7 @@ def deliver(repo: Path, run_id: str, title: str, body: str, open_pr: bool = Fals
         return Delivery(note="no changes to deliver")
     branch = f"sarathi/{run_id}"
     _git(repo, "checkout", "-b", branch)
-    _git(repo, "add", "-A", "--", ".", *_EXCLUDE)
+    _git(repo, "add", "-A", "--", ".", *_EXCLUDE, *_local_setup(repo))
     _git(
         repo,
         "-c",

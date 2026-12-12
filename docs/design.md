@@ -44,7 +44,7 @@ Sarathi takes those jobs so one prompt is enough.
 | Ticket input | `--issue` reads a GitHub issue or Jira issue; discovery finds code, docs, Graphify nodes, commits and services with a reason for each, records them in the plan graph, and lists what the ticket leaves open. The contract must state assumptions for those. | `ticket.py`, `discover.py` |
 | Discovery agent | Before the contract, for a ticket or a plain prompt, an agent with no built-in tools explores the MCP servers already set up (repo `.mcp.json`, `~/.claude.json`), installed local tools and the workspace's other repos. Local commands go through a per-tool read-only allowlist; files through Sarathi's own masked readers; MCP tools only when lookup-named. Own budget; every call recorded with what it found. | `explore.py`, `localtools.py`, `mcpctx.py` |
 | Relevance review | Two reviewers (change, risk) score each discovered item; items both score below 4 are dropped and recorded with reasons. Services and ticket-named items are kept. | `relevance.py` |
-| Secret guard | Discovery skips secret-looking files and masks credential-looking lines; read-only agents are refused reads of those files. | `secretfiles.py`, `hooks.py` |
+| Secret guard | Discovery skips secret-looking files and masks credential-looking lines. The contract writer, review checks, review-council seats, the refinement reviewer and the worker's Read/Grep/Glob are refused reads of those files. The worker's shell is refused commands that name one (`cat .env`, `~/.aws`) or print credentials (`printenv`, `$..._TOKEN`). | `secretfiles.py`, `hooks.py` |
 
 See [evidence](evidence.md) for the runs behind these.
 
@@ -70,7 +70,9 @@ review, and the Stop hook only runs deterministic checks.
   or slip past the push rule. Run Sarathi in a disposable container.
 - Checks strip model credentials only (`ANTHROPIC_*`, `CLAUDE_CODE_*`,
   `AWS_SECRET*`, `OPENROUTER*`). Other secrets and credential files stay
-  reachable from checks and from the worker's own commands.
+  reachable from checks. The worker's shell is checked by pattern, so a command
+  that reaches a secret file indirectly (a script that reads it, a search over
+  the whole repo) still can; Grep over file contents can match lines in one.
 - Delivery commits every non-ignored change in the working tree, not only the
   worker's. Start from a clean checkout.
 - The budget is checked before each attempt and by the SDK for worker turns.

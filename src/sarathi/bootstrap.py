@@ -388,9 +388,49 @@ def mcp_command() -> list[str]:
     return [exe, "mcp"] if exe else [sys.executable, "-m", "sarathi", "mcp"]
 
 
+def _git_out(folder: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=folder, capture_output=True, text=True)
+
+
+def _keep_out_of_git(folder: Path, name: str) -> str | None:
+    """If FOLDER is a git repo, list NAME in .git/info/exclude so no commit picks it up.
+
+    Returns a note for the report, or None when FOLDER is not a repo. Raises
+    SetupError when NAME is already tracked: then the file is part of the repo.
+    """
+    top = _git_out(folder, "rev-parse", "--show-toplevel")
+    if top.returncode != 0:
+        return None
+    rel = (folder / name).resolve().relative_to(Path(top.stdout.strip()).resolve()).as_posix()
+    if _git_out(folder, "ls-files", "--error-unmatch", "--", name).returncode == 0:
+        raise SetupError(f"{name} is tracked in this repo")
+    exclude = (folder / _git_out(folder, "rev-parse", "--git-path", "info/exclude").stdout.strip()).resolve()
+    line = "/" + rel
+    text = exclude.read_text() if exclude.exists() else ""
+    if line not in text.splitlines():
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        sep = "\n" if text and not text.endswith("\n") else ""
+        exclude.write_text(f"{text}{sep}# added by sarathi init: local setup, never committed\n{line}\n")
+    return "listed in .git/info/exclude so a run never commits it"
+
+
 def register_project(folder: Path) -> Step:
-    """Add Sarathi to FOLDER/.mcp.json (Claude Code's project-scope MCP file), keeping other servers."""
+    """Add Sarathi to FOLDER/.mcp.json (Claude Code's project-scope MCP file), keeping other servers.
+
+    When FOLDER is itself a git repo (a one-repo workspace), the file would be
+    committed by the next run's delivery. Sarathi then keeps it out of git with
+    .git/info/exclude, and leaves a .mcp.json the repo already tracks alone.
+    """
     path = folder / ".mcp.json"
+    try:
+        git_note = _keep_out_of_git(folder, ".mcp.json")
+    except SetupError:
+        return Step(
+            "Claude Code entry",
+            "warn",
+            f"{path} is part of the repo, so Sarathi left it alone (a run would commit your local setup). "
+            "Use --claude-code plugin or user, or run init on the folder that holds your repos",
+        )
     data: dict = {}
     if path.exists():
         try:
@@ -404,7 +444,7 @@ def register_project(folder: Path) -> Step:
         return Step("Claude Code entry", "ok", f"already in {path}")
     servers["sarathi"] = entry
     path.write_text(json.dumps(data, indent=2) + "\n")
-    return Step("Claude Code entry", "ok", f"wrote the sarathi MCP server to {path}")
+    return Step("Claude Code entry", "ok", f"wrote the sarathi MCP server to {path}" + (f"; {git_note}" if git_note else ""))
 
 
 def register_user(confirm: Confirm) -> Step:

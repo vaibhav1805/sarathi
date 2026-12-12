@@ -426,6 +426,8 @@ class ClaudeCouncil:
     ) -> tuple[dict[str, Any], float]:
         from claude_agent_sdk import ClaudeAgentOptions
 
+        from .backends import _read_guard
+
         opts = ClaudeAgentOptions(
             cwd=str(repo),
             model=self.model,
@@ -437,6 +439,7 @@ class ClaudeCouncil:
             max_turns=self.max_turns,
             max_budget_usd=budget_usd,
             output_format={"type": "json_schema", "schema": COUNCIL_SCHEMA},
+            hooks=_read_guard(),  # seats may not read files that look like secrets
         )
         res, cost, _ = self.backend._run(brief, opts)
         if not isinstance(res["structured"], dict):

@@ -134,8 +134,9 @@ Honest numbers, including the run that failed. Full write-up: [evidence](docs/ev
   `AWS_SECRET*`, `OPENROUTER*`). Other secrets in your environment are not
   removed; keep them out of the container.
 - **Secret files stay away from the model.** Discovery skips `.env`, keys and
-  credential files and masks credential-looking lines; the contract writer and
-  reviewers are refused reads of those files. Ticket text is passed as quoted
+  credential files and masks credential-looking lines; the contract writer,
+  reviewers and council are refused reads of those files, and the worker's
+  shell is refused commands that name one or print credentials. Ticket text is passed as quoted
   data, never as instructions.
 - **Discovery only reads.** The discovery agent uses the MCP servers you already
   set up (never adds or signs in to one) and only their lookup tools; local tools

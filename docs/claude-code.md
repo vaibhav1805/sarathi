@@ -160,6 +160,10 @@ Everything is under `$SARATHI_HOME`, by default `~/.local/state/sarathi`:
 | `sarathi.db` | Every run's plan graph and costs |
 
 `.mcp.json` in the workspace folder holds the full path of the `sarathi` command,
-so commit it only if everyone's path matches.
+so commit it only if everyone's path matches. When the workspace is a single repo,
+`.mcp.json` lands inside that repo: `init` lists it in `.git/info/exclude`, so a
+run never commits it, and leaves a `.mcp.json` the repo already tracks alone
+(use `--claude-code plugin` or `user` there). Delivery also skips an untracked
+`.mcp.json` that holds Sarathi's entry, for repos set up before this.
 
 **Next:** [Concepts](concepts.md)
