@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import checklint, discover, impact, protect, refine
+from . import council as council_mod
 from .backends import Backend, Hooks
 from .context import gather
 from .contract import AUTO_KINDS, ContractError, Criterion, GoalContract
@@ -74,8 +75,10 @@ class Commander:
         echo: Callable[[str], None] | None = None,
         graph: impact.DepGraph | None = None,
         approve_refinement: Callable[[Criterion, Criterion, str], bool] | None = None,
+        council: council_mod.Council | None = None,  # review council (council.py); None = no council
     ) -> None:
         self.backend = backend
+        self.council = council
         self.approve_refinement = approve_refinement
         self.store = store
         self.cfg = config or RunConfig()
@@ -177,6 +180,16 @@ class Commander:
             out.warnings.append(str(exc))
             return self._finish(out, "failed")
         out.warnings += self._add_auto_checks(contract, repo, graph is not None)
+        # --- review council, plan gate (council.py) ---
+        n_plan = n_con
+        if self.council is not None:
+            contract, callers, n_plan, stop = self._council_plan(
+                out, run_id, prompt, ctx, graph, repo, contract, callers, given, n_con
+            )
+            if stop:
+                out.contract = contract
+                self.store.set_node(n_con, "done", {**contract.to_dict(), "callers": [c.edge for c in callers]})
+                return self._finish(out, stop)
         out.contract = contract
         self.store.set_run(run_id, contract_json=contract.to_json())
         self.store.set_node(n_con, "done", {**contract.to_dict(), "callers": [c.edge for c in callers]})
@@ -194,7 +207,7 @@ class Commander:
 
         # 2. Baseline: a contract whose blocking checks all pass before any
         #    work does not capture the request. Flag it loudly.
-        n_base = self.store.add_node(run_id, "verify", "Baseline check before work", after=n_con)
+        n_base = self.store.add_node(run_id, "verify", "Baseline check before work", after=n_plan)
         base = verifier.verify(contract, include_reviews=False)
         out.baseline = base
         self.store.set_node(n_base, "done", base.to_dict())
@@ -240,6 +253,13 @@ class Commander:
             report = verifier.verify(contract)
             self.store.set_node(n_ver, "done" if report.passed else "failed", report.to_dict())
             self.echo(f"attempt {attempt}:\n{report.summary()}")
+            if report.passed and self.council is not None:  # --- review council, change gate (council.py) ---
+                contract, report, n_ver, stop = self._council_change(
+                    out, run_id, repo, verifier, contract, report, n_ver, attempt, before
+                )
+                if stop:
+                    out.report = report
+                    return self._finish(out, stop)
             if report.passed:
                 return self._done(out, run_id, repo, contract, report, n_ver)
             if res.error and "budget" in res.error:
@@ -251,6 +271,13 @@ class Commander:
                 contract, report, n_ver = self._refine(
                     out, run_id, repo, verifier, contract, report, n_ver, attempt, refine.run_added(repo, before)
                 )
+                if report.passed and self.council is not None:  # --- review council, change gate (council.py) ---
+                    contract, report, n_ver, stop = self._council_change(
+                        out, run_id, repo, verifier, contract, report, n_ver, attempt, before
+                    )
+                    if stop:
+                        out.report = report
+                        return self._finish(out, stop)
                 if report.passed:
                     return self._done(out, run_id, repo, contract, report, n_ver)
                 failing = sorted(f.id for f in report.failures)
@@ -366,10 +393,132 @@ class Commander:
         self.echo(f"after refinement:\n{report.summary()}")
         return contract, report, n_ver
 
+    # -- review council (council.py) -----------------------------------------
+    def _council_plan(self, out, run_id, prompt, ctx, graph, repo: Path, contract, callers, given, after: str):
+        """Plan gate. Returns (contract, callers, last node, stop status or None).
+
+        Added checks are kept. Objections send a derived contract back once; if the same seats still
+        object, or the contract was given (nothing to derive again), the run stops before any code changes."""
+        assert self.council is not None
+        if given is not None and council_mod.reviewed_by_council(given):
+            self.store.log(run_id, "council", "given contract already carries council checks; plan gate skipped", after)
+            return contract, callers, after, None
+        known = set(graph.services()) if graph is not None else None
+        kept: list[Criterion] = []
+        lenses = None
+        for round_ in (1, 2):
+            if self._over_budget(run_id):
+                msg = "the budget ran out before the council could review the plan"
+                out.warnings.append(msg)
+                self.store.log(run_id, "warning", msg, after)
+                return contract, callers, after, "over_budget"
+            title = "Council reviews the plan" + (" again" if round_ == 2 else "")
+            n = self.store.add_node(run_id, "council", title, after=after)
+            self.store.set_node(n, "running")
+            v = self.council.review(
+                council_mod.PLAN,
+                contract,
+                repo,
+                facts=self._council_facts(ctx),
+                lenses=lenses,
+                budget_usd=self._remaining(run_id),
+                known_services=known,
+            )
+            self.store.add_cost(run_id, n, v.cost_usd)
+            contract = council_mod.merge(contract, v.added)
+            kept += v.added
+            self.store.set_node(n, "failed" if v.objections else "done", v.to_dict())
+            self.store.log(run_id, "council", v.summary(), n, v.to_dict())
+            self.echo(v.summary())
+            for s in v.seats:
+                if s.verdict == "error":
+                    out.warnings.append(f"council seat {s.lens} gave no answer at the plan gate: {s.reason}")
+            after = n
+            if not v.objections:
+                return contract, callers, after, None
+            if given is not None or round_ == 2:
+                msg = "the review council blocked the plan before any code changed:\n" + v.feedback()
+                out.warnings.append(msg)
+                self.store.log(run_id, "warning", msg, n)
+                return contract, callers, after, "council_blocked"
+            lenses = [s.lens for s in v.objections]  # only the seats that objected look again
+            n2 = self.store.add_node(run_id, "contract", "Derive the contract again with the council's objections", after=n)
+            self.store.set_node(n2, "running")
+            try:
+                contract, callers = self._derive(
+                    run_id, n2, prompt, ctx, graph, repo, feedback="the review council objected:\n" + v.feedback()
+                )
+            except (ContractError, RuntimeError) as exc:
+                self.store.set_node(n2, "failed", {"error": str(exc)})
+                out.warnings.append(str(exc))
+                return contract, callers, n2, "failed"
+            out.warnings += self._add_auto_checks(contract, repo, graph is not None)
+            contract = council_mod.merge(contract, kept)
+            self.store.set_node(n2, "done", contract.to_dict())
+            after = n2
+        return contract, callers, after, None  # not reached
+
+    @staticmethod
+    def _council_facts(ctx) -> str:
+        parts = [ctx.impact or ""]
+        if getattr(ctx, "gaps", None):
+            parts.append(
+                "The ticket leaves these open (the contract should state its assumptions):\n"
+                + "\n".join(f"- {g}" for g in ctx.gaps)
+            )
+        return "\n\n".join(p for p in parts if p)
+
+    def _council_change(self, out, run_id, repo: Path, verifier, contract, report, after: str, attempt: int, before):
+        """Change gate, once every check passes. Returns (contract, report, last node, stop status or None).
+
+        Checks a seat adds join the contract and run now. Objections become failing lines in the
+        report, so the loop re-plans on them like on any failing check."""
+        assert self.council is not None
+        if self._over_budget(run_id):
+            msg = "the budget ran out before the council could review the change; nothing was delivered"
+            out.warnings.append(msg)
+            self.store.log(run_id, "warning", msg, after)
+            return contract, report, after, "over_budget"
+        added = refine.run_added(repo, before)
+        n = self.store.add_node(run_id, "council", "Council reviews the change", after=after, attempt=attempt)
+        self.store.set_node(n, "running")
+        v = self.council.review(
+            council_mod.CHANGE,
+            contract,
+            repo,
+            change=refine.change_text(repo, added),
+            report=report,
+            changed_files=council_mod.changed_files(repo, added),
+            budget_usd=self._remaining(run_id),
+        )
+        self.store.add_cost(run_id, n, v.cost_usd)
+        self.store.set_node(n, "failed" if v.objections else "done", v.to_dict())
+        self.store.log(run_id, "council", v.summary(), n, v.to_dict())
+        self.echo(v.summary())
+        for s in v.seats:
+            if s.verdict == "error":
+                out.warnings.append(f"council seat {s.lens} gave no answer at the change gate: {s.reason}")
+        if v.added:
+            contract = council_mod.merge(contract, v.added)
+            out.contract = contract
+            self.store.set_run(run_id, contract_json=contract.to_json())
+        if not v.added and not v.objections:
+            return contract, report, n, None
+        n_ver = self.store.add_node(run_id, "verify", "Check again with the council's findings", after=n, attempt=attempt)
+        if v.added:
+            report = verifier.verify(contract)
+        report = Report(results=[*report.results, *v.failures()])
+        self.store.set_node(n_ver, "done" if report.passed else "failed", report.to_dict())
+        self.echo(f"after the council:\n{report.summary()}")
+        return contract, report, n_ver, None
+
     # -- contract checks ----------------------------------------------------
-    def _derive(self, run_id, n_con, prompt, ctx, graph, repo: Path) -> tuple[GoalContract, list[impact.Caller]]:
-        """Ask the model for a contract; send it back once if it leaves callers unchecked."""
-        feedback = ""
+    def _derive(
+        self, run_id, n_con, prompt, ctx, graph, repo: Path, feedback: str = ""
+    ) -> tuple[GoalContract, list[impact.Caller]]:
+        """Ask the model for a contract; send it back once if it leaves callers unchecked.
+
+        ``feedback`` goes with the first ask (the review council uses it to send objections)."""
         known = set(graph.services()) if graph is not None else None
         for round_ in (1, 2):
             raw, cost = self.backend.derive_contract(prompt, ctx, feedback)

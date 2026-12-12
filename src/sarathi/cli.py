@@ -26,6 +26,15 @@ def _backend(args: argparse.Namespace):
     return ClaudeBackend(model=args.model, cli_path=args.claude_cli)
 
 
+def _council(args: argparse.Namespace, backend):
+    """Review council (council.py): reviewers at the plan and change gates, sized by risk."""
+    if args.council == "off":
+        return None
+    from .council import ClaudeCouncil, Council
+
+    return Council(ClaudeCouncil(backend, model=args.council_model), size=args.council)
+
+
 def _approve_interactive(contract: GoalContract) -> bool:
     if not sys.stdin.isatty():
         print("Refusing to run unattended without --yes. Review the contract above.", file=sys.stderr)
@@ -74,13 +83,15 @@ def cmd_run(args: argparse.Namespace) -> int:
         stop_on_repeat=not args.no_stop_on_repeat,
         refine=not args.no_refine,
     )
+    backend = _backend(args)
     cmd = Commander(
-        _backend(args),
+        backend,
         store,
         cfg,
         approve=None if args.yes else _approve_interactive,
         echo=print,
         approve_refinement=_approve_refinement,
+        council=_council(args, backend),
     )
     given = json.loads(Path(args.contract).read_text()) if args.contract else None
     out = cmd.run(args.prompt or "", args.repo, contract=given, ticket=ticket)
@@ -100,10 +111,13 @@ def cmd_contract(args: argparse.Namespace) -> int:
     ticket = _ticket(args)
     store = Store(args.db)
     cfg = RunConfig(budget_usd=None, deliver=False, crossdep_db=args.crossdep_db, impact_depth=args.impact_depth)
-    out = Commander(_backend(args), store, cfg, approve=lambda c: False).run(args.prompt or "", args.repo, ticket=ticket)
+    backend = _backend(args)
+    out = Commander(backend, store, cfg, approve=lambda c: False, council=_council(args, backend)).run(
+        args.prompt or "", args.repo, ticket=ticket
+    )
     for w in out.warnings:
         print(f"warning: {w}", file=sys.stderr)
-    if out.contract is None:
+    if out.contract is None or out.status == "council_blocked":  # council_blocked: see the warnings
         return 1
     if args.out:
         Path(args.out).write_text(out.contract.to_json())
@@ -176,6 +190,15 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--crossdep-db", default=None, help="crossdep database for cross-service context")
         sp.add_argument(
             "--impact-depth", type=int, default=2, help="hops of callers the contract must check or waive (default 2)"
+        )
+        sp.add_argument(
+            "--council",
+            choices=["auto", "off", "1", "2", "3"],
+            default="auto",
+            help="review council at the plan and change gates: auto sizes it by risk (1 to 3 reviewers), off skips it",
+        )
+        sp.add_argument(
+            "--council-model", default=None, help="model for the reviewers (default: $SARATHI_COUNCIL_MODEL, else --model)"
         )
 
     issue_help = (
