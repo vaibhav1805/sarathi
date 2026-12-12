@@ -207,3 +207,23 @@ def test_coverage_graph_marks_checked_waived_and_missing(minishop, minishop_grap
     assert "waived: test traffic" in dot and "style=dashed" in dot
     narrow = GoalContract.from_dict(NARROW)
     assert "not covered" in impact.coverage_dot(narrow, callers)
+
+
+def test_unknown_caller_in_a_check_is_sent_back_with_pydantic_errors(minishop, minishop_graph, tmp_path):
+    typo = {**WIDE, "criteria": [*WIDE["criteria"][:2], {**WIDE["criteria"][2], "protects": "load-gen->payment"}]}
+    fb = FakeBackend(typo, revisions=[WIDE], steps=[rename_route, update_callers])
+    out, _ = run(minishop, minishop_graph, fb, tmp_path)
+    assert out.status == "done", out.warnings
+    assert fb.calls.count("derive") == 2
+    sent = fb.feedback[1]
+    # the model is told where (by id), what, and which names exist
+    assert "criteria[2] (loadgen-calls-new-route)" in sent and "load-gen" in sent and "loadgen" in sent
+
+
+def test_unknown_caller_in_a_given_contract_fails_before_work(minishop, minishop_graph, tmp_path):
+    bad = {**WIDE, "waivers": [{"edge": "mobile->payment", "reason": "no such app"}]}
+    store = Store(tmp_path / "s.db")
+    fb = FakeBackend(WIDE, steps=[rename_route, update_callers])
+    out = Commander(fb, store, RunConfig(deliver=False), graph=minishop_graph).run("rename", minishop, contract=bad)
+    assert out.status == "failed" and "mobile" in out.warnings[0]
+    assert "work" not in fb.calls

@@ -28,7 +28,8 @@ def test_is_protected():
 
 
 def _c(*crits):
-    return GoalContract(goal="g", criteria=list(crits))
+    # model_construct: these tests feed the verifier checks a validated contract would refuse
+    return GoalContract.model_construct(goal="g", criteria=list(crits))
 
 
 def test_command_and_file_checks(tmp_path: Path):
@@ -36,14 +37,14 @@ def test_command_and_file_checks(tmp_path: Path):
     v = Verifier(tmp_path, timeout=10)
     rep = v.verify(
         _c(
-            Criterion("ok", "", "command", run="true"),
-            Criterion("bad", "", "command", run="echo boom; exit 3"),
-            Criterion("exit3", "", "command", run="exit 3", expect_exit=3),
-            Criterion("exists", "", "file_exists", path="a.txt"),
-            Criterion("missing", "", "file_exists", path="b.txt"),
-            Criterion("has", "", "file_contains", path="a.txt", pattern=r"^hello"),
-            Criterion("hasnt", "", "file_contains", path="a.txt", pattern="bye"),
-            Criterion("soft", "", "command", run="false", blocking=False),
+            Criterion(id="ok", description="", kind="command", run="true"),
+            Criterion(id="bad", description="", kind="command", run="echo boom; exit 3"),
+            Criterion(id="exit3", description="", kind="command", run="exit 3", expect_exit=3),
+            Criterion(id="exists", description="", kind="file_exists", path="a.txt"),
+            Criterion(id="missing", description="", kind="file_exists", path="b.txt"),
+            Criterion(id="has", description="", kind="file_contains", path="a.txt", pattern=r"^hello"),
+            Criterion(id="hasnt", description="", kind="file_contains", path="a.txt", pattern="bye"),
+            Criterion(id="soft", description="", kind="command", run="false", blocking=False),
         )
     )
     got = {r.id: r.passed for r in rep.results}
@@ -64,7 +65,10 @@ def test_command_and_file_checks(tmp_path: Path):
 
 def test_advisory_failure_does_not_block(tmp_path):
     rep = Verifier(tmp_path).verify(
-        _c(Criterion("ok", "", "command", run="true"), Criterion("soft", "", "command", run="false", blocking=False))
+        _c(
+            Criterion(id="ok", description="", kind="command", run="true"),
+            Criterion(id="soft", description="", kind="command", run="false", blocking=False),
+        )
     )
     assert rep.passed
 
@@ -73,9 +77,10 @@ def test_timeout_and_policy_and_escape(tmp_path):
     v = Verifier(tmp_path, timeout=0.5)
     rep = v.verify(
         _c(
-            Criterion("slow", "", "command", run="sleep 5"),
-            Criterion("push", "", "command", run="git push"),
-            Criterion("esc", "", "file_exists", path="x/../../outside"),
+            Criterion(id="slow", description="", kind="command", run="sleep 5"),
+            Criterion(id="push", description="", kind="command", run="git push"),
+            # a validated contract never holds this path; the verifier still refuses it
+            Criterion.model_construct(id="esc", description="", kind="file_exists", blocking=True, path="x/../../outside"),
         )
     )
     d = {r.id: r for r in rep.results}
@@ -88,7 +93,11 @@ def test_checks_never_see_model_credentials(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-real")
     monkeypatch.setenv("OPENROUTER_API_KEY", "x")
     rep = Verifier(tmp_path).verify(
-        _c(Criterion("env", "", "command", run='test -z "$ANTHROPIC_API_KEY" && test -z "$OPENROUTER_API_KEY"'))
+        _c(
+            Criterion(
+                id="env", description="", kind="command", run='test -z "$ANTHROPIC_API_KEY" && test -z "$OPENROUTER_API_KEY"'
+            )
+        )
     )
     assert rep.passed
 
@@ -103,7 +112,10 @@ class _Rev:
 
 
 def test_review_criteria(tmp_path):
-    c = _c(Criterion("t", "", "command", run="true"), Criterion("r", "", "review", question="Is it nice?", blocking=True))
+    c = _c(
+        Criterion(id="t", description="", kind="command", run="true"),
+        Criterion(id="r", description="", kind="review", question="Is it nice?", blocking=True),
+    )
     rev = _Rev(False)
     rep = Verifier(tmp_path, reviewer=rev).verify(c)
     assert not rep.passed and rev.asked == ["Is it nice?"]

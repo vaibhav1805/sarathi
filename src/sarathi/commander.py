@@ -134,7 +134,8 @@ class Commander:
         try:
             if given is not None:
                 raw = {**given, "criteria": [c for c in given.get("criteria", []) if c.get("kind") not in AUTO_KINDS]}
-                contract = GoalContract.from_dict(raw, prompt=prompt)
+                known = set(graph.services()) if graph is not None else None
+                contract = GoalContract.from_dict(raw, prompt=prompt, known_services=known)
                 bad = checklint.lint(contract)
                 if bad:
                     raise ContractError("given contract has checks that can never pass: " + "; ".join(bad))
@@ -261,17 +262,18 @@ class Commander:
     def _derive(self, run_id, n_con, prompt, ctx, graph, repo: Path) -> tuple[GoalContract, list[impact.Caller]]:
         """Ask the model for a contract; send it back once if it leaves callers unchecked."""
         feedback = ""
+        known = set(graph.services()) if graph is not None else None
         for round_ in (1, 2):
             raw, cost = self.backend.derive_contract(prompt, ctx, feedback)
             self.store.add_cost(run_id, n_con, cost)
             try:
-                contract = GoalContract.from_dict(raw, prompt=prompt)
+                contract = GoalContract.from_dict(raw, prompt=prompt, known_services=known)
                 bad = checklint.lint(contract)
                 if bad:
                     raise ContractError("these checks can never pass: " + "; ".join(bad))
             except ContractError as exc:
                 # a malformed answer gets one more try with the reason, like a coverage gap
-                feedback = f"the contract was rejected: {exc}. Fix that and answer again."
+                feedback = f"the contract was rejected. Fix every point and answer again.\n{exc}"
                 self.store.log(run_id, "contract", f"contract sent back (round {round_}): {exc}", n_con)
                 self.echo(f"contract sent back: {exc}")
                 continue

@@ -34,7 +34,7 @@ def _call(hook, data):
 
 def test_stop_hook_blocks_until_pass_then_gives_up(tmp_path):
     flag = tmp_path / "done"
-    contract = GoalContract("g", [Criterion("flag", "", "file_exists", path="done")])
+    contract = GoalContract(goal="g", criteria=[Criterion(id="flag", description="", kind="file_exists", path="done")])
     seen = []
     hook = make_stop_hook(Verifier(tmp_path), contract, max_blocks=2, on_report=lambda r, b: seen.append(b))
     out = _call(hook, {"hook_event_name": "Stop", "stop_hook_active": False})

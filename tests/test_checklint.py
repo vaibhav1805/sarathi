@@ -1,7 +1,7 @@
 import pytest
 
 from sarathi.checklint import lint, misplaced_anchors
-from sarathi.contract import GoalContract
+from sarathi.contract import ContractError, GoalContract
 
 
 def _contract(*criteria):
@@ -54,7 +54,8 @@ def test_impossible_grep_is_caught(run):
 
 def test_file_contains_pattern():
     assert lint(_contract({"id": "c", "kind": "file_contains", "path": "f", "pattern": r"x$y"}))
-    assert lint(_contract({"id": "c", "kind": "file_contains", "path": "f", "pattern": "("}))
+    with pytest.raises(ContractError, match="not a valid regex"):  # the contract itself refuses it
+        _contract({"id": "c", "kind": "file_contains", "path": "f", "pattern": "("})
     assert lint(_contract({"id": "c", "kind": "file_contains", "path": "f", "pattern": r"^x\$y$"})) == []
 
 
