@@ -79,10 +79,18 @@ REVIEW_SCHEMA = {
 class ClaudeBackend:
     """Claude Code via the Agent SDK. Imported lazily so tests need no CLI."""
 
-    def __init__(self, model: str | None = None, mcp_servers: dict[str, Any] | None = None, max_turns: int = 80) -> None:
+    def __init__(
+        self,
+        model: str | None = None,
+        mcp_servers: dict[str, Any] | None = None,
+        max_turns: int = 80,
+        cli_path: str | None = None,
+    ) -> None:
         import os
 
         self.model = model or os.environ.get("SARATHI_MODEL") or None
+        # None = the Claude Code CLI bundled with the Agent SDK; a path = your own installed `claude`
+        self.cli_path = cli_path or os.environ.get("SARATHI_CLAUDE_CLI") or None
         self.mcp_servers = mcp_servers or {}
         self.max_turns = max_turns
 
@@ -124,6 +132,7 @@ class ClaudeBackend:
         opts = ClaudeAgentOptions(
             cwd=str(ctx.root),
             model=self.model,
+            cli_path=self.cli_path,
             system_prompt=DERIVE_SYSTEM,
             allowed_tools=["Read", "Grep", "Glob"] + [f"mcp__{n}" for n in mcp],
             disallowed_tools=["Write", "Edit", "MultiEdit", "Bash", "NotebookEdit", "WebFetch", "WebSearch"],
@@ -143,6 +152,7 @@ class ClaudeBackend:
         opts = ClaudeAgentOptions(
             cwd=str(repo),
             model=self.model,
+            cli_path=self.cli_path,
             system_prompt={"type": "preset", "preset": "claude_code", "append": WORKER_SYSTEM_APPEND},
             allowed_tools=["Read", "Grep", "Glob", "Edit", "Write", "MultiEdit", "Bash", "TodoWrite"],
             disallowed_tools=["WebFetch", "WebSearch"],
@@ -164,6 +174,7 @@ class ClaudeBackend:
         opts = ClaudeAgentOptions(
             cwd=str(repo),
             model=self.model,
+            cli_path=self.cli_path,
             system_prompt=(
                 "You are an independent reviewer with no stake in the change. Inspect the working "
                 "tree (git diff is available through the files). Answer the question strictly."

@@ -47,6 +47,7 @@ def test_claude_backend_wires_options(sample_repo, tmp_path):
     assert "Write" in o.disallowed_tools and "Bash" in o.disallowed_tools
     assert o.mcp_servers["crossdep"]["args"] == ["mcp", "--db", str(db)]
     assert "mcp__crossdep" in o.allowed_tools and o.model == "claude-test-model"
+    assert o.cli_path is None
 
     stop, guard = object(), object()
     r = b.work("brief", Path(sample_repo), Hooks(stop=stop, guard=guard), 0.75)
@@ -69,3 +70,8 @@ def test_claude_backend_rejects_missing_structured_output(sample_repo):
         assert "error_max_turns" in str(exc)
     else:
         raise AssertionError("expected RuntimeError")
+
+
+def test_cli_path_from_env(monkeypatch):
+    monkeypatch.setenv("SARATHI_CLAUDE_CLI", "/opt/claude/bin/claude")
+    assert ClaudeBackend().cli_path == "/opt/claude/bin/claude"

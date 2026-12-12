@@ -23,7 +23,7 @@ def _default_db() -> str:
 def _backend(args: argparse.Namespace):
     from .backends import ClaudeBackend
 
-    return ClaudeBackend(model=args.model)
+    return ClaudeBackend(model=args.model, cli_path=args.claude_cli)
 
 
 def _approve_interactive(contract: GoalContract) -> bool:
@@ -101,6 +101,11 @@ def main(argv: list[str] | None = None) -> int:
     def common(sp: argparse.ArgumentParser) -> None:
         sp.add_argument("--repo", default=".", help="repository to work in (one repo per run)")
         sp.add_argument("--model", default=None, help="model id (default: $SARATHI_MODEL or Claude Code's default)")
+        sp.add_argument(
+            "--claude-cli",
+            default=None,
+            help="path to your installed `claude` (default: $SARATHI_CLAUDE_CLI, else the CLI bundled with the Agent SDK)",
+        )
         sp.add_argument("--crossdep-db", default=None, help="crossdep database for cross-service context")
 
     r = sub.add_parser("run", help="derive a contract, run the worker, verify, deliver")

@@ -80,10 +80,9 @@ bug) into a temp folder and runs the whole loop with a fake worker: the first
 try only half fixes the bug, the Stop hook sends it back, the second try passes,
 and Sarathi commits on a branch. `--stop-blocks 0` shows the replan path instead.
 
-With a real model:
+With a real model (uses your Claude Code sign-in, or the env vars below):
 
 ```bash
-export ANTHROPIC_API_KEY=...            # or one of the options below
 sarathi run "slugs break for accented titles, fix it" --repo path/to/repo --budget 2
 sarathi show                             # list runs
 sarathi show <run-id> --events           # plan graph and progress log
@@ -94,12 +93,22 @@ Other commands: `sarathi contract "<prompt>" --repo .` prints the contract only;
 
 ## Model access
 
-Sarathi reads credentials only from the environment, the same way Claude Code
-does. It never stores, prints or logs them, and it strips them from the
+**Locally you don't need any secrets.** Sarathi runs Claude Code through the
+Claude Agent SDK, so it uses whatever that Claude Code already uses: your
+existing sign-in, or the environment variables below if you have set them
+(they take precedence). Repo secrets are only for the CI workflow that runs
+the demo against a real model.
+
+By default the SDK starts the Claude Code CLI bundled with it. To use the
+`claude` you already have installed and signed in, pass
+`--claude-cli "$(which claude)"` or set `SARATHI_CLAUDE_CLI`.
+
+Sarathi never stores, prints or logs credentials, and it strips them from the
 environment of every check it runs.
 
 | Option | Variables |
 | --- | --- |
+| Existing Claude Code sign-in | none |
 | Anthropic API | `ANTHROPIC_API_KEY` |
 | Gateway or proxy (OpenRouter works) | `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` |
 | Amazon Bedrock | `CLAUDE_CODE_USE_BEDROCK=1` plus your AWS credentials |
@@ -107,6 +116,10 @@ environment of every check it runs.
 
 `SARATHI_MODEL` (or `--model`) picks the model; otherwise Claude Code's default
 is used. `SARATHI_HOME` sets where the state database lives.
+
+If you ship something built on Sarathi to other people, have them bring their
+own API key or cloud credentials; Anthropic's terms don't let third-party
+products offer claude.ai sign-in.
 
 ## Cross-service context
 
