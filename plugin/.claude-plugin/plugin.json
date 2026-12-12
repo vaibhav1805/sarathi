@@ -1,0 +1,10 @@
+{
+  "name": "sarathi",
+  "version": "0.2.0",
+  "description": "Hand a coding task to Sarathi: it derives a goal contract, you approve it, and it works until independent checks pass.",
+  "author": { "name": "vaibhav1805" },
+  "homepage": "https://github.com/vaibhav1805/sarathi",
+  "repository": "https://github.com/vaibhav1805/sarathi",
+  "license": "Apache-2.0",
+  "keywords": ["agents", "verification", "goal-contract", "crossdep"]
+}

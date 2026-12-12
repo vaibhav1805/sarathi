@@ -85,6 +85,7 @@ class Commander:
         self.approve = approve
         self.echo = echo or (lambda s: None)
         self.graph = graph
+        self.run_id: str | None = None  # the current run, for callers that report on it while it runs
 
     # -- helpers ------------------------------------------------------------
     def _remaining(self, run_id: str) -> float | None:
@@ -120,7 +121,7 @@ class Commander:
         if ticket is not None:
             prompt = ticket.as_prompt(prompt)
         given = contract
-        run_id = self.store.create_run(prompt, str(repo), self.cfg.budget_usd)
+        run_id = self.run_id = self.store.create_run(prompt, str(repo), self.cfg.budget_usd)
         out = Outcome(run_id=run_id, status="running")
         self.store.log(run_id, "run", "started", data={"prompt": prompt})
         if self._state_inside(repo):

@@ -2,7 +2,7 @@
 
 From a free scripted demo to a real autonomous run on your own repo.
 
-**On this page:** [Install](#install) · [Watch the loop with no key](#watch-the-loop-with-no-key) · [Run it on your repo](#run-it-on-your-repo) · [Read a run afterwards](#read-a-run-afterwards) · [Contract first, code second](#contract-first-code-second)
+**On this page:** [Install](#install) · [Watch the loop with no key](#watch-the-loop-with-no-key) · [Run it on your repo](#run-it-on-your-repo) · [Set up a folder of repos](#set-up-a-folder-of-repos) · [Read a run afterwards](#read-a-run-afterwards) · [Contract first, code second](#contract-first-code-second)
 
 ## Install
 
@@ -89,6 +89,21 @@ sarathi discover --issue acme/shop#42          # what Sarathi finds for it, no m
 sarathi run --issue https://github.com/acme/shop/issues/42 --budget 2
 sarathi run --issue SHOP-123                    # Jira: set JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN
 ```
+
+## Set up a folder of repos
+
+If your repos sit under one parent folder, set it up once:
+
+```bash
+sarathi init --workspace ~/code
+```
+
+This downloads crossdep (checksum checked), builds one cross-service graph of
+every repo under the folder, checks Claude Code, and adds Sarathi to the
+folder's `.mcp.json`. From then on, `sarathi run` inside any of those repos checks
+callers across all of them, and Claude Code opened in `~/code` can start runs
+for you; you approve the contract in a dialog. Details in
+[Set up once, start from Claude Code](claude-code.md).
 
 ## Read a run afterwards
 

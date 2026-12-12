@@ -9,6 +9,10 @@ written.
 
 ## Setup
 
+The short way: `sarathi init --workspace <folder of repos>` downloads crossdep,
+scans every repo and points Sarathi at the graph ([details](claude-code.md)).
+By hand:
+
 1. Install crossdep and scan your repos: `crossdep scan ~/src/shop --db crossdep.db`.
 2. Make the database and binary visible to Sarathi: pass `--crossdep-db`, set
    `$CROSSDEP_DB`, or put `crossdep.db` in the repo root, and keep `crossdep` on
