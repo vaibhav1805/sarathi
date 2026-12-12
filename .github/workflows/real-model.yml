@@ -55,24 +55,63 @@ jobs:
             echo "::error::Add the ANTHROPIC_API_KEY secret, or ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN."
             exit 1
           fi
-      - name: Run demo with a real model
+      - name: Install graphviz (renders the graphs as SVG)
+        if: startsWith(inputs.demo, 'robot-shop')
+        run: sudo apt-get install -y -qq graphviz >/dev/null
+      - name: Run textkit demo with a real model
+        if: inputs.demo == 'textkit'
         env:
           SECRET_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SECRET_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
           SECRET_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
           MODEL: ${{ inputs.model }}
           BUDGET: ${{ inputs.budget }}
-          DEMO: ${{ inputs.demo }}
+        run: .github/scripts/with-model-env.sh python -u examples/demo.py --real --budget "$BUDGET"
+
+      # robot-shop runs in two steps, so the contract (and its caller graph) can be
+      # downloaded and read while the worker is still changing code.
+      - name: "robot-shop step 1: the model writes the contract"
+        if: startsWith(inputs.demo, 'robot-shop')
+        env:
+          SECRET_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SECRET_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
+          SECRET_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
+          MODEL: ${{ inputs.model }}
+          BUDGET: ${{ inputs.budget }}
         run: |
-          # export only what is set, so an empty variable never overrides another option
-          [ -n "$SECRET_API_KEY" ] && export ANTHROPIC_API_KEY="$SECRET_API_KEY"
-          [ -n "$SECRET_BASE_URL" ] && export ANTHROPIC_BASE_URL="$SECRET_BASE_URL"
-          [ -n "$SECRET_AUTH_TOKEN" ] && export ANTHROPIC_AUTH_TOKEN="$SECRET_AUTH_TOKEN"
-          [ -n "$MODEL" ] && export SARATHI_MODEL="$MODEL"
-          unset SECRET_API_KEY SECRET_BASE_URL SECRET_AUTH_TOKEN
-          case "$DEMO" in
-            textkit) python -u examples/demo.py --real --budget "$BUDGET" ;;
-            robot-shop) python -u examples/robot_shop_demo.py --real --budget "$BUDGET" --crossdep "$(go env GOPATH)/bin/crossdep" ;;
-            robot-shop-contract-only) python -u examples/robot_shop_demo.py --real --contract-only --budget "$BUDGET" --crossdep "$(go env GOPATH)/bin/crossdep" ;;
-            *) echo "::error::unknown demo"; exit 1 ;;
-          esac
+          .github/scripts/with-model-env.sh python -u examples/robot_shop_demo.py --real --contract-only \
+            --budget "$BUDGET" --crossdep "$(go env GOPATH)/bin/crossdep" --out out/1-contract
+          for f in out/1-contract/*.dot; do dot -Tsvg "$f" -o "${f%.dot}.svg"; done
+          cat out/1-contract/contract.txt
+      - name: Upload the contract and graphs
+        if: always() && startsWith(inputs.demo, 'robot-shop')
+        uses: actions/upload-artifact@v4
+        with:
+          name: 1-contract
+          path: out/1-contract
+          if-no-files-found: ignore
+      - name: "robot-shop step 2: the worker changes code against that contract"
+        if: inputs.demo == 'robot-shop'
+        env:
+          SECRET_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SECRET_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
+          SECRET_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
+          MODEL: ${{ inputs.model }}
+          BUDGET: ${{ inputs.budget }}
+        run: |
+          LEFT=$(python -c "import json,os; s=json.load(open('out/1-contract/result.json'))['cost_usd']; print(round(float(os.environ['BUDGET'])-s, 4))")
+          echo "budget left after the contract: \$$LEFT"
+          python -c "import sys; sys.exit(0 if float('$LEFT') > 0.05 else 'no budget left for the worker')"
+          .github/scripts/with-model-env.sh python -u examples/robot_shop_demo.py --real \
+            --contract out/1-contract/contract.json --budget "$LEFT" \
+            --crossdep "$(go env GOPATH)/bin/crossdep" --out out/2-run
+      - name: Render the run's graphs
+        if: always() && inputs.demo == 'robot-shop'
+        run: for f in out/2-run/*.dot; do [ -e "$f" ] && dot -Tsvg "$f" -o "${f%.dot}.svg"; done; true
+      - name: Upload the run's result, plan graph and diff
+        if: always() && inputs.demo == 'robot-shop'
+        uses: actions/upload-artifact@v4
+        with:
+          name: 2-run
+          path: out/2-run
+          if-no-files-found: ignore

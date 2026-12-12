@@ -153,3 +153,57 @@ def test_no_graph_means_no_impact_checks(sample_repo, tmp_path):
     out = Commander(fb, Store(tmp_path / "s.db"), RunConfig(deliver=False)).run("x", sample_repo)
     assert out.status == "done"
     assert not any(c.kind == "impact_scope" for c in out.contract.criteria)
+
+
+def given_run(repo, graph, backend, tmp_path, contract):
+    store = Store(tmp_path / "g.db")
+    out = Commander(backend, store, RunConfig(deliver=False), graph=graph).run(
+        "rename payment's /pay/<id> route to /checkout/<id>", repo, contract=contract
+    )
+    return out, store
+
+
+def test_given_contract_skips_derivation(minishop, minishop_graph, tmp_path):
+    # a contract written earlier, as `sarathi contract --out` saves it (auto checks included)
+    first, _ = run(minishop, minishop_graph, FakeBackend(contract=WIDE), tmp_path / "a", **{"deliver": False})
+    saved = first.contract.to_dict()
+    assert any(c["kind"] == "function_unchanged" for c in saved["criteria"])
+    fb = FakeBackend(contract=NARROW, steps=[rename_route, update_callers])
+    out, store = given_run(minishop, minishop_graph, fb, tmp_path, saved)
+    assert out.status == "done", out.warnings
+    assert "derive" not in fb.calls
+    ids = [c.id for c in out.contract.criteria]
+    assert ids.count("keep-health") == 1 and ids.count("impact-scope") == 1  # re-added once, not duplicated
+    assert store.nodes(out.run_id)[2].title == "Check the given contract"
+
+
+def test_given_contract_with_gaps_is_rejected(minishop, minishop_graph, tmp_path):
+    fb = FakeBackend(contract=WIDE, steps=[rename_route])
+    out, _ = given_run(minishop, minishop_graph, fb, tmp_path, NARROW)
+    assert out.status == "failed"
+    assert "given contract leaves callers unchecked" in out.warnings[0]
+    assert fb.calls == []
+
+
+def test_plan_graph_as_dot(minishop, minishop_graph, tmp_path):
+    fb = FakeBackend(contract=WIDE, steps=[rename_route, update_callers])
+    out, store = run(minishop, minishop_graph, fb, tmp_path)
+    dot = store.to_dot(out.run_id)
+    assert dot.startswith("digraph plan {") and dot.rstrip().endswith("}")
+    assert "Check the given contract" not in dot and "Derive the goal contract" in dot
+    assert "checks pass" in dot and "->" in dot
+    assert '"' not in dot.split("label=")[1].split('",')[0][1:]  # quotes inside labels are escaped
+
+
+def test_coverage_graph_marks_checked_waived_and_missing(minishop, minishop_graph, tmp_path):
+    from sarathi import impact
+    from sarathi.contract import GoalContract
+
+    waived = {**WIDE, "criteria": WIDE["criteria"][:2], "waivers": [{"edge": "loadgen->payment", "reason": "test traffic"}]}
+    c = GoalContract.from_dict(waived)
+    callers = impact.callers_of(minishop_graph, minishop, c.services, 2)
+    dot = impact.coverage_dot(c, callers)
+    assert '"web" -> "payment" [label="checked: web-calls-new-route"' in dot
+    assert "waived: test traffic" in dot and "style=dashed" in dot
+    narrow = GoalContract.from_dict(NARROW)
+    assert "not covered" in impact.coverage_dot(narrow, callers)

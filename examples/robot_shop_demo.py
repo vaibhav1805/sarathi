@@ -4,6 +4,14 @@
     python examples/robot_shop_demo.py --real           # real Claude Code; needs model access
     python examples/robot_shop_demo.py --real --contract-only   # real model writes the contract, no code changes
 
+    # The same run in two steps, so a person can read the contract before any code changes:
+    python examples/robot_shop_demo.py --real --contract-only --out step1
+    python examples/robot_shop_demo.py --real --contract step1/contract.json --out step2
+
+--out writes contract.json, contract.txt, impact.dot (callers and what covers them),
+crossdep.dot (crossdep's own graph around the changed services), plan.dot (Sarathi's
+plan graph), result.json and, after a delivered run, change.diff.
+
 Needs git, network (to fetch robot-shop at a pinned commit, unless --robot-shop
 points at a checkout) and the crossdep binary on PATH or via --crossdep.
 
@@ -17,6 +25,7 @@ so the work is not done until the callers still work.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -24,6 +33,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from sarathi import impact
 from sarathi.backends import ClaudeBackend, FakeBackend
 from sarathi.commander import Commander, RunConfig
 from sarathi.impact import CrossdepGraph
@@ -135,6 +145,34 @@ def workspace(src: str | None) -> Path:
     return repo
 
 
+def write_outputs(d: Path, out, store: Store, graph: CrossdepGraph, repo: Path, crossdep: str, db: Path) -> None:
+    d.mkdir(parents=True, exist_ok=True)
+    result = {
+        "run_id": out.run_id,
+        "status": out.status,
+        "cost_usd": round(out.cost_usd, 4),
+        "attempts": out.attempts,
+        "warnings": out.warnings,
+        "branch": out.delivery.branch if out.delivery else None,
+        "commit": out.delivery.commit if out.delivery else None,
+        "checks": [r.__dict__ for r in out.report.results] if out.report else [],
+    }
+    (d / "result.json").write_text(json.dumps(result, indent=2))
+    (d / "plan.dot").write_text(store.to_dot(out.run_id))
+    (d / "plan.txt").write_text(store.render(out.run_id) + "\n")
+    if out.contract is None:
+        return
+    c = out.contract
+    (d / "contract.json").write_text(c.to_json())
+    (d / "contract.txt").write_text(c.render() + "\n")
+    callers = impact.callers_of(graph, repo, c.services, 2)
+    (d / "impact.dot").write_text(impact.coverage_dot(c, callers))
+    for s in c.services[:1]:
+        (d / "crossdep.dot").write_text(sh(crossdep, "graph", "--format", "dot", "--service", s, "--db", str(db)))
+    if out.delivery and out.delivery.commit:
+        (d / "change.diff").write_text(sh("git", "show", "--stat", "--patch", out.delivery.commit, cwd=repo))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--real", action="store_true", help="use Claude Code instead of the scripted model")
@@ -143,6 +181,8 @@ def main() -> int:
     ap.add_argument("--model", default=None)
     ap.add_argument("--robot-shop", default=None, help="existing robot-shop checkout (else fetched at the pinned commit)")
     ap.add_argument("--crossdep", default=shutil.which("crossdep"), help="crossdep binary")
+    ap.add_argument("--contract", default=None, help="use this contract JSON instead of deriving one")
+    ap.add_argument("--out", default=None, help="write the contract, graphs and result to this directory")
     args = ap.parse_args()
     if not args.crossdep:
         print("crossdep not found: go install github.com/vaibhav1805/crossdep/cmd/crossdep@latest", file=sys.stderr)
@@ -167,8 +207,11 @@ def main() -> int:
     store = Store(repo / ".sarathi" / "sarathi.db")
     cfg = RunConfig(budget_usd=args.budget, crossdep_db=str(db), deliver=not args.contract_only)
     approve = (lambda c: False) if args.contract_only else None
-    out = Commander(backend, store, cfg, approve=approve, echo=print, graph=graph).run(PROMPT, repo)
+    given = json.loads(Path(args.contract).read_text()) if args.contract else None
+    out = Commander(backend, store, cfg, approve=approve, echo=print, graph=graph).run(PROMPT, repo, contract=given)
     sys.stdout.flush()
+    if args.out:
+        write_outputs(Path(args.out), out, store, graph, repo, crossdep, db)
 
     print("\n--- plan graph ---")
     print(store.render(out.run_id))

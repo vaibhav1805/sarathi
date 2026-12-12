@@ -18,7 +18,7 @@ from pathlib import Path
 from . import impact, protect
 from .backends import Backend, Hooks
 from .context import gather
-from .contract import ContractError, Criterion, GoalContract
+from .contract import AUTO_KINDS, ContractError, Criterion, GoalContract
 from .delivery import Delivery, deliver
 from .hooks import make_guard_hook, make_stop_hook
 from .store import Store
@@ -96,8 +96,12 @@ class Commander:
         return out
 
     # -- main ---------------------------------------------------------------
-    def run(self, prompt: str, repo: str | Path) -> Outcome:
+    def run(self, prompt: str, repo: str | Path, contract: dict | None = None) -> Outcome:
+        """Run one request. `contract` skips derivation and uses a contract written earlier
+        (for example by `sarathi contract`, so a person can read it before any code changes).
+        It is still checked against the callers, and Sarathi's own checks are added again."""
         repo = Path(repo).resolve()
+        given = contract
         run_id = self.store.create_run(prompt, str(repo), self.cfg.budget_usd)
         out = Outcome(run_id=run_id, status="running")
         self.store.log(run_id, "run", "started", data={"prompt": prompt})
@@ -120,24 +124,23 @@ class Commander:
             n_ctx = n_imp0
 
         # 1. Goal contract ---------------------------------------------------
-        n_con = self.store.add_node(run_id, "contract", "Derive the goal contract", after=n_ctx)
+        n_con = self.store.add_node(
+            run_id, "contract", "Derive the goal contract" if given is None else "Check the given contract", after=n_ctx
+        )
         self.store.set_node(n_con, "running")
         feedback = ""
         callers: list[impact.Caller] = []
         try:
-            for round_ in (1, 2):
-                raw, cost = self.backend.derive_contract(prompt, ctx, feedback)
-                self.store.add_cost(run_id, n_con, cost)
+            if given is not None:
+                raw = {**given, "criteria": [c for c in given.get("criteria", []) if c.get("kind") not in AUTO_KINDS]}
                 contract = GoalContract.from_dict(raw, prompt=prompt)
-                if graph is None:
-                    break
-                feedback, callers = self._impact_feedback(graph, repo, contract)
-                if not feedback:
-                    break
-                self.store.log(run_id, "contract", f"contract sent back (round {round_}): {feedback}", n_con)
-                self.echo(f"contract sent back: {feedback}")
+                if graph is not None:
+                    feedback, callers = self._impact_feedback(graph, repo, contract)
+                    if feedback:
+                        raise ContractError("given contract leaves callers unchecked: " + feedback)
+                self.store.log(run_id, "contract", "contract given, not derived", n_con)
             else:
-                raise ContractError("contract still leaves callers unchecked: " + feedback)
+                contract, callers = self._derive(run_id, n_con, prompt, ctx, graph, repo)
         except (ContractError, RuntimeError) as exc:
             self.store.set_node(n_con, "failed", {"error": str(exc)})
             out.warnings.append(str(exc))
@@ -236,6 +239,22 @@ class Commander:
         return self._finish(out, "failed")
 
     # -- contract checks ----------------------------------------------------
+    def _derive(self, run_id, n_con, prompt, ctx, graph, repo: Path) -> tuple[GoalContract, list[impact.Caller]]:
+        """Ask the model for a contract; send it back once if it leaves callers unchecked."""
+        feedback = ""
+        for round_ in (1, 2):
+            raw, cost = self.backend.derive_contract(prompt, ctx, feedback)
+            self.store.add_cost(run_id, n_con, cost)
+            contract = GoalContract.from_dict(raw, prompt=prompt)
+            if graph is None:
+                return contract, []
+            feedback, callers = self._impact_feedback(graph, repo, contract)
+            if not feedback:
+                return contract, callers
+            self.store.log(run_id, "contract", f"contract sent back (round {round_}): {feedback}", n_con)
+            self.echo(f"contract sent back: {feedback}")
+        raise ContractError("contract still leaves callers unchecked: " + feedback)
+
     def _impact_feedback(self, graph, repo: Path, contract: GoalContract) -> tuple[str, list[impact.Caller]]:
         known = set(graph.services())
         unknown = [s for s in contract.services if s not in known]

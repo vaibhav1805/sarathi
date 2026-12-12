@@ -187,3 +187,58 @@ class Store:
             att = f" #{n.attempt}" if n.attempt else ""
             out.append(f"  {n.status:<8} {n.kind:<9}{att:<4} {n.title}")
         return "\n".join(out)
+
+    def to_dot(self, run_id: str) -> str:
+        """The plan graph in Graphviz DOT: one box per node, coloured by status, with its cost."""
+        colours = {
+            "done": ("#137333", "#e6f4ea"),
+            "failed": ("#c5221f", "#fce8e6"),
+            "running": ("#3367d6", "#e8f0fe"),
+            "pending": ("#5f6368", "#f1f3f4"),
+            "skipped": ("#5f6368", "#f1f3f4"),
+        }
+        run = self.run(run_id)
+        cap = f" / cap ${run['budget_usd']:.2f}" if run["budget_usd"] else ""
+        title = f"Sarathi run {run_id}: {run['status']}, ${run['cost_usd']:.2f}{cap}"
+        out = [
+            "digraph plan {",
+            f'  graph [rankdir=TB, fontname="Helvetica", fontsize=12, labelloc=t, label={_dq(title)}, bgcolor="white", pad=0.3];',
+            '  node [fontname="Helvetica", fontsize=10, shape=box, style="filled,rounded"];',
+            '  edge [color="#5f6368", arrowsize=0.7];',
+        ]
+        for n in self.nodes(run_id):
+            line, fill = colours.get(n.status, colours["pending"])
+            att = f" (attempt {n.attempt})" if n.attempt else ""
+            label = f"{n.kind}{att}\n{n.title}\n{n.status}" + _node_note(n)
+            if n.cost_usd:
+                label += f"\n${n.cost_usd:.3f}"
+            out.append(f"  {_dq(n.id)} [label={_dq(label)}, color={_dq(line)}, fillcolor={_dq(fill)}];")
+        for src, dst, label in self.edges(run_id):
+            out.append(f"  {_dq(src)} -> {_dq(dst)}" + (f" [label={_dq(label)}]" if label else "") + ";")
+        out.append("}")
+        return "\n".join(out) + "\n"
+
+
+def _dq(text: str) -> str:
+    """Quote a string for DOT; real line breaks become DOT's \\n."""
+    t = text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    return '"' + t + '"'
+
+
+def _node_note(n: Node) -> str:
+    d = n.detail or {}
+    if n.kind == "verify" and "results" in d:
+        res = d["results"]
+        ok = sum(1 for r in res if r.get("passed"))
+        bad = [r.get("id", "?") for r in res if not r.get("passed") and r.get("blocking", True)]
+        note = f"\n{ok}/{len(res)} checks pass"
+        return note + (f"\nfailing: {', '.join(bad[:4])}" if bad else "")
+    if n.kind == "impact" and d.get("callers"):
+        return "\ncallers: " + ", ".join(d["callers"][:4])
+    if n.kind == "contract" and d.get("criteria"):
+        return f"\n{len(d['criteria'])} checks"
+    if n.kind == "deliver" and d.get("branch"):
+        return f"\nbranch {d['branch']}"
+    if n.kind == "implement" and d.get("stop_blocks"):
+        return f"\nsent back {d['stop_blocks']}x at stop"
+    return ""

@@ -111,3 +111,18 @@ def test_claude_backend_rejects_missing_structured_output(sample_repo):
 def test_cli_path_from_env(monkeypatch):
     monkeypatch.setenv("SARATHI_CLAUDE_CLI", "/opt/claude/bin/claude")
     assert ClaudeBackend().cli_path == "/opt/claude/bin/claude"
+
+
+def test_cli_show_dot(tmp_path, capsys):
+    from sarathi.store import Store
+
+    s = Store(tmp_path / "s.db")
+    rid = s.create_run('fix "quoted" bug', "/r", 1.0)
+    a = s.add_node(rid, "context", "Gather repo context")
+    b = s.add_node(rid, "contract", 'Derive "the" contract', after=a)
+    s.set_node(b, "failed", {"error": "x"})
+    s.close()
+    assert cli.main(["--db", str(tmp_path / "s.db"), "show", rid, "--dot"]) == 0
+    dot = capsys.readouterr().out
+    assert dot.startswith("digraph plan {") and 'Derive \\"the\\" contract' in dot and "#c5221f" in dot
+    assert f'"{a}" -> "{b}";' in dot

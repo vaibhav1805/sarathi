@@ -313,3 +313,56 @@ def scope_violations(graph: DepGraph, repo: Path, contract, depth: int = 1) -> t
             bad.append(f"{s} changed ({', '.join(fs[:3])}) but the contract does not cover it; {', '.join(callers)} call it")
     summary = "changed services: " + (", ".join(sorted(touched)) or "none")
     return bad, summary
+
+
+def coverage_dot(contract, callers: list[Caller]) -> str:
+    """Graphviz DOT of the changed services, their callers (from crossdep) and what covers each edge.
+
+    Green edge: a blocking check protects it (labelled with the check ids). Grey dashed: waived
+    (labelled with the reason). Red: neither, so the contract would be sent back.
+    """
+
+    def q(text: str) -> str:
+        return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+
+    def wrap(text: str, width: int = 38) -> str:
+        words, lines, cur = text.split(), [], ""
+        for w in words:
+            if cur and len(cur) + len(w) + 1 > width:
+                lines.append(cur)
+                cur = w
+            else:
+                cur = f"{cur} {w}".strip()
+        return "\n".join(lines + [cur] if cur else lines)
+
+    checks: dict[str, list[str]] = {}
+    for c in contract.criteria:
+        if c.protects and c.blocking and c.deterministic:
+            checks.setdefault(c.protects, []).append(c.id)
+    waived = {w.edge: w.reason for w in contract.waivers}
+    out = [
+        "digraph impact {",
+        '  graph [rankdir=LR, fontname="Helvetica", fontsize=12, labelloc=t, bgcolor="white", pad=0.3, nodesep=0.4, ranksep=1.0,'
+        ' label="Callers of the changed services, and what in the contract covers each"];',
+        '  node [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", color="#3367d6", fillcolor="#e8f0fe"];',
+        '  edge [fontname="Helvetica", fontsize=9, arrowsize=0.7];',
+    ]
+    for s in contract.services:
+        out.append(f'  {q(s)} [label={q(s + chr(10) + "changed")}, color="#b06000", fillcolor="#fef7e0", penwidth=1.6];')
+    seen: set[str] = set()
+    for c in sorted(callers, key=lambda c: (c.depth, c.caller)):
+        if c.service not in contract.services or c.edge in seen:
+            continue
+        seen.add(c.edge)
+        hop = f"{c.depth} hop" + ("" if c.depth == 1 else "s") + (f" via {c.via}" if c.via else "")
+        if c.caller not in contract.services:
+            out.append(f"  {q(c.caller)} [label={q(c.caller + chr(10) + hop)}];")
+        if c.edge in checks:
+            label, style = "checked: " + ", ".join(checks[c.edge]), 'color="#137333", fontcolor="#137333", penwidth=1.6'
+        elif c.edge in waived:
+            label, style = "waived: " + waived[c.edge], 'color="#5f6368", fontcolor="#5f6368", style=dashed'
+        else:
+            label, style = "not covered", 'color="#c5221f", fontcolor="#c5221f", penwidth=1.6'
+        out.append(f"  {q(c.caller)} -> {q(c.service)} [label={q(wrap(label))}, {style}];")
+    out.append("}")
+    return "\n".join(out) + "\n"

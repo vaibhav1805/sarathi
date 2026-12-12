@@ -88,10 +88,18 @@ With a real model (uses your Claude Code sign-in, or the env vars below):
 sarathi run "slugs break for accented titles, fix it" --repo path/to/repo --budget 2
 sarathi show                             # list runs
 sarathi show <run-id> --events           # plan graph and progress log
+sarathi show <run-id> --dot | dot -Tsvg > plan.svg   # plan graph as a picture (needs Graphviz)
 ```
 
 Other commands: `sarathi contract "<prompt>" --repo .` prints the contract only;
 `sarathi verify contract.json --repo .` runs a contract's checks.
+
+To read the contract before any code changes, split the run in two:
+
+```bash
+sarathi contract "<prompt>" --repo . --out contract.json   # read it, edit it if you like
+sarathi run "<prompt>" --repo . --contract contract.json    # no new contract; callers are still checked
+```
 
 ## Model access
 

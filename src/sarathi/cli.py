@@ -47,7 +47,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         impact_depth=args.impact_depth,
     )
     cmd = Commander(_backend(args), store, cfg, approve=None if args.yes else _approve_interactive, echo=print)
-    out = cmd.run(args.prompt, args.repo)
+    given = json.loads(Path(args.contract).read_text()) if args.contract else None
+    out = cmd.run(args.prompt, args.repo, contract=given)
     print()
     print(store.render(out.run_id))
     for w in out.warnings:
@@ -92,6 +93,9 @@ def cmd_show(args: argparse.Namespace) -> int:
         for r in store.runs():
             print(f"{r['id']}  {r['status']:<11} ${r['cost_usd']:.4f}  {r['prompt'][:70]}")
         return 0
+    if args.dot:
+        print(store.to_dot(args.run_id), end="")
+        return 0
     print(store.render(args.run_id))
     if args.events:
         for e in store.events(args.run_id):
@@ -126,6 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--yes", action="store_true", help="skip the contract approval prompt")
     r.add_argument("--pr", action="store_true", help="push the branch and open a DRAFT pull request")
     r.add_argument("--no-deliver", action="store_true", help="leave changes uncommitted")
+    r.add_argument("--contract", help="use this contract JSON (from `sarathi contract --out`) instead of deriving one")
     r.set_defaults(func=cmd_run)
 
     c = sub.add_parser("contract", help="only derive and print the goal contract")
@@ -143,6 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("show", help="list runs, or show one run's plan graph")
     s.add_argument("run_id", nargs="?")
     s.add_argument("--events", action="store_true")
+    s.add_argument("--dot", action="store_true", help="print the plan graph as Graphviz DOT")
     s.set_defaults(func=cmd_show)
 
     args = p.parse_args(argv)
