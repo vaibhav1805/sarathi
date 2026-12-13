@@ -43,7 +43,7 @@ class Job:
     id: str
     prompt: str
     repo: str
-    budget_usd: float = 5.0
+    budget_usd: float = 200.0
     open_pr: bool = False
     max_attempts: int = 3
     status: str = "starting"
@@ -99,7 +99,7 @@ class Job:
 def new(
     prompt: str,
     repo: str,
-    budget_usd: float = 5.0,
+    budget_usd: float = 200.0,
     open_pr: bool = False,
     max_attempts: int = 3,
     db: str = "",

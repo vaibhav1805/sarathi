@@ -77,10 +77,13 @@ class Verifier:
         self.env = env
         self.graph = graph  # impact.DepGraph, for kind=impact_scope
 
-    def verify(self, contract: GoalContract, include_reviews: bool = True) -> Report:
+    def verify(self, contract: GoalContract, include_reviews: bool = True, only: set[str] | None = None) -> Report:
+        """Run the contract's checks; `only` limits them to those ids (the rest are not in the report)."""
         report = Report()
         for c in contract.criteria:
             if c.kind == "review" and not include_reviews:
+                continue
+            if only is not None and c.id not in only:
                 continue
             report.results.append(self._check(c, contract))
         return report

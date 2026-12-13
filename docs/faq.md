@@ -143,26 +143,19 @@ and $2.15 over all four robot-shop runs, failures included. See
 [evidence](evidence.md).
 
 Those runs came before the discovery agent, the review council and the
-self-shaping loop, so a default run today makes more model calls. Each has a
-share of the budget, and the share is a default, not a ceiling:
+self-shaping loop, so a default run today makes more model calls. The real
+cost of a default run today hasn't been measured.
 
-| Step | Share with no flag | At the default $5 budget |
-| --- | --- | --- |
-| Loop planner (`--loop auto`; `--loop rules` is free) | $0.10 | $0.10 |
-| Discovery, when picked (`--explore-budget`) | 10% of `--budget` | $0.50 |
-| Research, when picked (`--research-budget`) | 6% of `--budget` | $0.30 |
-| Design, when picked (`--design-budget`) | 6% of `--budget` | $0.30 |
-| Security review, every code change (`--security-budget`) | 5% of `--budget` a round | $0.25 a round |
-| Council reviewers, when picked | what is left of the run's budget after the reserve | |
-| Review checks | what is left of the run's budget after the reserve | |
-
-These are shares, not measurements; the real cost of a default run today hasn't
-been measured. A stage that needs more than its share may borrow up to one more
-share from unspent budget, so with no flag a stage can spend up to twice its
-share. A cap you set with its flag is a hard cap and never borrows. `--budget`
-caps the whole run (default $5), and every step above counts toward it. One
-security round's cap is kept back as a reserve so a change that passes can
-still be reviewed and delivered, and `--budget-buffer` lets a run go over the
-cap by a set amount, only to finish work it already started. See
+`--budget` caps the whole run (default $200), and every model call counts toward
+it. It is one shared pool: discovery, research, design, the council, the worker
+and review checks all spend from it, and none has a share of its own. The loop
+planner (`--loop auto`) is capped at $0.10. A stage flag (`--explore-budget`,
+`--research-budget`, `--design-budget`) is an optional hard cap for that stage.
+5% of the budget ($10 at $200, at least $0.10), or `--security-budget`, is kept
+back as a reserve so a change that passes can still be reviewed and delivered,
+and `--budget-buffer` lets a run go over the cap by a set amount, only to finish
+work it already started. No model call starts with less than $0.10. With
+`--no-budget` nothing is capped, spend is still recorded, and the run still stops
+after `--max-attempts` or after two attempts in a row that make no progress. See
 [budget](concepts.md#budget). Contract derivation, check refinement and the
 relevance review count toward `--budget` too, but are not capped mid-call.

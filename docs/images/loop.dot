@@ -36,7 +36,7 @@ digraph loop {
   approve  [fillcolor="#fef7e0", color="#b06000", penwidth=1.8,
             label=<<B>You approve the contract</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">and the stages chosen, with reasons</FONT>>];
   budget [shape=note, fillcolor="#fce8e6", color="#c5221f", style=filled,
-          label=<<B>One budget per run</B> <FONT POINT-SIZE="11" COLOR="#5f6368">(floor)</FONT><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">default $5, even with no --budget;<BR/>every model call counts; checked<BR/>before each attempt and gate.<BR/>Spent: stop, nothing delivered</FONT>>];
+          label=<<B>One budget per run</B> <FONT POINT-SIZE="11" COLOR="#5f6368">(floor)</FONT><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">default $200, or --no-budget;<BR/>every model call counts; checked<BR/>before each attempt and gate.<BR/>Spent: stop, nothing delivered</FONT>>];
   baseline [label=<<B>Baseline</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">the checks should fail before any work</FONT>>];
 
   subgraph cluster_attempt {

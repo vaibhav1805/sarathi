@@ -37,21 +37,22 @@ noted. A run makes only the calls its [loop](loop.md) picks.
 | Step | When | Tools | Cap |
 | --- | --- | --- | --- |
 | Loop planner | `--loop auto` (default); `rules` and `full` make no call | None | $0.10 |
-| Discovery agent | When the planner picks `explore` | Sarathi's read-only lookups, MCP lookups | 10% of `--budget`, or `--explore-budget` |
+| Discovery agent | When the planner picks `explore` | Sarathi's read-only lookups, MCP lookups | the shared pool, or `--explore-budget` |
 | Relevance review | When discovery or a ticket found items, unless `--no-relevance` | None | not capped mid-call |
-| Research | Business requests, or `--research always` | Read-only file tools, crossdep; web search and fetch only with `--research-web` | 6% of `--budget`, or `--research-budget` |
-| Design | Business requests, new features, or after a failed attempt | Read-only file tools, crossdep | 6% of `--budget`, or `--design-budget` |
+| Research | Business requests, or `--research always` | Read-only file tools, crossdep; web search and fetch only with `--research-web` | the shared pool, or `--research-budget` |
+| Design | Business requests, new features, or after a failed attempt | Read-only file tools, crossdep | the shared pool, or `--design-budget` |
 | Contract | Every code change, unless you pass `--contract` | Read-only file tools, crossdep | not capped mid-call |
-| Council reviewers | When the planner picks a gate; `--council-model` | Read-only file tools | what is left of `--budget` after the reserve |
-| Worker | Every code change | Claude Code's edit and shell tools, guarded | what is left of `--budget` after the reserve |
+| Council reviewers | When the planner picks a gate; `--council-model` | Read-only file tools | the shared pool |
+| Worker | Every code change | Claude Code's edit and shell tools, guarded | the shared pool |
 | Review checks, check refinement | When the contract has review checks; when the same checks fail twice | Read-only file tools | not capped mid-call |
-| Security review | Every code change, once the checks pass; `--council-model` | Read-only file tools | 5% of `--budget` a round, or `--security-budget`; it may use `--budget-buffer` |
+| Security review | Every code change, once the checks pass; `--council-model` | Read-only file tools | the reserve (5% of `--budget`) a round, or `--security-budget`; it may use `--budget-buffer` |
 
-All of them count toward `--budget` (default $5). At $5 the shares are $0.50,
-$0.30, $0.30 and $0.25. A stage with no flag may borrow up to one more share
-from unspent budget; a flag sets a hard cap. One security round's cap is kept
-back as a reserve. See [budget](concepts.md#budget). Caps are caps, not measured
-costs; see [evidence](evidence.md) for what real runs cost.
+All of them count toward `--budget` (default $200), one pool they all spend
+from; the shared pool means what is left of it after the reserve. A flag sets a
+hard cap for its stage. 5% of the budget, or `--security-budget`, is kept back
+as a reserve for the security review and delivery. No call starts with less
+than $0.10. `--no-budget` removes the cap. See [budget](concepts.md#budget), and
+[evidence](evidence.md) for what real runs cost.
 
 ## Building on Sarathi for others
 

@@ -52,7 +52,7 @@ the details.
 
 Your approval comes between the plan gate and the work. The floor for every code
 change is the contract, the work, the independent verifier, the security review
-and a cost cap (`--budget`, default $5). Flags can't drop the floor, except
+and a cost cap (`--budget`, default $200, or `--no-budget`). Flags can't drop the floor, except
 `--security off`, which warns.
 
 Seats at the plan gate: `impact` when the services the request touches have
@@ -137,27 +137,40 @@ the scanners off.
 
 ## Cost caps
 
-Each paid stage has its own cap inside the run's budget (`--budget`, default
-$5). With no flag, a stage's cap is a share of `--budget`. These are caps, not
-measured costs:
+The run has one budget (`--budget`, default $200), shared by every paid step.
+No stage gets a share of it: each spends from the same pool until the pool is
+used up. The loop planner (`--loop auto`) is capped at $0.10.
 
-| Stage | Cap with no flag | At the default $5 | Flag for a hard cap |
-| --- | --- | --- | --- |
-| Loop planner (`--loop auto`) | $0.10 | $0.10 | |
-| Discovery agent | 10% of `--budget` | $0.50 | `--explore-budget` |
-| Research | 6% of `--budget` | $0.30 | `--research-budget` |
-| Design | 6% of `--budget` | $0.30 | `--design-budget` |
-| Security review | 5% of `--budget` per round | $0.25 per round | `--security-budget` |
+| Stage | Cap with no flag | Flag for a hard cap |
+| --- | --- | --- |
+| Discovery agent | what is left of the pool | `--explore-budget` |
+| Research | what is left of the pool | `--research-budget` |
+| Design | what is left of the pool | `--design-budget` |
+| Security review | the reserve, per round | `--security-budget` |
 
-- **Borrowing.** A stage that needs more than its share may borrow up to one
-  more share from unspent budget that is not reserved. Its node records the
-  share and what it borrowed. A cap set with a flag is a hard cap and never
-  borrows.
-- **Reserve.** One security round's cap is kept back for the floor, so a change
-  that passes its checks can still be reviewed and delivered. Attempts and
-  optional stages spend only what is left after the reserve. If that can't
-  cover another attempt (judged by what the last one cost), the run stops as
-  `over_budget` before starting it and says why.
+- **Stage flags.** A stage flag is an optional hard cap for that stage. It is
+  never more than what is left of the pool. Each stage's node records its cap
+  and whether a flag or the pool set it.
+- **Reserve.** 5% of `--budget` ($10 at $200, and never less than $0.10), or
+  `--security-budget` when set, is kept back for the security review and
+  delivery, so a change that passes its checks can still be reviewed and
+  delivered. Attempts and optional stages spend only what is left after the
+  reserve. If that can't cover another attempt (judged by what the last one
+  cost), the run stops as `over_budget` before starting it and says why.
+- **Minimum call.** No model call starts with less than $0.10 left for it, since
+  a call cut off mid-answer is paid for and worth nothing. A stage with less is
+  skipped with a warning, an attempt is not started, and a review check is not
+  run. When every check that failed was a review check the budget could not
+  pay for, the run stops as `over_budget` with that reason instead of trying
+  again. A review check that reaches its cap mid-answer counts the same way.
+- **No budget.** `--no-budget` runs with no cap and no reserve: every stage may
+  spend what it needs. Spend is still recorded on every node and in the
+  scorecard, stage flags are still hard caps, and the run still stops after
+  `--max-attempts` or when it stalls. `--budget` and `--no-budget` together are
+  an error.
+- **Stall guard.** When two attempts in a row fail at least as many checks as
+  the best attempt so far, the run stops as `stuck` and says so, whatever the
+  budget. Security review rounds don't count toward it.
 - **Buffer.** `--budget-buffer` (default 0) may be spent on top of `--budget`,
   only to finish work already started: an attempt in flight, the security
   review and delivery. Nothing new starts on it. Using it prints a warning and
@@ -215,8 +228,8 @@ run-wide budget cap: `--loop rules --no-explore --research off --design off
 | `--research`, `--design` | `auto` | `auto` lets the planner decide, `off` never, `always` every run |
 | `--security` | `auto` | Part of the floor; `always` behaves like `auto`; `off` only by your choice, with a warning |
 | `--research-web` | off | Let research search and fetch the web, and look for existing tools (prior art) whenever it runs on a change |
-| `--research-budget`, `--design-budget` | 6% of `--budget` each | A hard cost cap for that stage, in USD. Without it the stage may borrow up to one more share |
-| `--security-budget` | 5% of `--budget` | A hard cost cap per security review round. One round's cap is the reserve |
+| `--research-budget`, `--design-budget` | none | A hard cost cap for that stage, in USD. Without it the stage spends from the run's shared pool |
+| `--security-budget` | 5% of `--budget`, at least $0.10 | A hard cost cap per security review round. One round's cap is the reserve |
 | `--security-rounds` | `2` | Times high or critical findings may send the work back before the run stops as `stuck` |
 | `--no-scanners` | off | Don't run bandit, gitleaks or semgrep even when installed |
 | `--no-explore` | off | Never run the discovery agent |

@@ -123,15 +123,15 @@ What you will see:
    into the PR description. Add `--pr` to push it and open a **draft** pull
    request; Sarathi never merges.
 
-The budget: `--budget` (default $5) caps the whole run. Inside it, the planner
-is capped at $0.10, and four stages get a share of `--budget` unless you set
-their flag: discovery 10% (`--explore-budget`), research and design 6% each
-(`--research-budget`, `--design-budget`), and each security round 5%
-(`--security-budget`). At $5 that is $0.50, $0.30, $0.30 and $0.25. A stage may
-borrow up to one more share from unspent budget; a flag sets a hard cap. One
-security round's cap is kept back as a reserve, and `--budget-buffer` lets the
-run go over the cap by that much, only to finish work it already started. These
-are caps, not measured costs. See [budget](concepts.md#budget).
+The budget: `--budget` (default $200) caps the whole run, and every stage
+spends from that one pool. 5% of it ($10 at $200), or `--security-budget`, is
+kept back for the security review and delivery. A stage flag
+(`--explore-budget`, `--research-budget`, `--design-budget`) sets a hard cap for
+that stage, and `--budget-buffer` lets the run go over the cap by that much,
+only to finish work it already started. No model call starts with less than
+$0.10. `--no-budget` runs with no cap; spend is still recorded, and the run
+still stops after `--max-attempts` or two attempts in a row with no progress.
+See [budget](concepts.md#budget).
 
 When the run ends, `sarathi show <run>` prints its
 [scorecard](concepts.md#scorecard): checks, reviewer findings, what each stage
@@ -193,9 +193,10 @@ sarathi contract "slugs break for accented titles, fix it" --out contract.json \
 sarathi run "slugs break for accented titles, fix it" --contract contract.json
 ```
 
-`contract` has no run budget cap. Discovery, research and design keep their own
-caps there (the shares are taken of $5), but contract derivation and the council are not capped, so the flags
-above give the cheapest draft.
+`contract` has no budget flag and uses the default $200 pool.
+Discovery, research and design spend from it, and their flags set hard caps, but
+contract derivation and the council are not capped mid-call, so the flags above
+give the cheapest draft.
 
 A saved contract skips derivation and the stages that shaped it: discovery,
 research, design and the plan gate. Sarathi still lints its checks, checks the callers of the services it

@@ -7,7 +7,7 @@ How Sarathi runs Claude Code from one prompt to a finished branch, part by part.
 ## The loop
 
 <p align="center">
-  <img src="images/loop.svg" alt="How a run goes. A prompt or ticket, then repo context, with the service map rescanned if code changed. The loop planner picks stages and says why, then applies your flags and the floor. Read-only discovery comes first when picked. The callers from crossdep add the impact seat. Research and design run for business requests and features. Then the goal contract, sent back once if a caller is not covered or open points get no assumption. The plan-gate council may add checks or block the run. You approve, and a baseline shows the checks fail. In each attempt Claude Code implements and an independent verifier runs every check. When all pass, the change-gate council reads the diff, then the security review runs. With no high findings, it commits on a sarathi branch or opens a draft PR, never merging. Failures, objections or high findings trigger a replan in a fresh session, running design once first if it was not planned. After 3 attempts the run stops as failed. Repeated failures, or high findings after 2 rounds, stop it as stuck. One budget, default $5, covers the run." width="700">
+  <img src="images/loop.svg" alt="How a run goes. A prompt or ticket, then repo context, with the service map rescanned if code changed. The loop planner picks stages and says why, then applies your flags and the floor. Read-only discovery comes first when picked. The callers from crossdep add the impact seat. Research and design run for business requests and features. Then the goal contract, sent back once if a caller is not covered or open points get no assumption. The plan-gate council may add checks or block the run. You approve, and a baseline shows the checks fail. In each attempt Claude Code implements and an independent verifier runs every check. When all pass, the change-gate council reads the diff, then the security review runs. With no high findings, it commits on a sarathi branch or opens a draft PR, never merging. Failures, objections or high findings trigger a replan in a fresh session, running design once first if it was not planned. After 3 attempts the run stops as failed. Repeated failures, or high findings after 2 rounds, stop it as stuck. One budget, default $200, covers the run, or none with --no-budget." width="700">
 </p>
 
 A developer working with a coding agent does three jobs the agent doesn't:
@@ -92,8 +92,8 @@ skips it. What it may do is enforced in code, not by its prompt:
   `search`, `read`, ...). Anything that sounds like a write (`create`, `update`,
   `comment`, `transition`, ...) is refused before it runs. Sarathi never installs,
   adds or signs in to a server.
-- It has its own cap (`--explore-budget`; by default 10% of `--budget`, which
-  is $0.50 of $5, see [Budget](#budget)) and turn limit.
+- It spends from the run's shared pool unless `--explore-budget` sets a hard
+  cap (see [Budget](#budget)), and has a turn limit.
 
 If the discovery agent fails (an error, or no answer), the run warns that it
 went on without it, and the stage is recorded as failed, not as a stage that
@@ -281,39 +281,49 @@ functions are also fingerprinted before work and re-checked after every attempt.
 
 ## Budget
 
-One budget covers the run (`--budget`, default $5). Every model call counts
+One budget covers the run (`--budget`, default $200). Every model call counts
 against it: the loop planner (`--loop auto`, capped at $0.10), the discovery
 agent and the relevance reviewers, research and design, the contract and
 review checks, council seats, each attempt, each security review round, and
 check refinement.
 
-**Stage shares follow the budget.** Four stages have their own share. With no
-flag, a stage starts from a share of `--budget`:
+**One shared pool.** No stage has a share of the budget. Discovery, research,
+design, the council, the worker and review checks all spend from the same pool,
+so a stage that needs more simply uses more, and the run stops when the pool is
+used up. A stage flag (`--explore-budget`, `--research-budget`,
+`--design-budget`) is an optional hard cap for that stage; it is never more than
+what is left of the pool. The stage's node on the plan graph records its cap and
+whether a flag or the pool set it.
 
-| Stage | Share of `--budget` | At the default $5 | Flag for a hard cap |
-| --- | --- | --- | --- |
-| Discovery agent | 10% | $0.50 | `--explore-budget` |
-| Research | 6% | $0.30 | `--research-budget` |
-| Design | 6% | $0.30 | `--design-budget` |
-| Security review, per round | 5% | $0.25 | `--security-budget` |
+**No call on less than $0.10.** A model call that reaches its cap mid-answer is
+paid for and gives nothing back, so no call starts with less than $0.10 left for
+it. A stage with less is skipped with a warning. An attempt with less is not
+started. A review check with less is not run; neither is one that reaches its
+cap mid-answer, which the SDK reports as an error and Sarathi turns into a
+failed check with that reason instead of a crash. When every check that failed
+was a review check the budget could not pay for, the run stops as `over_budget`
+with that reason instead of trying again, and leaves the change in the working
+tree.
 
-A stage that needs more than its share may borrow up to one more share from
-budget that is unspent and not reserved, so design doesn't fail at $0.30 while
-most of a $5 budget is left. So with no flag a stage can spend up to twice its
-share; the share is a default, not a ceiling. The stage's node on the plan graph
-records its share and what it borrowed. A cap you set with a `--*-budget` flag
-is a hard cap: the stage gets that figure and never borrows. These figures are
-defaults, not measured costs.
+**No budget.** `--no-budget` runs with no cap and no reserve: every stage may
+spend what it needs. Spend is still recorded on every node and in the
+scorecard, stage flags are still hard caps, and the run still stops after
+`--max-attempts` or when it stalls. `--budget` and `--no-budget` together are an
+error.
+
+**The stall guard.** When two attempts in a row fail at least as many checks as
+the best attempt so far, the run stops as `stuck` and says so, with a budget or
+without. Security review rounds don't count toward it.
 
 **The reserve.** A change that passes its checks still needs the security
 review before it can be delivered. So when the security review is on the plan,
-one round's cap is kept back as a reserve (5% of `--budget`, or
-`--security-budget`). Delivery is git only and needs none. Attempts, optional
+one round's cap is kept back as a reserve (5% of `--budget`, at least $0.10;
+$10 at $200; or `--security-budget`). Delivery is git only and needs none. Attempts, optional
 stages, the council and check refinement can only spend what is left after the
 reserve. Before each attempt Sarathi checks that amount: if nothing is left, or
 less than the last attempt cost, the run stops as `over_budget` before starting
 an attempt it can't finish, and says so. The first attempt has no earlier cost
-to go by, so it only needs something left to spend. The security review itself
+to go by, so it only needs $0.10 left to spend. The security review itself
 only starts when one full round's cap is left (counting the buffer); with less,
 the run stops as `over_budget` before it, says how much was left and how much a
 round needs, and leaves the change in the working tree. When the change council
@@ -334,7 +344,7 @@ mid-call. The worker gets what is left after the reserve as the SDK's
 `max_budget_usd`, and each capped stage gets its cap the same way. So does each
 review check: it gets what is left after the reserve, or, when it re-checks a
 change with the security findings, what is left of the cap and the buffer. A
-review check with nothing left to spend is not run, and fails with that reason. The
+review check with less than $0.10 left is not run, and fails with that reason. The
 SDK checks after a model turn, so one turn can go over. The reserve and the
 buffer are there to absorb that.
 
@@ -345,8 +355,8 @@ spend by stage, the cap, the buffer used and the reserve. When money stopped
 the run, its last line says why, and the same reason is in the run's warnings
 and log.
 
-The buffer, the reserve and borrowing have run only with scripted models, in
-tests.
+The pool, the reserve, the buffer, `--no-budget` and the stall guard have run
+only with scripted models, in tests.
 
 The SDK reports what a model call cost only when the call finishes. If a run is
 killed mid-call (Ctrl-C, `kill`, a stopped job), that call's dollars are not in
@@ -355,10 +365,9 @@ run's log instead, and marks the run `stopped`. A run whose process died without
 a chance to say so (`kill -9`, a crash, a closed laptop) is marked `stopped` the
 next time any `sarathi` command opens the state file.
 
-`sarathi contract` on its own has no run-wide cap. Discovery, research, design
-and the planner keep their own caps there (the shares are taken of $5, with no
-borrowing); contract derivation and the
-plan-gate council don't. For the cheapest first look, pass `--loop rules
+`sarathi contract` uses the default $200 pool. Discovery, research and design
+spend from it unless their flags set hard caps, the planner is capped at $0.10,
+and contract derivation and the plan-gate council are not capped mid-call. For the cheapest first look, pass `--loop rules
 --no-explore --research off --design off --council off`.
 
 ## Scorecard
