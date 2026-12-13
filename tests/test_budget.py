@@ -212,3 +212,57 @@ def test_the_floor_cap_is_stored_on_the_run(sample_repo, tmp_path):
     run = store.run(out.run_id)
     assert out.status == "done" and any("capped at $2.00" in w for w in out.warnings)
     assert run["budget_usd"] == 2.0 and run["reserve_usd"] == pytest.approx(0.1)
+
+
+# --------------------------------------------------------------------------- gaps left by PR 34
+
+
+def test_council_on_a_passing_change_with_only_the_reserve_left_is_still_reviewed_and_delivered(sample_repo, tmp_path):
+    # the change council is optional work: when the money for it is gone, it is skipped, not the floor
+    from sarathi.council import Council, FakeCouncil
+
+    fb = FakeBackend(FAKE_CONTRACT, steps=[step_all], cost_per_call=0.03)
+    store = Store(tmp_path / "state.db")
+    cfg = RunConfig(explore=False, budget_usd=0.10, budget_buffer_usd=1.0, stop_blocks=0, security="always")
+    seats = FakeCouncil()
+    out = Commander(fb, store, cfg, council=Council(seats, size="2")).run("slugs break for accented titles", sample_repo)
+    assert out.status == "done", (out.warnings, store.run(out.run_id)["stop_reason"])
+    assert out.report.passed and out.delivery is not None
+    keys = [a["key"] for a in seats.asked]
+    assert "change:security" in keys and "change:scope" not in keys
+    assert _node(store, out, "security").status == "done"
+    assert any("skipped the council's review of the change" in w for w in out.warnings)
+
+
+def test_security_does_not_start_on_less_than_one_rounds_cap(sample_repo, tmp_path):
+    # three calls at $0.325 leave $0.025 of a $1.00 cap; one security round's cap is $0.05
+    fb = FakeBackend(FAKE_CONTRACT, steps=[step_all], cost_per_call=0.325)
+    out, store = _run(sample_repo, tmp_path, fb, budget_usd=1.0)
+    run = store.run(out.run_id)
+    assert out.status == "over_budget" and out.delivery is None
+    assert "seat:change:security" not in fb.calls
+    security = _node(store, out, "security")
+    assert security.status == "skipped"
+    assert "which needs $0.05 (one round's cap)" in run["stop_reason"]
+    assert "--budget-buffer" in run["stop_reason"]
+
+
+def test_a_review_check_is_capped_by_the_budget_left_for_optional_work(sample_repo, tmp_path):
+    fb = FakeBackend(FAKE_CONTRACT, steps=[step_all], cost_per_call=0.1)
+    out, _ = _run(sample_repo, tmp_path, fb, budget_usd=1.0)
+    assert out.status == "done" and fb.review_budgets
+    assert all(b is not None and 0 < b < 1.0 for b in fb.review_budgets)
+
+
+def test_a_review_check_is_not_run_when_no_budget_is_left():
+    from sarathi.commander import _BackendReviewer
+
+    fb = FakeBackend(FAKE_CONTRACT)
+    costs = []
+    spent = _BackendReviewer(fb, costs.append, lambda: 0.0)
+    ok, why = spent.review("Is it nice?", ".", FAKE_CONTRACT)
+    assert not ok and "not run" in why and "review" not in fb.calls and costs == []
+
+    funded = _BackendReviewer(fb, costs.append, lambda: 0.2)
+    ok, _ = funded.review("Is it nice?", ".", FAKE_CONTRACT)
+    assert ok and fb.review_budgets == [0.2] and costs == [fb.cost_per_call]
