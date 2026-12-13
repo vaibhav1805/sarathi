@@ -210,3 +210,20 @@ def test_audit_for_assisted_mode_shows_the_contract_and_your_decision(repo):
     here.approve(repo)
     got = livestatus.audit(livestatus.for_repo(repo), repo)
     assert [r["text"] for r in got["rows"]] == ["contract proposed", "contract approved by you"]
+
+
+def test_a_run_waiting_for_approval_shows_what_it_already_spent(repo, tmp_path):
+    from sarathi import jobs
+
+    db = tmp_path / "state.db"
+    store = Store(db)
+    rid = store.create_run("add subtract", str(repo), 10.0)
+    n = store.add_node(rid, "contract", "Derive the goal contract")
+    store.add_cost(rid, n, 1.36)  # the contract is derived, and paid for, before the person is asked
+    store.close()
+    job = jobs.new("add subtract", str(repo), budget_usd=10.0, db=str(db))
+    job.run_id = rid
+    jobs.offer_contract(job, "{}", "# contract")
+    st = livestatus.for_repo(repo, db=str(db))
+    assert st["source"] == "job" and st["budget_usd"] == 10.0
+    assert livestatus.line(st) == "sarathi · approval · $1.36/$10"

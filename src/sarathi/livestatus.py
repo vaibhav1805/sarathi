@@ -67,6 +67,21 @@ def _run_status(store: Store, repo: Path) -> dict[str, Any] | None:
     return None
 
 
+def _spent_so_far(job: Any) -> float:
+    """What the job's run has cost: the contract is derived (and paid for) before the person is asked."""
+    db = getattr(job, "db", "") or ""
+    run_id = getattr(job, "run_id", "") or ""
+    if not (db and run_id and Path(db).exists()):
+        return float(job.cost_usd or 0)
+    store = Store(db)
+    try:
+        return float(store.run(run_id)["cost_usd"] or 0)
+    except KeyError:
+        return float(job.cost_usd or 0)
+    finally:
+        store.close()
+
+
 def _waiting_job(repo: Path) -> dict[str, Any] | None:
     from . import jobs
 
@@ -77,8 +92,8 @@ def _waiting_job(repo: Path) -> dict[str, Any] | None:
     for j in every:
         if j.status == jobs.WAITING and Path(j.repo).resolve() == repo:
             return {"source": "job", "id": j.id, "status": j.status, "stage": "approval", "attempt": 0,
-                    "spent_usd": round(j.cost_usd, 4), "budget_usd": None, "checks": None, "alerts": [],
-                    "updated_at": time.time()}  # fmt: skip
+                    "spent_usd": round(_spent_so_far(j), 4), "budget_usd": j.budget_usd or None, "checks": None,
+                    "alerts": [], "updated_at": time.time()}  # fmt: skip
     return None
 
 
