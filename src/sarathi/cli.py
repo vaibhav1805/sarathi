@@ -116,6 +116,7 @@ def _context_cfg(args: argparse.Namespace) -> dict:
         "security_rounds": args.security_rounds,
         "scanners": not args.no_scanners,
         "retro": not args.no_retro,
+        "lessons": not args.no_lessons,
     }
 
 
@@ -361,6 +362,28 @@ def cmd_learn(args: argparse.Namespace) -> int:
         print(json.dumps(items, indent=2))
     else:
         print(retro.render_queue(items, show_all=args.all))
+    return 0
+
+
+def cmd_lessons(args: argparse.Namespace) -> int:
+    """`sarathi lessons [accept|retire ID]`: what runs in this repo taught. Only accepted lessons are used."""
+    from . import lessons
+
+    repo = Path(args.repo)
+    if args.action:
+        if not args.lesson_id:
+            print(f"give the lesson id: sarathi lessons {args.action} <id>", file=sys.stderr)
+            return 2
+        status = {"accept": "accepted", "retire": "retired"}[args.action]
+        try:
+            item = lessons.set_status(repo, args.lesson_id, status)
+        except KeyError:
+            print(f"no single lesson matches {args.lesson_id!r} for {repo.resolve()}", file=sys.stderr)
+            return 2
+        print(f"{item['id']} {status}: {item['text']}")
+        return 0
+    items = lessons.read(repo)
+    print(json.dumps(items, indent=2) if args.json else lessons.render(items, show_all=args.all))
     return 0
 
 
@@ -668,6 +691,11 @@ def main(argv: list[str] | None = None) -> int:
             action="store_true",
             help="learning mode: skip the retro after the run (free checks of the run's record; no model call)",
         )
+        sp.add_argument(
+            "--no-lessons",
+            action="store_true",
+            help="learning mode: don't give this run the lessons you accepted for this repo (`sarathi lessons`)",
+        )
 
     issue_help = (
         "work on a ticket: a GitHub issue URL or owner/repo#N, a Jira key (needs JIRA_BASE_URL, JIRA_EMAIL, "
@@ -847,6 +875,14 @@ def main(argv: list[str] | None = None) -> int:
     ll.add_argument("--all", action="store_true", help="also fixed and dismissed incidents")
     ll.add_argument("--json", action="store_true")
     ll.set_defaults(func=cmd_learn)
+
+    le = sub.add_parser("lessons", help="learning mode: what runs in this repo taught (only accepted ones are used)")
+    le.add_argument("action", nargs="?", choices=["accept", "retire"], help="accept or retire one lesson")
+    le.add_argument("lesson_id", nargs="?", help="the lesson's id (a unique start is enough)")
+    le.add_argument("--repo", default=".", help="the repo (default: here)")
+    le.add_argument("--all", action="store_true", help="also retired lessons")
+    le.add_argument("--json", action="store_true")
+    le.set_defaults(func=cmd_lessons)
 
     args = p.parse_args(argv)
     return args.func(args)

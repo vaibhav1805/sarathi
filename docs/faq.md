@@ -63,6 +63,10 @@ not run, a crash on a usage limit, or spend the job list got wrong, and queues
 them in `$SARATHI_HOME/learning`. `sarathi learn list` shows the queue. Filing
 issues and fixing them stays with you.
 
+The retro also proposes lessons about the repo itself, such as "checks here
+must not push" or "the design stage changed nothing here". `sarathi lessons`
+lists them. A lesson reaches later runs, as a note, only after you accept it.
+
 ## Does it merge?
 
 No. The furthest it goes is a draft pull request with `--pr`. You review and

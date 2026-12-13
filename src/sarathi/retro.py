@@ -631,6 +631,14 @@ def run_retro(
     v = view(store, run_id, jobs_dir)
     findings, broken = detect(v)
     new, repeats = enqueue(findings, run_id, queue_file) if queue else (0, 0)
+    taught = {"proposed": 0, "seen_again": 0}
+    if queue and v.run.get("repo"):
+        from . import lessons
+
+        try:
+            taught = lessons.propose(v.run["repo"], [f.to_dict() for f in findings], run_id)
+        except OSError:
+            pass
     by_detector: dict[str, int] = {}
     for f in findings:
         by_detector[f.detector] = by_detector.get(f.detector, 0) + 1
@@ -644,6 +652,7 @@ def run_retro(
         "by_detector": by_detector,
         "broken_detectors": broken,
         "queue": {"new": new, "repeats": repeats, "queued": queue},
+        "lessons": taught,
         "at": time.time(),
     }
     old = [n for n in store.nodes(run_id) if n.kind == "retro"]
