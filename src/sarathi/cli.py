@@ -451,6 +451,80 @@ def cmd_guard(args: argparse.Namespace) -> int:
     return 0
 
 
+def _hook_event() -> dict:
+    try:
+        event = json.load(sys.stdin)
+    except ValueError:
+        return {}
+    return event if isinstance(event, dict) else {}
+
+
+def cmd_here(args: argparse.Namespace) -> int:
+    """Assisted mode (/sarathi:here): a goal contract inside a person's own Claude Code session."""
+    from . import here
+
+    repo = Path(args.repo or os.getcwd())
+    try:
+        if args.here_cmd == "propose":
+            raw = json.loads(Path(args.contract).read_text())
+            state = here.propose(repo, raw, prompt=args.prompt or "")
+            print(here.contract_of(state).render())
+            for w in state["warnings"]:
+                print(f"warning: {w}")
+            print(
+                f"\nSarathi ({here.LABEL}) keeps this contract outside the repo. Only you can approve it: "
+                "type `! sarathi here approve` in Claude Code, or run `sarathi here approve` in a terminal."
+            )
+        elif args.here_cmd in ("approve", "reject"):
+            # The plugin's PreToolUse hook refuses this command from the agent; the person's own `!` command runs it.
+            state = here.approve(repo, yes=args.here_cmd == "approve")
+            print(f"contract {state['status']}")
+        elif args.here_cmd == "stop":
+            print("stopped" if here.stop(repo) else "no contract here")
+        elif args.here_cmd == "gate":
+            print(json.dumps(here.gate(_hook_event())))
+        else:  # status
+            state = here.load(here.repo_root(repo))
+            if args.json:
+                print(json.dumps(state or {}))
+            elif state is None:
+                print("no assisted-mode contract for this repo")
+            else:
+                from . import livestatus
+
+                print(livestatus.line(livestatus.for_repo(repo, db=args.db)))
+                print(here.contract_of(state).render())
+    except (here.HereError, OSError, ValueError) as exc:
+        print(f"sarathi here: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    """Where Sarathi stands for one repo: an assisted contract, a run waiting for approval, or the newest run."""
+    from . import livestatus
+
+    status = livestatus.for_repo(args.repo or os.getcwd(), db=args.db)
+    if args.json:
+        print(livestatus.to_json(status))
+    else:
+        print(livestatus.line(status) or "no Sarathi run for this repo")
+    return 0
+
+
+def cmd_statusline(args: argparse.Namespace) -> int:
+    """For Claude Code's statusLine setting: reads the session JSON on stdin, prints one line (or nothing)."""
+    from . import livestatus
+
+    event = _hook_event()
+    cwd = (event.get("workspace") or {}).get("current_dir") or event.get("cwd") or os.getcwd()
+    try:
+        print(livestatus.line(livestatus.for_repo(cwd, db=args.db)))
+    except Exception:  # a status line must never break the prompt
+        print("")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="sarathi", description="Commander for coding agents.")
     p.add_argument("--version", action="version", version=f"sarathi {__version__}")
@@ -675,6 +749,29 @@ def main(argv: list[str] | None = None) -> int:
 
     g = sub.add_parser("guard-approval", help="Claude Code hook: stops the agent from approving a contract itself")
     g.set_defaults(func=cmd_guard)
+
+    h = sub.add_parser("here", help="assisted mode for /sarathi:here: a goal contract in your own Claude Code session")
+    hs = h.add_subparsers(dest="here_cmd", required=True)
+    hp = hs.add_parser("propose", help="check a contract the session wrote and keep it for your approval")
+    hp.add_argument("contract", help="path to the contract JSON")
+    hp.add_argument("--prompt", help="the request, in the person's words")
+    hs.add_parser("approve", help="approve the proposed contract (you, not the agent)")
+    hs.add_parser("reject", help="reject the proposed contract")
+    hs.add_parser("stop", help="end assisted mode for this repo")
+    hs.add_parser("gate", help="Claude Code Stop hook: block the turn's end until the contract's checks pass")
+    hst = hs.add_parser("status", help="show the contract and where it stands")
+    hst.add_argument("--json", action="store_true")
+    for x in (h, hp, hst):
+        x.add_argument("--repo", default=None)
+    h.set_defaults(func=cmd_here)
+
+    st = sub.add_parser("status", help="one line on where Sarathi stands for a repo (or --json)")
+    st.add_argument("--repo", default=None)
+    st.add_argument("--json", action="store_true")
+    st.set_defaults(func=cmd_status)
+
+    sl = sub.add_parser("statusline", help="Claude Code statusLine command: reads the session JSON on stdin")
+    sl.set_defaults(func=cmd_statusline)
 
     s = sub.add_parser("show", help="list runs, or show one run's plan graph")
     s.add_argument("run_id", nargs="?")

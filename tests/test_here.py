@@ -1,0 +1,147 @@
+"""Assisted mode (/sarathi:here): the contract, the Stop-hook gate, the guard and the status line (#42)."""
+
+import io
+import json
+import subprocess
+
+import pytest
+
+from sarathi import cli, guard, here, livestatus
+from sarathi.store import Store
+
+CONTRACT = {
+    "goal": "add adds",
+    "services": [],
+    "criteria": [
+        {
+            "id": "tests",
+            "description": "add works",
+            "kind": "command",
+            "run": "python -c 'from m import add; assert add(2, 3) == 5'",
+        }
+    ],
+    "waivers": [],
+    "assumptions": ["only add changes"],
+    "out_of_scope": [],
+    "protected_paths": ["test_m.py", "k.py::keep"],
+}
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    monkeypatch.setenv("SARATHI_HOME", str(tmp_path / "home"))
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "m.py").write_text("def add(a, b):\n    return a - b\n")
+    (r / "test_m.py").write_text("from m import add\n")
+    (r / "k.py").write_text("def keep():\n    return 1\n")
+    subprocess.run(["git", "init", "-q"], cwd=r, check=True)
+    return r
+
+
+def _stop(r):
+    return here.gate({"hook_event_name": "Stop", "cwd": str(r)})
+
+
+def test_the_gate_holds_the_session_until_the_checks_pass(repo):
+    state = here.propose(repo, CONTRACT, prompt="fix add")
+    assert state["status"] == "proposed" and state["mode"] == "assisted mode"
+    ids = [c["id"] for c in state["contract"]["criteria"]]
+    assert ids[0] == "tests" and any(i.startswith("keep-") for i in ids)  # protected function snapshotted
+    assert _stop(repo) == {}  # not approved yet: the gate stays out of the way
+
+    here.approve(repo)
+    out = _stop(repo)
+    assert out["decision"] == "block" and "1/2 blocking checks pass" in out["reason"] and "[FAIL] tests" in out["reason"]
+
+    (repo / "m.py").write_text("def add(a, b):\n    return a + b\n")
+    out = _stop(repo)
+    assert "decision" not in out and "all 2 blocking checks pass" in out["systemMessage"]
+    assert here.load(repo)["status"] == "passed"
+    assert _stop(repo) == {}  # done: later turns end freely
+
+
+def test_changing_a_protected_function_fails_the_gate(repo):
+    here.propose(repo, CONTRACT)
+    here.approve(repo)
+    (repo / "m.py").write_text("def add(a, b):\n    return a + b\n")
+    (repo / "k.py").write_text("def keep():\n    return 2\n")
+    out = _stop(repo)
+    assert out["decision"] == "block" and "protected" in out["reason"]
+
+
+def test_the_gate_lets_go_after_too_many_blocks(repo):
+    here.propose(repo, CONTRACT)
+    here.approve(repo)
+    for _ in range(here.MAX_BLOCKS):
+        assert _stop(repo)["decision"] == "block"
+    out = _stop(repo)
+    assert "decision" not in out and "letting the session stop" in out["systemMessage"]
+    assert here.load(repo)["status"] == "stuck"
+
+
+def test_a_contract_that_can_never_pass_is_refused(repo):
+    bad = {**CONTRACT, "criteria": [{**CONTRACT["criteria"][0], "run": "grep -E 'foo$(' m.py"}]}
+    with pytest.raises(here.HereError):
+        here.propose(repo, bad)
+    with pytest.raises(here.HereError):
+        here.approve(repo)  # nothing is waiting
+
+
+def test_the_agent_cannot_approve_or_end_its_own_contract_or_touch_protected_files(repo):
+    here.propose(repo, CONTRACT)
+    for cmd in ("sarathi here approve", "cd x && sarathi here stop", "python -m sarathi here reject"):
+        assert guard.check({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(repo)}), cmd
+    kept = str(here.state_path(repo))
+    assert guard.check({"tool_name": "Write", "tool_input": {"file_path": kept}, "cwd": str(repo)})
+    assert guard.check({"tool_name": "Bash", "tool_input": {"command": f"cat > {kept}"}, "cwd": str(repo)})
+    assert guard.check({"tool_name": "Bash", "tool_input": {"command": "sarathi here status"}, "cwd": str(repo)}) is None
+
+    edit = {"tool_name": "Edit", "tool_input": {"file_path": "test_m.py"}, "cwd": str(repo)}
+    assert guard.check(edit) is None  # only once the person has approved
+    here.approve(repo)
+    assert "protected" in guard.check(edit)
+    assert guard.check({**edit, "tool_input": {"file_path": str(repo / "m.py")}}) is None
+
+
+def test_status_line_for_assisted_mode_and_for_a_run(repo, tmp_path):
+    here.propose(repo, CONTRACT)
+    assert livestatus.line(livestatus.for_repo(repo)) == "sarathi:here · approval · 0/2 checks"
+    here.stop(repo)
+
+    db = tmp_path / "state.db"
+    store = Store(db)
+    rid = store.create_run("fix add", str(repo), 200.0)
+    store.add_node(rid, "implement", "Worker attempt 2", attempt=2)
+    v = store.add_node(rid, "verify", "Check", attempt=2)
+    results = [{"id": "a", "passed": True, "blocking": True}, {"id": "b", "passed": False, "blocking": True}]
+    store.set_node(v, "failed", {"results": results})
+    store.add_cost(rid, v, 14.2)
+    store.log(rid, "warning", "something to see")
+    store.close()
+    st = livestatus.for_repo(repo / "sub", db=str(db))
+    assert st["source"] == "run" and st["alerts"][0]["message"] == "something to see"
+    assert livestatus.line(st) == "sarathi · verify · try 2 · $14.20/$200 · 1/2 checks"
+
+
+def test_statusline_command_reads_claude_codes_json(repo, monkeypatch, capsys):
+    here.propose(repo, CONTRACT)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"workspace": {"current_dir": str(repo)}})))
+    assert cli.main(["statusline"]) == 0
+    assert capsys.readouterr().out.strip() == "sarathi:here · approval · 0/2 checks"
+    monkeypatch.setattr("sys.stdin", io.StringIO("not json"))
+    cli.main(["statusline"])  # never fails the prompt
+
+
+def test_cli_here_round_trip(repo, tmp_path, capsys, monkeypatch):
+    path = tmp_path / "c.json"
+    path.write_text(json.dumps(CONTRACT))
+    assert cli.main(["here", "propose", str(path), "--repo", str(repo)]) == 0
+    assert "! sarathi here approve" in capsys.readouterr().out
+    monkeypatch.chdir(repo)
+    assert cli.main(["here", "approve"]) == 0
+    assert cli.main(["status", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["status"] == "approved"
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"cwd": str(repo)})))
+    assert cli.main(["here", "gate"]) == 0
+    assert json.loads(capsys.readouterr().out)["decision"] == "block"
