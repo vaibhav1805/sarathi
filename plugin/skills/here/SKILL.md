@@ -11,10 +11,19 @@ Sarathi adds a checked contract, a Stop hook that keeps you working until its ch
 that keeps you out of protected files. It has no per-call cost cap and no reviewers you can't see; for
 those, the person can use `/sarathi:run` instead.
 
+Everything you need is in this plugin's skills and the `sarathi` command. Never read Sarathi's own
+source code, or any file outside this repo, to learn how Sarathi works or what a contract looks like.
+
+0. **Put the task on record.** Run `sarathi here begin --prompt "<the person's request>"` before anything
+   else. From then on, each time you finish a step below, run `sarathi here note <step> "<one line>"`
+   (steps: `research`, `design`, `contract`, `work`, `review`) saying what was found or decided. The
+   person's audit panel shows these rows, so keep them true and short. Sarathi logs the contract, the
+   person's decision and every run of the checks by itself.
 1. **Shape the work.** Use the `research` skill when the request is in business terms or leaves real
    questions open, and the `design` skill for a new feature or an unclear change. Skip both for small,
    plain fixes. Keep what they find short; it feeds the contract.
-2. **Write the goal contract** with the `goal-contract` skill. Save the JSON to a temporary file outside
+2. **Write the goal contract** with the `goal-contract` skill. `sarathi here schema` prints the JSON
+   format and an example; use that, not Sarathi's source. Save the JSON to a temporary file outside
    the repo, then run `sarathi here propose <file> --prompt "<the person's request>"`. If Sarathi
    rejects it, fix what it names and propose again.
 3. **Ask the person to approve.** Show them the contract Sarathi printed and ask them to type
@@ -26,6 +35,7 @@ those, the person can use `/sarathi:run` instead.
    checks or protected files to make them pass.
 5. **Review before you report.** Once every check passes, run the reviewers as subagents on the change:
    `council-scope`, `council-tests` and, when the change touches other services, `council-impact`; and
-   always `security-reviewer`. Fix any blocker they raise, then finish again so the checks re-run.
+   always `security-reviewer`. Note each verdict (`sarathi here note review "<seat>: <verdict>"`). Fix any
+   blocker they raise, then finish again so the checks re-run.
 6. **Report** in a few lines: what changed, that Sarathi's checks pass (or which still fail), anything
    the reviewers noted, and that nothing was committed or pushed unless the person asked.
