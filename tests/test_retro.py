@@ -117,6 +117,18 @@ def test_crash_by_exception_and_a_stopped_run_is_not_one(tmp_path):
     assert "crash" not in _detectors(_found(store2, rid2))
 
 
+def test_a_clean_stop_on_a_usage_limit_is_recorded_as_external_not_a_bug(tmp_path):
+    # found by the scripted learning-mode trial (Dec 13): once a usage limit stops a run cleanly, with the
+    # work kept and a resume command, the stopped stage still carries the limit error. That is an outside
+    # limit, handled well, not the usage-limit crash (bug 3), so it must not share the crash's fingerprint.
+    store, rid = _store(tmp_path)
+    why = "a usage or rate limit was reached (Claude AI usage limit reached). Run again with --contract c.json"
+    _node(store, rid, "work", "Work attempt 1", {}, status="running")
+    store.stop_run(rid, "stopped", why)
+    [f] = [f for f in _found(store, rid) if f["detector"] == "crash"]
+    assert f["error_class"] == "usage_limit_stop" and f["category"] == "external" and f["severity"] == "low"
+
+
 def test_stage_bloat_on_a_research_merge_past_the_limits(tmp_path):
     store, rid = _store(tmp_path)
     detail = {"requirements": [f"r{i}" for i in range(123)], "open_questions": [f"q{i}" for i in range(68)], "experts": [1, 2, 3]}
