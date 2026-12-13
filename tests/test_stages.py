@@ -181,7 +181,7 @@ def test_a_question_ends_with_an_answer_and_no_change(repo, tmp_path):
     out, store, _ = _run(repo, tmp_path, "Where is old_name defined?", fb)
     assert out.status == "answered" and out.answer == "Only app.py defines old_name."
     assert "derive" not in fb.calls and "work" not in fb.calls
-    assert [n.kind for n in store.nodes(out.run_id)] == ["context", "loop", "research", "answer", "loop"]
+    assert [n.kind for n in store.nodes(out.run_id)] == ["context", "loop", "research", "answer", "loop", "retro"]
     assert (repo / "app.py").read_text() == "def old_name():\n    return 1\n"
 
 
@@ -355,7 +355,7 @@ def test_callers_found_by_discovery_add_the_impact_seat(minishop, minishop_graph
 def test_the_record_of_stage_effects_is_on_the_plan_graph(repo, tmp_path):
     fb = FakeBackend(CONTRACT, steps=[rename])
     out, store, _ = _run(repo, tmp_path, "rename old_name to new_name", fb)
-    last = store.nodes(out.run_id)[-1]
+    last = [n for n in store.nodes(out.run_id) if n.kind != "retro"][-1]
     assert last.kind == "loop" and last.title == "Record which stages changed the outcome"
     rows = {e["stage"]: e for e in last.detail["effects"]}
     assert rows["security"]["changed_outcome"] is False and rows["verify"]["changed_outcome"] is False

@@ -56,10 +56,12 @@ models.
 
 ## Does it learn from past runs?
 
-No. Each run is sized to its own request, and nothing carries over from one run
-to the next. A run does record which stages changed its outcome (a reviewer
-added a check, verification sent the worker back, and so on), and nothing uses
-that record yet.
+Not yet on its own. Each run is sized to its own request. What carries over is
+the learning queue: every run ends with a free retro (`sarathi retro`) that
+reads the run's record for things that went wrong, such as a check that could
+not run, a crash on a usage limit, or spend the job list got wrong, and queues
+them in `$SARATHI_HOME/learning`. `sarathi learn list` shows the queue. Filing
+issues and fixing them stays with you.
 
 ## Does it merge?
 

@@ -20,7 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import backends, checklint, discover, impact, refine, scorecard, stages
+from . import backends, checklint, discover, impact, refine, retro, scorecard, stages
 from . import council as council_mod
 from .backends import Backend, Hooks
 
@@ -82,6 +82,9 @@ class RunConfig:
     research_web: bool = False  # let the research stage search the web
     min_call_usd: float = MIN_CALL_USD  # the least a model call may start with; less left is "not enough budget"
     scanners: bool = True  # run bandit, gitleaks, semgrep on the change when already installed
+    # Learning mode, pass 1: after the run, free rule-based detectors read its record and queue what went
+    # wrong in $SARATHI_HOME/learning (retro.py). No model call; it never changes the outcome of the run.
+    retro: bool = True
 
 
 @dataclass
@@ -200,12 +203,27 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
             stop_reason=reason or None,
         )
         self.store.log(out.run_id, "run", f"finished: {status}" + (f": {reason}" if reason else ""))
+        self._retro(out.run_id)
         try:
             out.scorecard, out.scorecard_path = scorecard.write(self.store, out.run_id)
         except OSError as exc:  # the scorecard is still on the run in the store
             self.echo(f"warning: scorecard.json was not written: {exc}")
         self.echo(f"run {out.run_id}: {status} (cost ${out.cost_usd:.4f})" + (f": {reason}" if reason else ""))
         return out
+
+    def _retro(self, run_id: str) -> None:
+        """Learning mode, pass 1 (retro.py): what the record of this run shows went wrong. Never fails the run."""
+        if not self.cfg.retro:
+            return
+        try:
+            result = retro.run_retro(self.store, run_id)
+        except Exception as exc:  # noqa: BLE001 - the retro is a reading of the run, not part of it
+            self.echo(f"warning: the retro did not run: {type(exc).__name__}: {str(exc)[:200]}")
+            return
+        found = len(result["findings"])
+        if found:
+            kinds = ", ".join(sorted(result["by_detector"]))
+            self.echo(f"retro: {found} incident(s) in the record of this run ({kinds}); see `sarathi retro {run_id}`")
 
     def _state_inside(self, repo: Path) -> bool:
         if self.store.path == ":memory:":
@@ -222,6 +240,8 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
         except BaseException as exc:
             if self.run_id is not None and self.store.run(self.run_id)["status"] == "running":
                 self._interrupted(self.run_id, exc)
+                if not isinstance(exc, (KeyboardInterrupt, SystemExit)):  # a person stopping a run is no defect
+                    self._retro(self.run_id)  # a crash is what the retro most needs to see
             raise
 
     def _interrupted(self, run_id: str, exc: BaseException) -> None:

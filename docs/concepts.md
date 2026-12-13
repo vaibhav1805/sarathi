@@ -383,6 +383,7 @@ Every run measures itself. When a run ends it writes `scorecard.json`, and
 | `cost` | The total, the spend per stage, spend that is on no stage (`unattributed_usd`, 0 for new runs), the cap, the buffer and how much of it was used, and the reserve |
 | `questions` | Gates that asked you (the contract approval, a check a reviewer wanted replaced), how many you approved, and contract edits (checks refined, checks reviewers added) |
 | `time` | Wall clock in all and per stage |
+| `learning` | What the run's retro found: incidents by detector, how many were new to the learning queue and how many seen before, and its model cost (0: the retro calls no model). See `sarathi retro` |
 
 The scorecard is kept in the run store, **outside the repo the run changed**:
 `runs/<run id>/scorecard.json` beside the state file (so under `$SARATHI_HOME`
@@ -390,6 +391,8 @@ by default), and on the run's row in the state file. If the state file is
 inside the repo, the file goes under `$SARATHI_HOME` instead. It is built from
 the plan graph and the log alone, so `sarathi show` can also print one for a
 run that was stopped or crashed.
+
+The `learning` section is new in scorecard version 2.
 
 A scorecard has no baseline. It says what one run did; it can't show that
 Sarathi did better than Claude Code alone.

@@ -9,6 +9,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "examples"))
 
 
+@pytest.fixture(autouse=True)
+def _sarathi_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test gets its own $SARATHI_HOME: runs write scorecards, retros and the learning queue there,
+    never into the home folder of whoever runs the tests."""
+    monkeypatch.setenv("SARATHI_HOME", str(tmp_path_factory.mktemp("sarathi-home")))
+
+
 @pytest.fixture
 def sample_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "textkit"

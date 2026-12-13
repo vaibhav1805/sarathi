@@ -115,6 +115,7 @@ def _context_cfg(args: argparse.Namespace) -> dict:
         "security_budget_usd": args.security_budget,
         "security_rounds": args.security_rounds,
         "scanners": not args.no_scanners,
+        "retro": not args.no_retro,
     }
 
 
@@ -333,6 +334,33 @@ def cmd_show(args: argparse.Namespace) -> int:
     print(scorecard.render(card))
     if card["stop_reason"]:
         print(f"\nstopped: {card['stop_reason']}")
+    return 0
+
+
+def cmd_retro(args: argparse.Namespace) -> int:
+    """`sarathi retro RUN`: learning mode, pass 1, on a run already recorded. Free; calls no model."""
+    from . import retro
+
+    store = Store(args.db)
+    try:
+        store.run(args.run_id)
+    except KeyError:
+        print(f"no run {args.run_id} in {args.db}", file=sys.stderr)
+        return 2
+    result = retro.run_retro(store, args.run_id, queue=not args.no_queue)
+    print(json.dumps(result, indent=2) if args.json else retro.render(result))
+    return 0
+
+
+def cmd_learn(args: argparse.Namespace) -> int:
+    """`sarathi learn list`: the local incident queue the retros filled. Nothing here is filed anywhere."""
+    from . import retro
+
+    items = retro.read_queue()
+    if args.json:
+        print(json.dumps(items, indent=2))
+    else:
+        print(retro.render_queue(items, show_all=args.all))
     return 0
 
 
@@ -635,6 +663,11 @@ def main(argv: list[str] | None = None) -> int:
             help="times high or critical findings may send the work back before the run stops as stuck (default 2)",
         )
         sp.add_argument("--no-scanners", action="store_true", help="don't run bandit, gitleaks or semgrep even when installed")
+        sp.add_argument(
+            "--no-retro",
+            action="store_true",
+            help="learning mode: skip the retro after the run (free checks of the run's record; no model call)",
+        )
 
     issue_help = (
         "work on a ticket: a GitHub issue URL or owner/repo#N, a Jira key (needs JIRA_BASE_URL, JIRA_EMAIL, "
@@ -801,6 +834,19 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--events", action="store_true")
     s.add_argument("--dot", action="store_true", help="print the plan graph as Graphviz DOT")
     s.set_defaults(func=cmd_show)
+
+    rt = sub.add_parser("retro", help="learning mode: check a recorded run for what went wrong (free; no model call)")
+    rt.add_argument("run_id")
+    rt.add_argument("--json", action="store_true", help="print the retro as JSON")
+    rt.add_argument("--no-queue", action="store_true", help="don't add what it finds to the learning queue")
+    rt.set_defaults(func=cmd_retro)
+
+    lp = sub.add_parser("learn", help="learning mode: the incidents the retros found")
+    lsub = lp.add_subparsers(dest="learn_cmd", required=True)
+    ll = lsub.add_parser("list", help="list the learning queue (local; nothing is filed until you say so)")
+    ll.add_argument("--all", action="store_true", help="also fixed and dismissed incidents")
+    ll.add_argument("--json", action="store_true")
+    ll.set_defaults(func=cmd_learn)
 
     args = p.parse_args(argv)
     return args.func(args)

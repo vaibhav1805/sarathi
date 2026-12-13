@@ -1,0 +1,33 @@
+# Learning mode: a pull request labelled `learned` (a fix Sarathi made to Sarathi) may not change the
+# code that judges it: budget, approval gate, check policy, hooks, verifier, reviewers, security review,
+# allowlists, or learning mode itself. The list and the check live in src/sarathi/learnguard.py, and this
+# job runs the copy from the base branch, so a pull request cannot loosen its own check.
+name: learned-guard
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  protected-code:
+    if: contains(github.event.pull_request.labels.*.name, 'learned')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run the base branch's protected-code check against this change
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if ! git show "origin/${BASE_REF}:src/sarathi/learnguard.py" > "$RUNNER_TEMP/learnguard.py"; then
+            echo "the base branch has no learnguard.py yet; a person reviews this change" >&2
+            exit 1
+          fi
+          python "$RUNNER_TEMP/learnguard.py" --base "origin/${BASE_REF}" --head HEAD

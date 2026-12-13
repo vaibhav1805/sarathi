@@ -47,6 +47,7 @@ approval only if it grew. See [the loop](../loop.md).
 | `--security-budget` | 5% of `--budget`, at least $0.10 | A hard cost cap per security review round, in USD ($10 of $200 without the flag). One round's cap is kept back as the reserve, for the security review and delivery |
 | `--security-rounds` | `2` | Times high or critical security findings may send the work back, within `--max-attempts`, before the run stops as `stuck` |
 | `--no-scanners` | off | Don't run bandit, gitleaks or semgrep on the changed files, even when installed |
+| `--no-retro` | off | Skip the retro after the run (learning mode's free checks of the run's record) |
 
 **Discovery** (runs when the loop planner picks `explore`)
 
@@ -277,3 +278,44 @@ All three run offline with scripted models unless you pass `--real`.
 | `examples/demo.py` | A bug fix on a small repo: the loop, the contract, the worker sent back, the security review, `done (cost $0.0600)` (scripted costs), then the run's scorecard | `--real` (use Claude Code), `--budget` (default 1), `--stop-blocks` (default 3; 0 shows the replan path), `--out DIR` (also write `scorecard.json` there; use a folder outside the repo) |
 | `examples/business_demo.py` | A business request ("Let returning customers get 10% off their cart") gets research, design and assumptions. About a second; its $0.020 stage costs are made up | `--loop {auto,rules,full}` (default `auto`) |
 | `examples/robot_shop_demo.py` | A cross-service rename on robot-shop; callers are checked and a security finding is sent back. Needs network access (it fetches robot-shop at a pinned commit) and crossdep | `--real`, `--contract-only`, `--contract FILE`, `--budget` (default 3), `--model`, `--robot-shop PATH`, `--crossdep PATH`, `--out DIR`, `--issue FILE` (start from a ticket, for example `examples/issues/robot-shop-pay-to-checkout.json`), `--council {auto,off,1,2,3}` (default `auto` offline, `off` with `--real`), `--no-council`, `--no-explore`, `--loop {auto,rules,full}` (default `auto`) |
+
+## `sarathi retro <run-id>`
+
+Learning mode, pass 1, on a run already recorded. Every run ends with a retro
+unless `--no-retro`; this command runs one again, for example on a run from an
+older version. It calls no model and costs nothing. Ten rule-based detectors
+read the run's record (plan graph, event log, job record, stage effects) and
+list what went wrong, each with its evidence:
+
+| Detector | Fires when |
+| --- | --- |
+| `policy_refusal` | the check policy refused a contract check or a reviewer's check |
+| `check_cannot_run` | a check errored for an environment reason (missing command, network, port, timeout) |
+| `late_check_failure` | a check got through the contract step and the gate, then could not run in the work |
+| `crash` | the run crashed; a usage or rate limit is its own class |
+| `stage_bloat` | research gave more than 30 requirements or 20 open points, or the contract has more than 45 checks |
+| `cost_mismatch` | the job record, the run, its nodes and its cost log disagree on spend |
+| `promise_not_kept` | a reviewer said checks were needed and none reached the contract, with no reason given |
+| `flag_ignored` | `--research-web` was on and research recorded no prior-art search |
+| `stall_or_repeat` | the stall guard fired, the same checks failed twice, or check refinement ran |
+| `stage_no_effect` | an optional stage cost $0.10 or more and changed nothing (a hint for this project, not a bug) |
+
+The retro adds a `retro` node to the plan graph, writes `retro.json` beside
+`scorecard.json`, fills the scorecard's `learning` section, and adds each
+incident to the local learning queue (`$SARATHI_HOME/learning/queue.jsonl`).
+The same incident seen in another run adds a sighting, not a new entry.
+
+| Flag | Meaning |
+| --- | --- |
+| `--json` | Print the retro as JSON |
+| `--no-queue` | Don't add what it finds to the learning queue |
+
+## `sarathi learn list`
+
+The learning queue: every incident the retros found, most often seen first.
+Nothing in it is filed anywhere. Filing an issue from it is your decision.
+
+| Flag | Meaning |
+| --- | --- |
+| `--all` | Also show fixed and dismissed incidents |
+| `--json` | Print the queue as JSON |

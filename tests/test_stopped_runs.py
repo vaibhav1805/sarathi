@@ -123,7 +123,7 @@ def test_a_crash_marks_the_run_failed(sample_repo, tmp_path):
     with pytest.raises(ValueError):
         cmd.run("x", sample_repo)
     assert store.run(cmd.run_id)["status"] == "failed"
-    assert "boom" in store.events(cmd.run_id)[-1]["message"]
+    assert "boom" in [e for e in store.events(cmd.run_id) if e["kind"] == "run"][-1]["message"]
 
 
 def test_the_sdk_call_counts_tokens_until_it_is_killed(monkeypatch, tmp_path):
