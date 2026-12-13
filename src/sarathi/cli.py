@@ -364,6 +364,25 @@ def cmd_learn(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_learn_fix(args: argparse.Namespace) -> int:
+    """`sarathi learn fix`: get a self-build run ready for one Sarathi bug. Calls no model; starts nothing."""
+    from . import retro, selffix
+
+    try:
+        got = selffix.prepare(
+            Path(args.clone), args.test, retro.home() / "learning" / "fixes", summary=args.summary or "", budget=args.budget
+        )
+    except selffix.SelfFixError as exc:
+        print(f"not prepared: {exc}", file=sys.stderr)
+        return 2
+    print(f"The repro test fails on the clone as it should ({got['test']}, at {got['base'][:8]}).")
+    print(f"Seeded contract: {got['contract_path']}")
+    print("Start the fix with this command. You approve the contract before any work, and it stops at the budget:")
+    print(f"\n  {got['command']}\n")
+    print("Add --pr to open a draft pull request when it passes; label it `learned` so CI checks the protected list.")
+    return 0
+
+
 def _confirm(question: str) -> bool:
     if not sys.stdin.isatty():
         return False
@@ -847,6 +866,12 @@ def main(argv: list[str] | None = None) -> int:
     ll.add_argument("--all", action="store_true", help="also fixed and dismissed incidents")
     ll.add_argument("--json", action="store_true")
     ll.set_defaults(func=cmd_learn)
+    lf = lsub.add_parser("fix", help="get a self-build run ready for one Sarathi bug (no model call; starts nothing)")
+    lf.add_argument("--test", required=True, help="the repro test, under tests/learned/ in the clone")
+    lf.add_argument("--clone", required=True, help="a separate clone of the sarathi repo (never the running copy)")
+    lf.add_argument("--summary", help="one line on the bug, for the prompt and the contract")
+    lf.add_argument("--budget", type=float, default=20.0, help="the fix run's budget in USD (default 20)")
+    lf.set_defaults(func=cmd_learn_fix)
 
     args = p.parse_args(argv)
     return args.func(args)
