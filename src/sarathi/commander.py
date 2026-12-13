@@ -755,7 +755,8 @@ class Commander:
         if not hasattr(self.backend, "stage_agent"):
             self.store.set_node(n, "skipped", {"reason": "this backend has no stage agent"})
             return n
-        prior_art = stage == "research" and self.cfg.research_web and stages.looks_new_tool(prompt)
+        # with web search on, research on a change always looks for prior art, however the request is worded
+        prior_art = stage == "research" and self.cfg.research_web and not (self._plan and self._plan.kind == "analysis")
         ask = "\n\n".join(
             p
             for p in (
@@ -795,9 +796,21 @@ class Commander:
                 else f"{len(reqs)} requirement(s) and {len(open_q)} open point(s) went into the contract"
             )
             art = [a for a in answer.get("prior_art") or [] if isinstance(a, dict) and a.get("name")]
+            note = str(answer.get("prior_art_note", "")).strip()
             if art:
                 changed = True
                 how += f"; {len(art)} existing tool(s) found"
+            elif prior_art and note:
+                how += "; no existing tools found"
+            elif prior_art:
+                msg = (
+                    "the research stage was asked to search the web for prior art (--research-web) but recorded "
+                    "neither what it found nor why it found nothing"
+                )
+                out.warnings.append(msg)
+                self.store.log(run_id, "warning", msg, n)
+                self.echo("warning: " + msg)
+                how += "; no prior-art search recorded"
         else:
             ctx.design = stages.render_design(answer)
             d = answer.get("decision")

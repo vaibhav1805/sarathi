@@ -543,14 +543,21 @@ RESEARCH_SCHEMA: dict[str, Any] = {
                 },
             },
         },
+        "prior_art_note": {
+            "type": "string",
+            "description": "Only when asked to look for prior art and none was listed: what you searched for and why"
+            " nothing fit.",
+        },
     },
 }
 
-PRIOR_ART_ASK = """Prior art: this request builds a new tool. Before the requirements, search the web for
-existing tools, libraries or projects that already do this, and list up to five in `prior_art`: what each does,
-and whether to use it, borrow from it, or why it does not fit. Read pages only; sign in to nothing, and send
-nothing from the repo in a search. If one already does the whole job, say so in `summary` and list what the
-new tool must do that it does not."""
+PRIOR_ART_ASK = """Prior art: web search is on. Before the requirements, search the web for existing tools,
+libraries, projects or known approaches that already do what this request asks, and list up to five in
+`prior_art`: what each does, and whether to use it, borrow from it, or why it does not fit. Read pages only;
+sign in to nothing, and send nothing from the repo in a search. If one already does the whole job, say so in
+`summary` and list what the new tool must do that it does not. If you find nothing worth listing, say in
+`prior_art_note` what you searched for and why nothing fit. Do this search even if the request does not ask
+for it; it is required whenever web search is on."""
 
 RESEARCH_SYSTEM = """You are the research stage of Sarathi, a commander of coding agents. Someone gave a request,
 often in business terms. Read the repo and the facts given (dependency graph, what discovery found) and:
@@ -613,6 +620,8 @@ def render_research(answer: dict[str, Any]) -> str:
     art = [a for a in answer.get("prior_art") or [] if isinstance(a, dict) and a.get("name")]
     if art:
         parts += ["Prior art (existing tools):", *[f"- {a['name']}: {a.get('what', '')} ({a.get('fit', '')})" for a in art]]
+    elif str(answer.get("prior_art_note", "")).strip():
+        parts += ["Prior art: none found. " + str(answer["prior_art_note"]).strip()]
     return "\n".join(p for p in parts if p)
 
 

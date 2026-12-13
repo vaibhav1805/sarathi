@@ -456,6 +456,53 @@ def test_a_new_tool_with_web_search_gets_a_prior_art_look(repo, tmp_path):
     assert "1 existing tool(s) found" in research_fx.how
 
 
+def _research(**extra):
+    return {
+        "summary": "a git tool for concurrent agents",
+        "requirements": ["each agent gets its own branch"],
+        "open_questions": [],
+        "answer": "",
+        "evidence": [],
+        **extra,
+    }
+
+
+def test_web_search_asks_for_prior_art_however_the_request_is_worded(repo, tmp_path):
+    # issue #36: a request that names its tool ("build gitsplit, ...") missed the wording rule and got no look
+    art = [{"name": "git worktree", "what": "several checkouts of one repo", "fit": "borrow from it"}]
+    fb = FakeBackend(CONTRACT, steps=[rename], stage_answers={"research": [_research(prior_art=art)]})
+    prompt = "Build gitsplit, git for concurrent agents"
+    assert not stages.looks_new_tool(prompt)
+    out, _, _ = _run(repo, tmp_path, prompt, fb, research="always", research_web=True, design="off")
+    assert out.status == "done", out.warnings
+    assert stages.PRIOR_ART_ASK in dict(fb.stage_asked)["research"]
+    assert "git worktree" in fb.context.research
+    assert "1 existing tool(s) found" in next(e for e in out.effects if e.stage == "research").how
+
+
+def test_a_prior_art_search_that_found_nothing_records_why(repo, tmp_path):
+    note = "searched for multi-agent git branching tools; none keep a shared integrated ref"
+    fb = FakeBackend(CONTRACT, steps=[rename], stage_answers={"research": [_research(prior_art=[], prior_art_note=note)]})
+    out, _, _ = _run(repo, tmp_path, "Build gitsplit", fb, research="always", research_web=True, design="off")
+    assert "Prior art: none found. " + note in fb.context.research
+    assert "no existing tools found" in next(e for e in out.effects if e.stage == "research").how
+    assert not any("prior art" in w for w in out.warnings)
+
+
+def test_a_research_answer_with_no_prior_art_record_is_warned(repo, tmp_path):
+    fb = FakeBackend(CONTRACT, steps=[rename], stage_answers={"research": [_research()]})
+    out, store, _ = _run(repo, tmp_path, "Build gitsplit", fb, research="always", research_web=True, design="off")
+    assert any("recorded neither what it found nor why it found nothing" in w for w in out.warnings)
+    assert "no prior-art search recorded" in next(e for e in out.effects if e.stage == "research").how
+
+
+def test_no_prior_art_ask_without_web_search(repo, tmp_path):
+    fb = FakeBackend(CONTRACT, steps=[rename], stage_answers={"research": [_research()]})
+    out, _, _ = _run(repo, tmp_path, "Build a new CLI tool for agents", fb, research="always", design="off")
+    assert stages.PRIOR_ART_ASK not in dict(fb.stage_asked)["research"]
+    assert not any("prior art" in w for w in out.warnings)
+
+
 def test_no_prior_art_look_without_web_search(repo, tmp_path):
     plan, _ = plan_for("Build a new CLI tool that lets concurrent agents share one git repo")
     skipped = {c.stage: c.reason for c in plan.skipped}
