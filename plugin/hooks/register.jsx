@@ -18,7 +18,59 @@ const TITLE = 'Sarathi audit'
 const NOTHING = { line: '', status: '', spentUsd: null, budgetUsd: null, leftUsd: null, rows: [] }
 
 // Change the tag when the fields change: it declines what an earlier version stored.
-const audit = atom({ plugin: 'sarathi', key: 'audit' }, NOTHING, { shape: 'audit-1' })
+const audit = atom({ plugin: 'sarathi', key: 'audit' }, NOTHING, { shape: 'audit-2' })
+
+// A row's tone (set in livestatus.py) picks its colour and its mark. The colours are theme keys,
+// so they follow the person's theme.
+const LOOK = {
+  head: { color: 'claude', mark: '▸', bold: true },
+  ok: { color: 'success', mark: '✓' },
+  bad: { color: 'error', mark: '✗', bold: true },
+  warn: { color: 'warning', mark: '!' },
+  money: { color: 'inactive', mark: '$' },
+  note: { color: 'suggestion', mark: '✎' },
+  gate: { color: 'permission', mark: '◆', bold: true },
+  info: { color: 'text', mark: '·' },
+  dim: { color: 'inactive', mark: '·' },
+}
+
+function lookOf(row) {
+  return LOOK[row.tone] || LOOK.info
+}
+
+// What the header counts, so the state of a run reads at a glance.
+function tally(rows) {
+  const count = { pass: 0, fail: 0, warn: 0, files: 0 }
+  const last = new Map() // a check's latest result is the one that counts
+  for (const row of rows) {
+    if (row.kind === 'check' && /^(PASS|FAIL) /.test(row.text)) {
+      last.set(row.text.split(' ')[1], row.text.startsWith('PASS'))
+    } else if (row.tone === 'warn') {
+      count.warn += 1
+    } else if (row.kind === 'file') {
+      count.files += 1
+    }
+  }
+  for (const ok of last.values()) {
+    count[ok ? 'pass' : 'fail'] += 1
+  }
+  return count
+}
+
+// The rows as the panel draws them: a header line each time the stage changes, then that stage's rows.
+function lines(rows) {
+  const out = []
+  let stage = null
+  for (const row of rows) {
+    const group = row.stage || 'run'
+    if (group !== stage) {
+      stage = group
+      out.push({ header: group })
+    }
+    out.push({ row })
+  }
+  return out
+}
 
 // Module state lives for the session: the last line shown, the time of the last look
 // (so a toast is only for what happened after it), and what the panel last drew from.
@@ -125,22 +177,41 @@ export function register(on) {
       return <Text>{now.line || 'sarathi: no run'}</Text>
     }
     const cut = text => (text.length > wide ? text.slice(0, wide - 1) + '…' : text)
-    const room = Math.max(3, ((e.props.scroll && e.props.scroll.bodyRows) || 24) - 3)
-    const rows = now.rows.slice(-room)
+    const room = Math.max(4, ((e.props.scroll && e.props.scroll.bodyRows) || 24) - 4)
+    const all = lines(now.rows)
+    const shown = all.slice(-room)
+    const count = tally(now.rows)
     const budget =
       now.budgetUsd === null
-        ? 'no cost cap (assisted mode, or waiting)'
+        ? 'no cost cap (assisted mode)'
         : `spent ${money(now.spentUsd)} of ${money(now.budgetUsd)} · ${money(now.leftUsd)} left`
+    const rule = name => cut(`── ${name} ${'─'.repeat(Math.max(0, wide - name.length - 4))}`)
     return (
       <Box flexDirection="column">
-        <Text bold>{cut(now.line || 'No Sarathi run for this repo yet.')}</Text>
-        <Text dimColor>{cut(budget)}</Text>
-        {now.rows.length > rows.length && <Text dimColor>{`… ${now.rows.length - rows.length} earlier rows`}</Text>}
-        {rows.map(row => (
-          <Text dimColor={row.kind === 'cost' || row.kind === 'stage'} bold={row.text.startsWith('FAIL')}>
-            {cut(`${clock(row.ts)} ${row.kind.padEnd(8)} ${row.text}`)}
-          </Text>
-        ))}
+        <Text bold color="claude">
+          {cut(now.line || 'No Sarathi run for this repo yet.')}
+        </Text>
+        <Text color="inactive">{cut(budget)}</Text>
+        {now.rows.length > 0 && (
+          <Box flexDirection="row">
+            <Text color="success">{`✓ ${count.pass} pass  `}</Text>
+            <Text color={count.fail > 0 ? 'error' : 'inactive'}>{`✗ ${count.fail} fail  `}</Text>
+            <Text color={count.warn > 0 ? 'warning' : 'inactive'}>{`! ${count.warn} to read  `}</Text>
+            <Text color="inactive">{`${count.files} file(s)`}</Text>
+          </Box>
+        )}
+        {all.length > shown.length && <Text color="inactive">{`… ${all.length - shown.length} earlier lines`}</Text>}
+        {shown.map(line =>
+          line.header ? (
+            <Text bold color="claude">
+              {rule(line.header)}
+            </Text>
+          ) : (
+            <Text color={lookOf(line.row).color} bold={Boolean(lookOf(line.row).bold)}>
+              {cut(`${clock(line.row.ts)} ${lookOf(line.row).mark} ${line.row.text}`)}
+            </Text>
+          ),
+        )}
       </Box>
     )
   })

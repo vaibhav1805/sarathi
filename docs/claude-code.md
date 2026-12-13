@@ -250,6 +250,12 @@ verdicts, warnings and gate decisions, and what is left of the budget. In assist
 mode it shows the task beginning, each step Claude Code notes (research, design), the
 contract, your decision, each file changed, each run of the checks and each reviewer's
 verdict. A background run also lists each file the worker changed.
+Rows are grouped under a header per stage and coloured by outcome (passes and approvals,
+failures and objections, warnings and open points, spend, your own decisions), with a
+tally of checks passing and failing at the top. Each stage says what it found, not only
+that it ran: what discovery and exploration turned up, the research summary, its
+requirements and each expert's findings, the design and its risks, the contract's checks,
+and every reviewer's verdict and reason.
 It only reads (`sarathi status --json --audit`); it starts and approves nothing. The
 panel was written against the mod API and passes `claude plugin validate` and
 `claude plugin test`, but check it on your own machine: a pane needs a surface that

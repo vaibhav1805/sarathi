@@ -389,3 +389,62 @@ def test_a_run_logs_each_file_the_worker_changed_once(repo, tmp_path):
     store.close()
     rows = livestatus.audit(livestatus.for_repo(repo, db=str(db)), repo, db=str(db))["rows"]
     assert [r["text"] for r in rows if r["kind"] == "file"] == ["file changed: m.py", "file changed: new.py"]
+
+
+def test_the_audit_says_what_each_stage_found_and_gives_every_row_a_tone(repo, tmp_path):
+    db = tmp_path / "state.db"
+    store = Store(db)
+    rid = store.create_run("build it", str(repo), 10.0)
+
+    def stage(kind, detail, status="done"):
+        n = store.add_node(rid, kind, kind)
+        store.set_node(n, status, detail)
+        return n
+
+    stage("discover", {"terms": ["cart"], "items": [{"ref": "cart.py", "why": "mentions cart"}]})
+    stage("explore", {"mcp_servers": [{"name": "jira"}], "local_tools": ["gh"], "items": [{"ref": "PR 9", "why": "same area"}]})
+    stage("relevance", {"kept": 1, "dropped": [{"ref": "old.py"}]})
+    r = stage("research", {"summary": "A discount for returning customers.", "requirements": ["guests never get it"],
+                           "open_questions": ["do refunds count?"]})  # fmt: skip
+    store.log(rid, "research", "expert on users (a marketer): one paid order counts", r)
+    stage("design", {"approach": "a discount step in cart.py", "files": ["cart.py"], "risks": ["rounding"]})
+    stage("contract", {"goal": "g", "criteria": [{"id": "a", "description": "works", "blocking": True}]})
+    seats = [{"lens": "product", "verdict": "object", "reason": "the saving is never shown", "findings": [], "added": []}]
+    c = stage("council", {"stage": "change", "seats": seats}, "failed")
+    store.log(rid, "council", "council (change gate, 1 seat):\n  product: objects", c)
+    stage("implement", {"summary": "added the step", "error": "ran out of budget"}, "failed")
+    stage("deliver", {"note": "committed 1 file(s) on sarathi/x"})
+    store.close()
+
+    rows = livestatus.audit(livestatus.for_repo(repo, db=str(db)), repo, db=str(db))["rows"]
+    tone = {r["text"]: r["tone"] for r in rows}
+    for text, want in {
+        "discovered: cart.py (mentions cart)": "info",
+        "explored: MCP servers jira; local tools gh": "info",
+        "explored: PR 9: same area": "info",
+        "relevance: kept 1, dropped 1": "info",
+        "researched: A discount for returning customers.": "info",
+        "requirement: guests never get it": "info",
+        "left open: do refunds count?": "warn",
+        "expert on users (a marketer): one paid order counts": "info",
+        "design: a discount step in cart.py": "info",
+        "risk: rounding": "warn",
+        "contract: 1 check(s), 1 blocking": "info",
+        "product reviewer: object. the saving is never shown": "bad",
+        "worker says: added the step": "info",
+        "error: ran out of budget": "bad",
+        "delivered: committed 1 file(s) on sarathi/x": "ok",
+        "council failed": "bad",
+        "research started: research": "head",
+    }.items():
+        assert tone.get(text) == want, (text, tone.get(text))
+    assert not any(r["text"].startswith("council (") for r in rows)  # the seats' own rows say it in full
+    assert all(r.get("tone") for r in rows)
+
+    _researched(repo)  # assisted mode: the same tones, from the task's own log
+    here.propose(repo, CONTRACT)
+    here.approve(repo)
+    here.record(_agent(repo, "product-reviewer", "VERDICT: object. Missing: the saving."))
+    got = {r["kind"]: (r["tone"], r["stage"]) for r in livestatus.audit(livestatus.for_repo(repo), repo)["rows"]}
+    assert got["task"] == ("head", "task") and got["note"] == ("note", "research") and got["research"] == ("info", "research")
+    assert got["gate"] == ("ok", "gate") and got["review"] == ("bad", "review")

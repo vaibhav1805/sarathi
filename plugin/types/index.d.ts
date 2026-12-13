@@ -1,6 +1,6 @@
 // The values Sarathi's mod keeps for its drawing. `claude plugin validate` holds the module to this.
 
-export type AuditRow = { ts: number; kind: string; stage: string; text: string }
+export type AuditRow = { ts: number; kind: string; stage: string; text: string; tone?: string }
 
 export type Audit = {
   line: string
