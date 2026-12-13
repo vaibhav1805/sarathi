@@ -57,7 +57,9 @@ class Hooks:
 class Backend(Protocol):
     def derive_contract(self, prompt: str, ctx: RepoContext, feedback: str = "") -> tuple[dict[str, Any], float]: ...
     def work(self, brief: str, repo: Path, hooks: Hooks, budget_usd: float | None) -> WorkResult: ...
-    def review(self, question: str, repo: Path, contract: GoalContract) -> tuple[bool, str, float]: ...
+    def review(
+        self, question: str, repo: Path, contract: GoalContract, budget_usd: float | None = None
+    ) -> tuple[bool, str, float]: ...
     def refine_check(
         self, check: Criterion, failure: str, change: str, repo: Path, contract: GoalContract
     ) -> tuple[dict[str, Any], float]: ...
@@ -261,7 +263,9 @@ class ClaudeBackend:
         res, cost, text = self._run(brief, opts)
         return WorkResult(cost_usd=cost, summary=text[-2000:], session_id=res["sid"], error=res["error"])
 
-    def review(self, question: str, repo: Path, contract: GoalContract) -> tuple[bool, str, float]:
+    def review(
+        self, question: str, repo: Path, contract: GoalContract, budget_usd: float | None = None
+    ) -> tuple[bool, str, float]:
         from claude_agent_sdk import ClaudeAgentOptions
 
         opts = ClaudeAgentOptions(
@@ -275,6 +279,7 @@ class ClaudeBackend:
             allowed_tools=["Read", "Grep", "Glob"],
             disallowed_tools=["Write", "Edit", "MultiEdit", "Bash", "NotebookEdit"],
             max_turns=20,
+            max_budget_usd=budget_usd,
             output_format={"type": "json_schema", "schema": REVIEW_SCHEMA},
             hooks=_read_guard(),
         )
@@ -440,6 +445,7 @@ class FakeBackend:
     context: Any = None
     cost_per_call: float = 0.01
     review_verdict: bool = True
+    review_budgets: list[float | None] = field(default_factory=list)  # the cap each review check was given
     refine_answer: dict[str, Any] | None = None
     refine_asked: list[dict[str, str]] = field(default_factory=list)
     explore_items: list[dict[str, str]] = field(default_factory=list)  # what the discovery agent "finds"
@@ -482,8 +488,11 @@ class FakeBackend:
             if out.get("decision") != "block":
                 return WorkResult(cost_usd=cost, summary=summary, session_id="fake")
 
-    def review(self, question: str, repo: Path, contract: GoalContract) -> tuple[bool, str, float]:
+    def review(
+        self, question: str, repo: Path, contract: GoalContract, budget_usd: float | None = None
+    ) -> tuple[bool, str, float]:
         self.calls.append("review")
+        self.review_budgets.append(budget_usd)
         return self.review_verdict, "fake reviewer", self.cost_per_call
 
     def refine_check(

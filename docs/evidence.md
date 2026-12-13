@@ -21,12 +21,13 @@ discovery agent, the review council and the [self-shaping loop](loop.md) (the
 loop planner, the research, design and security stages, the scanners and
 `--research-web`). Those are tested with scripted models only. A default run
 today makes more model calls than these runs did: one planner call (capped at
-$0.10), a security review (capped at $0.25 a round at the default $5 budget),
-and, when the planner picks them, discovery (capped at $0.50), research and
-design (capped at $0.30 each) and council reviewers. Those stage caps are now
-shares of `--budget`; see [budget](concepts.md#budget). So a re-run won't reproduce these figures, and the real
-cost of a default run today hasn't been measured. The caps are caps, not
-measured costs.
+$0.10), a security review ($0.25 a round at the default $5 budget), and, when
+the planner picks them, discovery ($0.50), research and design ($0.30 each)
+and council reviewers. Those stage figures are shares of `--budget`, and with
+no flag a stage may borrow up to one more share, so each can spend up to twice
+its figure; see [budget](concepts.md#budget). So a re-run won't reproduce these
+figures, and the real cost of a default run today hasn't been measured. The
+shares are defaults, not measured costs.
 
 ## textkit with a real model
 
@@ -139,7 +140,7 @@ two, $0.62 for the third, $0.50 for the one that passed).
 `robot_shop_demo.py` with its default `--loop auto` in both of its steps (the
 contract, then the work). Each step makes a planner call (capped at $0.10), the
 demo doesn't pass `--no-explore`, so discovery runs whenever the planner picks
-it, and step 2 ends with the floor's security review (capped at $0.25 a round).
+it, and step 2 ends with the floor's security review ($0.25 a round by default).
 The workflow turns the review council off for real runs. A re-run won't
 reproduce $0.50.
 

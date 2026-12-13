@@ -287,8 +287,8 @@ agent and the relevance reviewers, research and design, the contract and
 review checks, council seats, each attempt, each security review round, and
 check refinement.
 
-**Stage caps follow the budget.** Four stages have their own cap. With no flag,
-the cap is a share of `--budget`:
+**Stage shares follow the budget.** Four stages have their own share. With no
+flag, a stage starts from a share of `--budget`:
 
 | Stage | Share of `--budget` | At the default $5 | Flag for a hard cap |
 | --- | --- | --- | --- |
@@ -299,10 +299,11 @@ the cap is a share of `--budget`:
 
 A stage that needs more than its share may borrow up to one more share from
 budget that is unspent and not reserved, so design doesn't fail at $0.30 while
-most of a $5 budget is left. The stage's node on the plan graph records its
-share and what it borrowed. A cap you set with a `--*-budget` flag is a hard
-cap: the stage gets that figure and never borrows. These figures are caps, not
-measured costs.
+most of a $5 budget is left. So with no flag a stage can spend up to twice its
+share; the share is a default, not a ceiling. The stage's node on the plan graph
+records its share and what it borrowed. A cap you set with a `--*-budget` flag
+is a hard cap: the stage gets that figure and never borrows. These figures are
+defaults, not measured costs.
 
 **The reserve.** A change that passes its checks still needs the security
 review before it can be delivered. So when the security review is on the plan,
@@ -312,7 +313,13 @@ stages, the council and check refinement can only spend what is left after the
 reserve. Before each attempt Sarathi checks that amount: if nothing is left, or
 less than the last attempt cost, the run stops as `over_budget` before starting
 an attempt it can't finish, and says so. The first attempt has no earlier cost
-to go by, so it only needs something left to spend.
+to go by, so it only needs something left to spend. The security review itself
+only starts when one full round's cap is left (counting the buffer); with less,
+the run stops as `over_budget` before it, says how much was left and how much a
+round needs, and leaves the change in the working tree. When the change council
+is picked but the money for optional work is gone by the time a change passes,
+the council's review of the change is skipped with a warning, and the change
+still goes on to the security review and delivery.
 
 **The buffer.** `--budget-buffer` (default 0) is an amount the run may spend on
 top of `--budget`, only to finish work it already started: an attempt in
@@ -322,9 +329,12 @@ it, the run prints a warning and the amount is stored with the run. With no
 buffer, a change that passes with the cap already spent stops as `over_budget`
 before the security review, undelivered, with the reason.
 
-Contract derivation, review checks, check refinement and the relevance review
-are not capped mid-call. The worker gets what is left after the reserve as the
-SDK's `max_budget_usd`, and each capped stage gets its cap the same way. The
+Contract derivation, check refinement and the relevance review are not capped
+mid-call. The worker gets what is left after the reserve as the SDK's
+`max_budget_usd`, and each capped stage gets its cap the same way. So does each
+review check: it gets what is left after the reserve, or, when it re-checks a
+change with the security findings, what is left of the cap and the buffer. A
+review check with nothing left to spend is not run, and fails with that reason. The
 SDK checks after a model turn, so one turn can go over. The reserve and the
 buffer are there to absorb that.
 

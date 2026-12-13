@@ -285,11 +285,15 @@ def test_council_never_runs_on_failing_work(repo, tmp_path):
     assert out.status == "failed" and [a["key"] for a in fc.asked] == ["plan:scope"]
 
 
-def test_budget_gone_before_the_change_gate_delivers_nothing(repo, tmp_path):
+def test_budget_gone_before_the_change_gate_skips_the_council_and_keeps_the_floor(repo, tmp_path):
     fb = FakeBackend(CONTRACT, steps=[rename], cost_per_call=0.5)
     # $0.01 is kept back for the security review, so the worker's one $0.50 turn uses up the rest
-    out, *_ = _run(repo, tmp_path, {}, fb=fb, budget_usd=1.02, security_budget_usd=0.01)
-    assert out.status == "over_budget" and any("council could review the change" in w for w in out.warnings)
+    out, _, fc, store = _run(repo, tmp_path, {}, fb=fb, budget_usd=1.02, security_budget_usd=0.01)
+    assert out.status == "done" and any("skipped the council's review of the change" in w for w in out.warnings)
+    asked = [a["key"] for a in fc.asked]
+    assert "change:scope" not in asked and "change:security" in asked  # the reserve paid for the security review
+    council = next(e for e in out.effects if e.stage == "change_council")
+    assert council.ran is False and "skipped" in council.how
 
 
 def test_change_brief_shows_the_diff_and_the_report(repo, tmp_path):

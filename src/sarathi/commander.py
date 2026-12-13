@@ -104,11 +104,22 @@ class Outcome:
 
 
 class _BackendReviewer:
-    def __init__(self, backend: Backend, on_cost: Callable[[float], None]) -> None:
-        self.backend, self.on_cost = backend, on_cost
+    """Answers kind=review checks with the backend's reviewer. Each call is capped by what the run may
+    still spend on it (`budget`); with nothing left the check is not run, and so does not pass."""
+
+    def __init__(
+        self,
+        backend: Backend,
+        on_cost: Callable[[float], None],
+        budget: Callable[[], float | None] = lambda: None,
+    ) -> None:
+        self.backend, self.on_cost, self.budget = backend, on_cost, budget
 
     def review(self, question, repo, contract):
-        ok, why, cost = self.backend.review(question, repo, contract)
+        cap = self.budget()
+        if cap is not None and cap <= EPS:
+            return False, "not run: the run's budget is spent, so this review check could not be paid for"
+        ok, why, cost = self.backend.review(question, repo, contract, budget_usd=cap)
         self.on_cost(cost)
         return ok, why
 
@@ -146,6 +157,7 @@ class Commander:
         self._out: Outcome | None = None  # the run in progress, for helpers that add warnings
         self._cost_node: str | None = None  # the node that pays for review checks (baseline, implement or verify)
         self._stop_reason = ""  # why the run stopped, when it was money
+        self._floor_checks = False  # review checks run for the security review, so they may use the reserve and buffer
 
     # -- helpers ------------------------------------------------------------
     # The budget has two limits. New or optional work (an attempt, a stage, the council, refinement) may
@@ -162,8 +174,7 @@ class Commander:
         plan = self._plan
         if self._cap is None or plan is None or plan.kind != "change" or not plan.has("security"):
             return 0.0
-        cap = self.cfg.security_budget_usd
-        return max(0.0, min(self._cap, SHARES["security"] * self._cap if cap is None else cap))
+        return max(0.0, min(self._cap, self._security_round_cap()))
 
     def _spendable(self, run_id: str) -> float | None:
         """What new or optional work may spend: the cap, less the reserve, less what is spent."""
@@ -180,6 +191,18 @@ class Commander:
     def _over_budget(self, run_id: str) -> bool:
         left = self._spendable(run_id)
         return left is not None and left <= EPS
+
+    def _security_round_cap(self) -> float:
+        """One security round's cap: the flag when set, else its share of the run's cap. Also the reserve."""
+        cap = self.cfg.security_budget_usd
+        if cap is not None:
+            return cap
+        return SHARES["security"] * (self._cap if self._cap is not None else self.cfg.floor_cap_usd)
+
+    def _review_cap(self, run_id: str) -> float | None:
+        """What one review check may spend: what new work may spend, or, for the checks the security review
+        runs again, what floor work may spend (the reserve and the buffer)."""
+        return self._owed(run_id) if self._floor_checks else self._spendable(run_id)
 
     def _stage_cap(self, run_id: str, stage: str) -> tuple[float, dict]:
         """The cap one stage call gets, and what to record about it on the stage's node.
@@ -318,6 +341,7 @@ class Commander:
         self._plan = None
         self._cost_node = None
         self._stop_reason = ""
+        self._floor_checks = False
         self.store.set_run(run_id, buffer_usd=self._buffer())
         self._fx = {}
         self._security_blocks = 0
@@ -478,7 +502,9 @@ class Commander:
             graph=graph,
             timeout=self.cfg.check_timeout,
             # a review check is paid by the node it runs under: the baseline, the attempt or the verification
-            reviewer=_BackendReviewer(self.backend, lambda c: self.store.add_cost(run_id, self._cost_node, c)),
+            reviewer=_BackendReviewer(
+                self.backend, lambda c: self.store.add_cost(run_id, self._cost_node, c), lambda: self._review_cap(run_id)
+            ),
         )
         self.store.set_run(run_id, reserve_usd=self._reserve())
 
@@ -609,10 +635,15 @@ class Commander:
         out.report = report
         return self._finish(out, "failed")
 
-    def _verify(self, verifier: Verifier, contract: GoalContract, node: str) -> Report:
-        """Run every check; what its review checks cost goes on `node`."""
+    def _verify(self, verifier: Verifier, contract: GoalContract, node: str, floor: bool = False) -> Report:
+        """Run every check; what its review checks cost goes on `node`. `floor`: the security review asked
+        for this run, so its review checks may spend the reserve and the buffer like the review itself."""
         self._cost_node = node
-        return verifier.verify(contract)
+        self._floor_checks = floor
+        try:
+            return verifier.verify(contract)
+        finally:
+            self._floor_checks = False
 
     def _asked(self, run_id: str, gate: str, approved: bool, node: str | None = None) -> None:
         """A gate asked the person; the scorecard counts these."""
@@ -918,6 +949,18 @@ class Commander:
         self.store.set_node(n, "running")
         found = scan.scan(repo, files) if self.cfg.scanners else scan.ScanResult([], [], [])
         budget, cap_info = self._stage_cap(run_id, "security")
+        need = min(self._security_round_cap(), self._cap) if self._cap is not None else 0.0
+        if budget + EPS < need:  # a review cut off for money gives no answer, and the change would ship unreviewed
+            self.store.set_node(n, "skipped", {"reason": "not enough budget", "budget": cap_info, "needs_usd": round(need, 6)})
+            msg = (
+                f"the change passed its checks, but only ${budget:.2f} is left for the security review, which needs "
+                f"${need:.2f} (one round's cap); nothing was delivered "
+                f"(${self._spent(run_id):.2f} spent, cap ${self._cap:.2f}, buffer ${self._buffer():.2f}). "
+                "The change is still in the working tree; raise --budget or give --budget-buffer to have it reviewed "
+                "and delivered."
+            )
+            self._fx["security"] = {"changed": None, "how": "did not run: not enough budget", "ran": False}
+            return contract, report, n, self._money_stop(out, run_id, msg, n)
         facts = "\n\n".join(
             p
             for p in (
@@ -976,7 +1019,7 @@ class Commander:
             return contract, report, n, None
         n_ver = self.store.add_node(run_id, "verify", "Check again with the security findings", after=n, attempt=attempt)
         if v.added:
-            report = self._verify(verifier, contract, n_ver)
+            report = self._verify(verifier, contract, n_ver, floor=True)
         report = Report(results=[*report.results, *v.failures()])
         self.store.set_node(n_ver, "done" if report.passed else "failed", report.to_dict())
         self.echo(f"after the security review:\n{report.summary()}")
@@ -1278,12 +1321,19 @@ class Commander:
         report, so the loop re-plans on them like on any failing check."""
         assert self.council is not None
         if self._over_budget(run_id):
+            # the change passed its checks, so the optional council steps aside and the floor goes on:
+            # the security review on its reserve (and the buffer), then delivery
             msg = (
-                "the budget ran out before the council could review the change; nothing was delivered "
+                "skipped the council's review of the change: the budget for optional work is spent "
                 f"(${self._spent(run_id):.2f} spent of the ${self._cap:.2f} cap, ${self._reserve():.2f} kept for the "
-                "security review). The buffer never pays for the council; raise --budget to go on."
+                "security review). The change goes on to the security review and delivery; raise --budget to have "
+                "the council review it."
             )
-            return contract, report, after, self._money_stop(out, run_id, msg, after)
+            out.warnings.append(msg)
+            self.store.log(run_id, "warning", msg, after)
+            self.echo("warning: " + msg)
+            self._fx["change_council"] = {"changed": None, "how": "skipped: the budget for optional work was spent", "ran": False}
+            return contract, report, after, None
         added = refine.run_added(repo, before)
         n = self.store.add_node(run_id, "council", "Council reviews the change", after=after, attempt=attempt)
         self.store.set_node(n, "running")
