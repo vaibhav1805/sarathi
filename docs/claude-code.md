@@ -228,9 +228,16 @@ prints the line on demand. Sessions that Sarathi starts for its own stages
 (`SARATHI_HARNESS=1`) show nothing. Both read `sarathi status --json`, so the
 logic lives in `src/sarathi/livestatus.py` and is tested there.
 
-What it does not do: there is no side panel yet. Claude Code mods can draw one,
-but the mod could not be run where it was written, so a panel waits until the line
-and the toasts are tried on a real machine.
+**The audit panel.** The same mod draws a side panel, "Sarathi audit", that opens by
+itself once the repo has a run and on `/sarathi-audit`. It lists what Sarathi did, in
+time order, from the run store: each stage starting and ending with its cost, every
+paid model call, each check's result, the council's and the security review's
+verdicts, warnings and gate decisions, and what is left of the budget. In assisted
+mode it shows the contract being proposed, your decision and each run of the checks.
+It only reads (`sarathi status --json --audit`); it starts and approves nothing. The
+panel was written against the mod API and passes `claude plugin validate` and
+`claude plugin test`, but check it on your own machine: a pane needs a surface that
+draws panes (the desktop app, or a terminal of 144 columns or more).
 
 ## Where things live
 
