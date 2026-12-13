@@ -148,7 +148,7 @@ reproduce $0.50.
 
 Every push to `main` and every pull request runs:
 
-- **Tests:** ruff and about 370 offline tests (374 today) on Python 3.10 to
+- **Tests:** ruff and about 400 offline tests (396 today) on Python 3.10 to
   3.13, the textkit demo on both paths (send-back and replan), and
   `sarathi discover` on a vague ticket.
 - **Cross-service:** crossdep v0.2.4 (installed with `go install`), then the
@@ -159,6 +159,11 @@ Every push to `main` and every pull request runs:
   (it downloads crossdep from its releases and checks the checksum), a second
   `init`, `sarathi refresh`, and an MCP handshake with `sarathi mcp`.
 
+- **Bench:** `sarathi bench validate` on the first five [bench](bench.md)
+  tasks (each answer key fails at its pinned commit and passes on its reference
+  patch), then `sarathi bench --dry-run` with arms a, b and c. The keys run in
+  Docker; the arms use the scripted model.
+
 The textkit and robot-shop demos write their run [scorecards](concepts.md#scorecard)
 to a folder under the runner's temp directory, outside the repo they change,
 and CI uploads them as artifacts.
@@ -168,6 +173,12 @@ that only maintainers can start.
 
 ## Not shown yet
 
+- Any comparison with Claude Code alone. `sarathi bench` is built to make it
+  (three arms, hidden answer keys, false done as the headline number), but it
+  has only run with scripted models. Its dry-run table tests the bench and is
+  not evidence about real models. The pass bar is written in
+  [the bench](bench.md#the-pass-bar); a pilot is estimated at about $8 to $28
+  and the full set twice at about $50 to $175, both unmeasured.
 - More than one task on a multi-service repo. So far it is one rename on
   robot-shop.
 - Runs on large repos, or on non-Python worker tasks.

@@ -167,6 +167,12 @@ and check refinement, are tested with scripted models only. A default run today
 makes more model calls, and their real cost hasn't been measured (the per-stage
 figures are caps). Costs are SDK estimates.
 
+There is no measured comparison with Claude Code alone yet. `sarathi bench`
+runs the same tasks through Claude Code alone, contract + verifier, and full
+Sarathi, graded by hidden answer keys; it has only run with scripted models, so
+it has no result to report. [The bench](docs/bench.md) has the tasks, the
+metrics and the pass bar written before any real run.
+
 ## Safety in one screen
 
 - **Run it in a container** with only the repo mounted. Contract checks are
@@ -204,6 +210,7 @@ Google Vertex AI credentials. [Model access](docs/model-access.md).
 | [Review council](docs/council.md) | Reviewers at the plan and change gates |
 | [Cross-service changes](docs/cross-service.md) | Caller checks with crossdep, and protecting single test functions |
 | [Evidence](docs/evidence.md) | Real runs, their costs, and what failed |
+| [The bench](docs/bench.md) | Claude Code alone against Sarathi on tasks with hidden answer keys: task format, arms, metrics, pass bar. Scripted runs only so far |
 | [Model access](docs/model-access.md) | Sign-in, API keys, gateways, Bedrock, Vertex |
 | [CLI reference](docs/reference/cli.md) | Every command, flag and default |
 | [FAQ](docs/faq.md) | Including how Sarathi differs from `/goal`, Ralph loops and Aider |

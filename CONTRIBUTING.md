@@ -9,7 +9,7 @@ about a bigger change before you build it.
 python -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 ruff check . && ruff format --check .
-pytest -q                          # about 370 tests, no model
+pytest -q                          # about 400 tests, no model
 python examples/demo.py            # a bug fix, scripted
 python examples/business_demo.py   # a business request, scripted
 ```
@@ -18,6 +18,11 @@ CI runs the lint, the tests and `demo.py` on Python 3.10 to 3.13, and on one
 Python version the business demo, the scripted robot-shop demo with crossdep
 v0.2.4, and a setup job (`sarathi init`, `refresh` and an MCP handshake). See
 [evidence](docs/evidence.md#ci).
+
+`sarathi bench` has its own CI job: `sarathi bench validate` and
+`sarathi bench --dry-run` on the tasks in `bench/tasks/` (install the `bench`
+extra to run them). A task folder is data only, and its answer key is written
+before any arm runs on it; see [the bench](docs/bench.md#adding-a-task).
 
 Tests never call a model. Use `FakeBackend` (see `tests/test_commander.py`) and
 `FakeCouncil` (see `tests/test_council.py`), or replace `ClaudeBackend._run` as

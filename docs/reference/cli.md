@@ -173,6 +173,35 @@ them; the SDK reports a call's dollars only when it finishes.
 | `--events` | Also print the progress log |
 | `--dot` | Print the plan graph as Graphviz DOT |
 
+## `sarathi bench`
+
+Compare Claude Code alone with Sarathi on tasks graded by hidden answer keys.
+Needs the `bench` extra (`pip install -e ".[dev,bench]"`) and a source checkout,
+or `--tasks`: the tasks are in `bench/tasks/`, not in the wheel. So far it has
+only run with scripted models. Full description: [the bench](../bench.md).
+
+```bash
+sarathi bench validate                       # each key fails at its pinned commit, passes on its reference patch
+sarathi bench --dry-run --out /tmp/bench     # arms a, b and c with scripted models; one table
+```
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `validate` | | Check the answer keys only; no arm runs, no model |
+| `--dry-run` | off | Run the arms with scripted models (no model call, no cost) |
+| `--real` | off | Run the arms with a real model, each in a container that mounts only its workspace. Costs money; never the default |
+| `--tasks DIR` | `bench/tasks` of the checkout | A folder whose sub-folders are tasks |
+| `--arms` | `a,b,c` | Arms to run: `a` (Claude Code alone), `b` (contract + verifier), `c` (defaults), `c-nocouncil` |
+| `--out DIR` | `$SARATHI_HOME/bench/<time>` | Where `bench.json` and each run's record go |
+| `--sandbox` | `docker` | Where keys run: `docker` (the task's pinned image, no network) or `local` |
+| `--budget` | 5 | Cost cap per arm and task in USD, the same for every arm |
+| `--model` | | `--real`: the model id, the same for every arm |
+| `--image` | `sarathi-bench` | `--real`: the image built from `bench/Dockerfile` |
+
+One of `validate`, `--dry-run` or `--real` is required. `validate` exits 1 when
+a key is unsound; `--dry-run` exits 0 when every arm ran and was graded, whatever
+the scores.
+
 ## `sarathi init`
 
 Set up a workspace: find or download crossdep, scan every repo into one graph,
