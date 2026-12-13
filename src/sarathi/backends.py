@@ -32,6 +32,12 @@ BUDGET_ERROR = "error_max_budget_usd"
 # How a review check that the budget could not pay for begins. The commander stops on these instead of
 # sending the worker back, since another attempt cannot fix them.
 NOT_PAID = "not run (budget):"
+# Every model call Sarathi makes runs with this set, so the plugin's Claude Code mod (plugin/hooks/register.js)
+# can tell a harness session from a person's and stay quiet in it.
+HARNESS_ENV = {"SARATHI_HARNESS": "1"}
+# Reviewers (review checks, refinement, council seats, the security review) load no settings at all: the repo's
+# own .claude settings, hooks and CLAUDE.md can't steer a reviewer. They read the repo's files like any other.
+REVIEWER_SETTINGS: list[str] = []
 
 
 def budget_hit(subtype: str | None, errors: list[str] | str | None = None) -> bool:
@@ -74,7 +80,13 @@ class Backend(Protocol):
         self, question: str, repo: Path, contract: GoalContract, budget_usd: float | None = None
     ) -> tuple[bool, str, float]: ...
     def refine_check(
-        self, check: Criterion, failure: str, change: str, repo: Path, contract: GoalContract
+        self,
+        check: Criterion,
+        failure: str,
+        change: str,
+        repo: Path,
+        contract: GoalContract,
+        budget_usd: float | None = None,
     ) -> tuple[dict[str, Any], float]: ...
     def explore(
         self, ask: str, box: Any, max_items: int = 12, max_turns: int = 30, budget_usd: float | None = None
@@ -144,6 +156,8 @@ class ClaudeBackend:
         import anyio
         from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, query
 
+        if getattr(options, "env", None) is not None:
+            options.env = {**options.env, **HARNESS_ENV}
         result: dict[str, Any] = {"structured": None, "cost": 0.0, "text": "", "error": None, "sid": None, "subtype": None}
         seen: dict[str, dict[str, Any]] = {}  # message id -> its usage (several blocks of one message repeat it)
         _INFLIGHT.usage = {"model": None, **dict.fromkeys(TOKEN_KEYS, 0)}
@@ -258,6 +272,7 @@ class ClaudeBackend:
             system_prompt=REVIEW_SYSTEM,
             allowed_tools=["Read", "Grep", "Glob"],
             disallowed_tools=["Write", "Edit", "MultiEdit", "Bash", "NotebookEdit"],
+            setting_sources=REVIEWER_SETTINGS,
             max_turns=20,
             max_budget_usd=budget_usd,
             output_format={"type": "json_schema", "schema": REVIEW_SCHEMA},
@@ -271,7 +286,13 @@ class ClaudeBackend:
         return bool(s.get("verdict")), str(s.get("reason", res["error"] or "")), cost
 
     def refine_check(
-        self, check: Criterion, failure: str, change: str, repo: Path, contract: GoalContract
+        self,
+        check: Criterion,
+        failure: str,
+        change: str,
+        repo: Path,
+        contract: GoalContract,
+        budget_usd: float | None = None,
     ) -> tuple[dict[str, Any], float]:
         from claude_agent_sdk import ClaudeAgentOptions
 
@@ -284,7 +305,9 @@ class ClaudeBackend:
             system_prompt=REFINE_SYSTEM,
             allowed_tools=["Read", "Grep", "Glob"],
             disallowed_tools=["Write", "Edit", "MultiEdit", "Bash", "NotebookEdit"],
+            setting_sources=REVIEWER_SETTINGS,
             max_turns=20,
+            max_budget_usd=budget_usd,
             output_format={"type": "json_schema", "schema": REFINE_SCHEMA},
             hooks=_read_guard(),
         )
@@ -481,10 +504,16 @@ class FakeBackend:
         return self.review_verdict, "fake reviewer", self.cost_per_call
 
     def refine_check(
-        self, check: Criterion, failure: str, change: str, repo: Path, contract: GoalContract
+        self,
+        check: Criterion,
+        failure: str,
+        change: str,
+        repo: Path,
+        contract: GoalContract,
+        budget_usd: float | None = None,
     ) -> tuple[dict[str, Any], float]:
         self.calls.append("refine")
-        self.refine_asked.append({"check": check.id, "failure": failure, "change": change})
+        self.refine_asked.append({"check": check.id, "failure": failure, "change": change, "budget_usd": budget_usd})
         answer = self.refine_answer or {"verdict": "unsure", "reason": "fake reviewer has no answer"}
         return dict(answer), self.cost_per_call
 

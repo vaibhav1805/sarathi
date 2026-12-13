@@ -183,3 +183,63 @@ def test_the_secret_guard_still_runs_for_the_read_only_agents(tmp_path, run_cli)
     denied = run_cli([("Read", {"file_path": str(tmp_path / ".env")}), (ANSWER, {"summary": "s"})])
     answer, _, _ = ClaudeBackend(model="m").stage_agent("research", "ask", ctx, 0.5)
     assert denied == ["Read"] and answer == {"summary": "s"}
+
+
+# --------------------------------------------------------------------------- plugin prompts and isolation (#42)
+
+
+def _recording(monkeypatch, answer):
+    seen: list[Any] = []
+
+    async def query(*, prompt: str, options: Any):
+        seen.append(options)
+        yield ResultMessage(
+            subtype="success",
+            duration_ms=1,
+            duration_api_ms=1,
+            is_error=False,
+            num_turns=1,
+            session_id="s",
+            total_cost_usd=0.01,
+            structured_output=answer,
+        )
+
+    monkeypatch.setattr(claude_agent_sdk, "query", query)
+    return seen
+
+
+def test_reviewers_take_their_prompt_from_the_plugin_and_load_no_repo_settings(tmp_path, monkeypatch):
+    from sarathi import prompts
+    from sarathi.contract import Criterion, GoalContract
+
+    contract = GoalContract.from_dict(
+        {"goal": "g", "criteria": [{"id": "t", "description": "tests", "kind": "command", "run": "true"}]}
+    )
+    check = Criterion(id="a", description="d", kind="review", question="q")
+    b = ClaudeBackend(model="m")
+
+    seen = _recording(monkeypatch, {"verdict": True, "reason": "ok"})
+    b.review("q", tmp_path, contract, budget_usd=0.4)
+    b.refine_check(check, "failed", "diff", tmp_path, contract, budget_usd=0.3)
+    council_mod.ClaudeCouncil(b).council_review(council_mod.LENSES["security"], "change", "brief", tmp_path, 0.2)
+    review, refine, seat = seen
+    assert review.system_prompt == prompts.agent("check-reviewer").body
+    assert refine.system_prompt == prompts.agent("check-refiner").body
+    assert seat.system_prompt == council_mod.SEAT_SYSTEM
+    for o, agent, cap in ((review, "check-reviewer", 0.4), (refine, "check-refiner", 0.3), (seat, "security-reviewer", 0.2)):
+        assert o.setting_sources == []  # the repo's .claude settings, hooks and CLAUDE.md don't reach a reviewer
+        assert o.max_budget_usd == cap
+        assert o.allowed_tools == prompts.agent(agent).tools  # Claude Code's subagent gets the same tools
+        assert o.env["SARATHI_HARNESS"] == "1"
+
+
+def test_every_harness_call_is_marked_for_the_mod(tmp_path, monkeypatch):
+    (tmp_path / "app.py").write_text("x = 1\n")
+    ctx = gather(tmp_path)
+    seen = _recording(monkeypatch, {"goal": "g", "criteria": []})
+    b = ClaudeBackend(model="m")
+    b.derive_contract("p", ctx)
+    b.stage_agent("design", "ask", ctx, 0.5)
+    b.plan_loop("ask")
+    assert [o.env.get("SARATHI_HARNESS") for o in seen] == ["1", "1", "1"]
+    assert seen[0].system_prompt.startswith("You are the commander of a coding agent.")

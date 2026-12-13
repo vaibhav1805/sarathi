@@ -1275,7 +1275,11 @@ class Commander:
             if old is None or old.kind in refine.NOT_REFINABLE:
                 continue
             n = self.store.add_node(run_id, "refine", f"Separate reviewer looks at check {old.id}", after=prev, attempt=attempt)
-            answer, cost = self.backend.refine_check(old, f.detail, change, repo, contract)
+            cap = self._review_cap(run_id)
+            if self._too_little(cap):  # a call that can't answer costs money and decides nothing
+                answer, cost = {"verdict": "unsure", "reason": f"{backends.NOT_PAID} ${cap:.2f} was left for it"}, 0.0
+            else:
+                answer, cost = self.backend.refine_check(old, f.detail, change, repo, contract, budget_usd=cap)
             self.store.add_cost(run_id, n, cost)
             d = refine.judge(old, answer, added, contract)
             if d.proposed is not None and not d.auto:

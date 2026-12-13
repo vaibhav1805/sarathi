@@ -446,7 +446,7 @@ class ClaudeCouncil:
     ) -> tuple[dict[str, Any], float]:
         from claude_agent_sdk import ClaudeAgentOptions
 
-        from .backends import _read_guard
+        from .backends import REVIEWER_SETTINGS, _read_guard
 
         opts = ClaudeAgentOptions(
             cwd=str(repo),
@@ -455,7 +455,7 @@ class ClaudeCouncil:
             system_prompt=SEAT_SYSTEM,
             allowed_tools=["Read", "Grep", "Glob"],
             disallowed_tools=["Write", "Edit", "MultiEdit", "Bash", "NotebookEdit", "WebFetch", "WebSearch"],
-            setting_sources=["project"],
+            setting_sources=REVIEWER_SETTINGS,
             max_turns=self.max_turns,
             max_budget_usd=budget_usd,
             output_format={"type": "json_schema", "schema": COUNCIL_SCHEMA},
