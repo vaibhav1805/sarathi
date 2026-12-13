@@ -3,6 +3,7 @@
 import io
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -209,7 +210,63 @@ def test_audit_for_assisted_mode_shows_the_contract_and_your_decision(repo):
     here.propose(repo, CONTRACT)
     here.approve(repo)
     got = livestatus.audit(livestatus.for_repo(repo), repo)
-    assert [r["text"] for r in got["rows"]] == ["contract proposed", "contract approved by you"]
+    assert [r["text"] for r in got["rows"]] == ["contract proposed: 2 check(s), 2 blocking", "contract approved by you"]
+
+
+def test_assisted_mode_is_on_record_from_the_first_step(repo, capsys):
+    assert cli.main(["here", "begin", "--repo", str(repo), "--prompt", "make add add"]) == 0
+    st = livestatus.for_repo(repo)
+    assert livestatus.line(st) == "sarathi:here · shaping"  # shown before any contract exists
+    assert cli.main(["here", "note", "--repo", str(repo), "design", "keep   add's\nsignature"]) == 0
+    here.propose(repo, CONTRACT, prompt="make add add")  # the same task: the log carries over
+    here.approve(repo)
+    here.gate({"cwd": str(repo)})  # add still subtracts, so the check fails
+    rows = livestatus.audit(livestatus.for_repo(repo), repo)["rows"]
+    texts = [r["text"] for r in rows]
+    assert texts[:4] == [
+        "task began: make add add",
+        "design: keep add's signature",
+        "contract proposed: 2 check(s), 2 blocking",
+        "contract approved by you",
+    ]
+    assert "Stop hook ran the checks (try 1): 1/2 pass" in texts and "FAIL tests" in texts
+    assert rows[1]["kind"] == "note" and rows[3]["kind"] == "gate"  # the session's words are marked as its own
+    assert [r["ts"] for r in rows] == sorted(r["ts"] for r in rows)
+
+    with pytest.raises(here.HereError):
+        here.begin(repo)  # an approved contract stays open until the person ends it
+    here.stop(repo)
+    assert here.begin(repo, "next task")["log"][0]["text"] == "task began: next task"  # a new task starts a new log
+
+
+def test_the_contract_format_comes_from_a_command_not_from_sarathis_source(repo, capsys):
+    assert cli.main(["here", "schema"]) == 0
+    out = capsys.readouterr().out
+    assert '"criteria"' in out and '"protected_paths"' in out and "sarathi here propose" in out
+    here.propose(repo, here.EXAMPLE)  # the example it prints is itself a contract Sarathi accepts
+    for cmd in ("sarathi here begin --prompt x", "sarathi here note design 'y'", "sarathi here schema"):
+        assert guard.check({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(repo)}) is None
+    blocked = {"tool_name": "Bash", "tool_input": {"command": "sarathi here approve"}, "cwd": str(repo)}
+    assert guard.check(blocked) is not None
+    skill = (Path(__file__).parent.parent / "plugin" / "skills" / "here" / "SKILL.md").read_text()
+    assert "sarathi here schema" in skill and "sarathi here begin" in skill and "sarathi here note" in skill
+
+
+def test_a_waiting_run_shows_what_it_did_to_get_its_contract(repo, tmp_path):
+    from sarathi import jobs
+
+    db = tmp_path / "state.db"
+    store = Store(db)
+    rid = store.create_run("add subtract", str(repo), 10.0)
+    n = store.add_node(rid, "contract", "Derive the goal contract")
+    store.add_cost(rid, n, 1.36)
+    store.close()
+    job = jobs.new("add subtract", str(repo), budget_usd=10.0, db=str(db))
+    job.run_id = rid
+    jobs.offer_contract(job, "{}", "# contract")
+    texts = [r["text"] for r in livestatus.audit(livestatus.for_repo(repo), repo)["rows"]]
+    assert "contract started: Derive the goal contract" in texts and "model call $1.3600" in texts
+    assert texts[-1] == "waiting for your approval"
 
 
 def test_a_run_waiting_for_approval_shows_what_it_already_spent(repo, tmp_path):

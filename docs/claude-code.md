@@ -186,8 +186,12 @@ With the plugin, `/sarathi:here <task>` keeps the work in your own Claude Code
 session instead of a background run. It is labelled **assisted** because Claude Code,
 not Sarathi, drives the steps; Sarathi only holds the contract and the gate.
 
+0. Claude Code puts the task on record (`sarathi here begin`) and notes each step it
+   takes (`sarathi here note <step> "<what was decided>"`), so the status line and the
+   audit panel show the task from its first moment, not only once a contract exists.
 1. Claude Code uses the plugin's `research`, `design` and `goal-contract` skills,
    then proposes the contract: `sarathi here propose <file> --prompt "<task>"`.
+   The format comes from `sarathi here schema`; the skills never read Sarathi's source.
 2. You read it and approve it yourself, in the prompt: `! sarathi here approve`
    (or `! sarathi here reject`). Claude Code may not approve for you: the
    approval guard refuses those commands from it.

@@ -73,6 +73,87 @@ def save(repo: Path, state: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
+OPEN = ("proposed", "approved")  # a contract the person has yet to decide on, or one the gate is holding
+LOG_LIMIT = 300
+NOTE_LIMIT = 300
+
+
+def _log(state: dict[str, Any], kind: str, text: str) -> None:
+    """Add one row to the task's activity log, which the audit panel shows. Rows are never edited."""
+    rows = state.setdefault("log", [])
+    rows.append({"ts": time.time(), "kind": kind, "text": " ".join(str(text).split())[:NOTE_LIMIT]})
+    del rows[:-LOG_LIMIT]
+
+
+def begin(repo: Path, prompt: str = "") -> dict[str, Any]:
+    """Start a task in assisted mode, so its activity is on record before any contract exists."""
+    repo = repo_root(repo)
+    old = load(repo)
+    if old is not None and old.get("status") == "approved":
+        raise HereError("an approved contract is still open in this repo; the person can end it with `sarathi here stop`")
+    state: dict[str, Any] = {"repo": str(repo), "mode": LABEL, "status": "started", "prompt": prompt, "started_at": time.time()}
+    _log(state, "task", "task began: " + (prompt or "(no request text)"))
+    save(repo, state)
+    return state
+
+
+def note(repo: Path, step: str, text: str) -> dict[str, Any]:
+    """Record one step the session took (research, design, contract, work, review). It decides nothing."""
+    repo = repo_root(repo)
+    state = load(repo)
+    if state is None or state.get("status") in ("stopped", "rejected"):
+        state = {"repo": str(repo), "mode": LABEL, "status": "started", "prompt": "", "started_at": time.time()}
+    _log(state, "note", f"{step}: {text}")  # kind=note marks it as the session's own words, not Sarathi's
+    save(repo, state)
+    return state
+
+
+def schema_text() -> str:
+    """The contract's JSON format and an example, so a session never needs Sarathi's source to write one."""
+    from .contract import CONTRACT_SCHEMA
+
+    return (
+        "A goal contract is one JSON object. Its JSON schema:\n\n"
+        + json.dumps(CONTRACT_SCHEMA, indent=2)
+        + "\n\nAn example:\n\n"
+        + json.dumps(EXAMPLE, indent=2)
+        + '\n\nSave it to a file outside the repo and run: sarathi here propose <file> --prompt "<the request>"\n'
+    )
+
+
+EXAMPLE: dict[str, Any] = {
+    "goal": "slugify strips accents",
+    "services": [],
+    "criteria": [
+        {
+            "id": "accents",
+            "description": "slugify('Crème Brûlée') returns 'creme-brulee' (fails today)",
+            "kind": "command",
+            "blocking": True,
+            "run": "python -c \"from textkit import slugify; assert slugify('Crème Brûlée') == 'creme-brulee'\"",
+        },
+        {
+            "id": "suite",
+            "description": "the test suite passes",
+            "kind": "command",
+            "blocking": True,
+            "run": "python -m pytest -q",
+        },
+        {
+            "id": "readable",
+            "description": "the change reads like the code around it",
+            "kind": "review",
+            "blocking": False,
+            "question": "Does the change follow the style of the functions next to it?",
+        },
+    ],
+    "waivers": [],
+    "assumptions": ["only slugify changes"],
+    "out_of_scope": ["other text helpers"],
+    "protected_paths": ["tests/test_slugify.py::test_spaces"],
+}
+
+
 def contract_of(state: dict[str, Any]) -> GoalContract:
     return GoalContract.from_dict(state["contract"])
 
@@ -90,6 +171,7 @@ def propose(repo: Path, raw: dict[str, Any], prompt: str = "") -> dict[str, Any]
     if bad:
         raise HereError("these checks can never pass: " + "; ".join(bad))
     warnings = ContractSteps._add_auto_checks(contract, repo, have_graph=False)
+    before = load(repo) or {}
     state = {
         "repo": str(repo),
         "mode": LABEL,
@@ -101,6 +183,12 @@ def propose(repo: Path, raw: dict[str, Any], prompt: str = "") -> dict[str, Any]
         "proposed_at": time.time(),
         "checks": {"passed": 0, "total": _blocking_total(contract)},
     }
+    if before.get("status") in ("started", "proposed"):  # the same task: keep what it logged so far
+        state["log"] = list(before.get("log") or [])
+        state["started_at"] = before.get("started_at")
+    _log(state, "contract", f"contract proposed: {len(contract.criteria)} check(s), {state['checks']['total']} blocking")
+    for w in warnings:
+        _log(state, "warning", w)
     save(repo, state)
     return state
 
@@ -112,6 +200,7 @@ def approve(repo: Path, yes: bool = True) -> dict[str, Any]:
         raise HereError("no contract is waiting for approval in this repo")
     state["status"] = "approved" if yes else "rejected"
     state["decided_at"] = time.time()
+    _log(state, "gate", f"contract {state['status']} by you")
     save(repo, state)
     return state
 
@@ -122,6 +211,7 @@ def stop(repo: Path) -> dict[str, Any] | None:
     if state is None:
         return None
     state["status"] = "stopped"
+    _log(state, "gate", "assisted mode ended by you")
     save(repo, state)
     return state
 
@@ -150,6 +240,10 @@ def gate(event: dict[str, Any]) -> dict[str, Any]:
     state["attempts"] = int(state.get("attempts", 0)) + 1
     state["checks"] = {"passed": ok, "total": total}
     state["last_check_at"] = time.time()
+    _log(state, "check", f"Stop hook ran the checks (try {state['attempts']}): {ok}/{total} pass")
+    for line in summary.splitlines():
+        if line.startswith(("[PASS]", "[FAIL]")):
+            _log(state, "check", line.split(":", 1)[0].replace("[", "").replace("]", ""))
     if passed:
         state["status"] = "passed"
         state["blocks"] = 0
@@ -158,6 +252,7 @@ def gate(event: dict[str, Any]) -> dict[str, Any]:
     state["blocks"] = int(state.get("blocks", 0)) + 1
     if state["blocks"] > MAX_BLOCKS:
         state["status"] = "stuck"
+        _log(state, "gate", f"stuck: {ok}/{total} checks pass after {MAX_BLOCKS} tries; the session may stop")
         save(repo, state)
         return {
             "systemMessage": f"Sarathi ({LABEL}): {ok}/{total} checks pass after {MAX_BLOCKS} tries; "

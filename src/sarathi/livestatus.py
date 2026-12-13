@@ -18,6 +18,7 @@ from .store import Store
 ACTIVE_RUN = {"running"}
 ALERT_KINDS = ("warning", "stop", "council", "security", "budget")
 STALE_AFTER = 6 * 3600  # a finished run older than this is not shown
+HERE_STAGE = {"started": "shaping", "proposed": "approval", "approved": "work", "stuck": "stuck", "passed": "done"}
 
 
 def _checks(detail: dict[str, Any] | None) -> tuple[int, int] | None:
@@ -93,26 +94,26 @@ def _waiting_job(repo: Path) -> dict[str, Any] | None:
         if j.status == jobs.WAITING and Path(j.repo).resolve() == repo:
             return {"source": "job", "id": j.id, "status": j.status, "stage": "approval", "attempt": 0,
                     "spent_usd": round(_spent_so_far(j), 4), "budget_usd": j.budget_usd or None, "checks": None,
-                    "alerts": [], "updated_at": time.time()}  # fmt: skip
+                    "alerts": [], "updated_at": time.time(), "run_id": j.run_id, "db": j.db}  # fmt: skip
     return None
 
 
 def for_repo(path: str | Path, db: str | None = None) -> dict[str, Any] | None:
     repo = here.repo_root(path)
     state = here.load(repo)
-    if state is not None and state.get("status") in ("proposed", "approved", "stuck", "passed"):
+    if state is not None and state.get("status") in ("started", "proposed", "approved", "stuck", "passed"):
         return {
             "source": "here",
             "id": here.state_path(repo).stem,
             "status": state["status"],
-            "stage": {"proposed": "approval", "approved": "work", "stuck": "stuck", "passed": "done"}[state["status"]],
+            "stage": HERE_STAGE[state["status"]],
             "attempt": state.get("attempts", 0),
             "spent_usd": None,
             "budget_usd": None,
             "checks": state.get("checks"),
             "alerts": [],
             "mode": here.LABEL,
-            "updated_at": state.get("last_check_at") or state.get("proposed_at"),
+            "updated_at": state.get("last_check_at") or state.get("proposed_at") or state.get("started_at"),
         }
     job = _waiting_job(repo)
     if job:
@@ -223,7 +224,10 @@ def _run_audit(store: Store, run_id: str) -> list[dict[str, Any]]:
 
 def _here_audit(repo: Path) -> list[dict[str, Any]]:
     state = here.load(repo) or {}
-    rows: list[dict[str, Any]] = []
+    stage = HERE_STAGE.get(str(state.get("status")), "")
+    if state.get("log"):  # written as each step happens, from the task's first moment
+        return [{"ts": r.get("ts"), "kind": r.get("kind", ""), "stage": stage, "text": r.get("text", "")} for r in state["log"]]
+    rows: list[dict[str, Any]] = []  # a contract kept by a version that had no log
     if state.get("proposed_at"):
         rows.append({"ts": state["proposed_at"], "kind": "contract", "stage": "approval", "text": "contract proposed"})
     if state.get("decided_at"):
@@ -249,18 +253,23 @@ def audit(status: dict[str, Any] | None, path: str | Path, db: str | None = None
     if status["source"] == "here":
         out["rows"] = _here_audit(here.repo_root(path))
         return out
-    if status["source"] != "run":
-        out["rows"] = [{"ts": status.get("updated_at"), "kind": "gate", "stage": "approval", "text": "waiting for your approval"}]
-        return out
+    run_id = status["id"]
+    waiting = None
+    if status["source"] != "run":  # a job waiting for approval: its run already derived the contract
+        waiting = {"ts": status.get("updated_at"), "kind": "gate", "stage": "approval", "text": "waiting for your approval"}
+        run_id, db = status.get("run_id") or "", status.get("db") or db
     if db is None:
         from .config import default_db
 
         db = default_db()
-    store = Store(db)
-    try:
-        out["rows"] = _run_audit(store, status["id"])
-    finally:
-        store.close()
+    if run_id and Path(db).exists():
+        store = Store(db)
+        try:
+            out["rows"] = _run_audit(store, run_id)
+        finally:
+            store.close()
+    if waiting:
+        out["rows"].append(waiting)
     spent, budget = status.get("spent_usd"), status.get("budget_usd")
     if spent is not None and budget:
         out["left_usd"] = round(float(budget) - float(spent), 4)

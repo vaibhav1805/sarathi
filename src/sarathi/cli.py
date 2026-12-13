@@ -479,6 +479,14 @@ def cmd_here(args: argparse.Namespace) -> int:
             # The plugin's PreToolUse hook refuses this command from the agent; the person's own `!` command runs it.
             state = here.approve(repo, yes=args.here_cmd == "approve")
             print(f"contract {state['status']}")
+        elif args.here_cmd == "begin":
+            here.begin(repo, prompt=args.prompt or "")
+            print(f'Sarathi ({here.LABEL}): task on record. Log each step with `sarathi here note <step> "<what was decided>"`.')
+        elif args.here_cmd == "note":
+            here.note(repo, args.step, args.text)
+            print("noted")
+        elif args.here_cmd == "schema":
+            print(here.schema_text())
         elif args.here_cmd == "stop":
             print("stopped" if here.stop(repo) else "no contract here")
         elif args.here_cmd == "gate":
@@ -756,13 +764,19 @@ def main(argv: list[str] | None = None) -> int:
     hp = hs.add_parser("propose", help="check a contract the session wrote and keep it for your approval")
     hp.add_argument("contract", help="path to the contract JSON")
     hp.add_argument("--prompt", help="the request, in the person's words")
+    hb = hs.add_parser("begin", help="put a task on record before its contract exists (the audit panel shows it)")
+    hb.add_argument("--prompt", help="the request, in the person's words")
+    hn = hs.add_parser("note", help="record one step the session took: research, design, contract, work, review")
+    hn.add_argument("step")
+    hn.add_argument("text")
+    hs.add_parser("schema", help="print the goal contract's JSON format and an example")
     hs.add_parser("approve", help="approve the proposed contract (you, not the agent)")
     hs.add_parser("reject", help="reject the proposed contract")
     hs.add_parser("stop", help="end assisted mode for this repo")
     hs.add_parser("gate", help="Claude Code Stop hook: block the turn's end until the contract's checks pass")
     hst = hs.add_parser("status", help="show the contract and where it stands")
     hst.add_argument("--json", action="store_true")
-    for x in (h, hp, hst):
+    for x in (h, hp, hst, hb, hn):
         x.add_argument("--repo", default=None)
     h.set_defaults(func=cmd_here)
 

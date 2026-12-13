@@ -233,6 +233,9 @@ All take `--repo` (default: the current folder).
 
 | Command | Does |
 | --- | --- |
+| `here begin [--prompt TEXT]` | Puts the task on record before its contract exists, so the status line and the audit panel show it from the start |
+| `here note <step> <text>` | Records one step Claude Code took (research, design, contract, work, review). It decides nothing, and the panel marks it as a note |
+| `here schema` | Prints the contract's JSON format and an example, so a session never reads Sarathi's source to write one |
 | `here propose <contract.json> [--prompt TEXT]` | Checks the contract, adds the automatic checks and keeps it for your approval |
 | `here approve` / `here reject` | Yours to run (`! sarathi here approve` in Claude Code); refused when Claude Code tries |
 | `here gate` | The plugin's Stop hook: runs the checks and sends Claude Code back while they fail |
