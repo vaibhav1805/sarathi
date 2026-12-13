@@ -77,6 +77,31 @@ jobs:
           path: ${{ runner.temp }}/scorecards
           if-no-files-found: warn
 
+  bench:
+    # `sarathi bench`: the answer keys of the shipped tasks are checked, then every arm runs with the
+    # scripted model and is graded by the keys in Docker. No model is called.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        # dev: the scripted contracts' checks run pytest in the arm's workspace
+        run: pip install -e ".[dev,bench]"
+      - name: Answer keys fail at the pinned commit and pass on the reference patch (no model)
+        run: sarathi bench validate --sandbox docker
+      - name: Three arms on the first five tasks (mocked model)
+        run: sarathi bench --dry-run --arms a,b,c --sandbox docker --out "$RUNNER_TEMP/bench"
+      - name: Upload bench.json and each run's record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-dry-run
+          path: ${{ runner.temp }}/bench
+          if-no-files-found: warn
+
   setup:
     # `sarathi init` as a new user runs it: download crossdep from its releases (checksum
     # checked), scan a folder of two repos, write config and .mcp.json; then talk MCP to it.
