@@ -41,7 +41,7 @@ approval only if it grew. See [the loop](../loop.md).
 | `--research` | `auto` | Research stage (requirements for a business request): `auto` lets the planner decide, `off` never, `always` every run |
 | `--design` | `auto` | Design stage (how this repo should make the change): `auto`, `off`, `always`. With `off`, a failed attempt doesn't add design either |
 | `--security` | `auto` | Security review of the finished change, part of the floor for every code change. `off` only by your choice, with a warning. `always` is accepted and today behaves like `auto`, since every code change already gets the review |
-| `--research-web` | off | Let the research stage search and fetch the web, and look for existing tools when the request builds a new one |
+| `--research-web` | off | Let the research stage search and fetch the web, and look for existing tools (prior art) whenever it runs on a change, recording what it found or why it found none |
 | `--research-budget` | 6% of `--budget` | A hard cost cap for the research stage, in USD. Without the flag the cap is the share ($0.30 of $5), and the stage may borrow up to one more share from unspent budget that is not reserved |
 | `--design-budget` | 6% of `--budget` | The same for the design stage |
 | `--security-budget` | 5% of `--budget` | A hard cost cap per security review round, in USD ($0.25 of $5 without the flag). Without the flag a round may borrow up to one more share from unspent budget under `--budget`; the buffer is never borrowed. One round's cap is kept back as the reserve |

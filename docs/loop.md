@@ -41,7 +41,7 @@ the details.
 | Stage | What it does | Picked when (rules planner) |
 | --- | --- | --- |
 | `explore` | The discovery agent: read-only lookups in MCP servers you set up, local tools, other workspace repos | A ticket, a business request, or a request that names no file, route or service |
-| `research` | Turns a business request into requirements and the points it leaves open; for a request to build a new tool, also looks for existing tools first (prior art) | A business request, or a request to build a new tool when `--research-web` is on |
+| `research` | Turns a business request into requirements and the points it leaves open; with `--research-web`, also looks for existing tools first (prior art) | A business request, or a request to build a new tool when `--research-web` is on |
 | `design` | How this repo should make the change: where the code goes, which conventions, rejected alternatives, risks | A business request, a new feature, a ticket that leaves two or more points open |
 | `contract` (floor) | The checkable definition of done | Always, for a code change |
 | `plan_council` | Reviewers check the contract before you approve it | Anything but a trivial change (a typo, a comment, a version bump) |
@@ -190,13 +190,18 @@ security review run as usual.
 
 ## Prior art
 
-A request to build a new tool ("build a CLI that ...", "create a library for
-...") may already be solved. With `--research-web` on, the research stage looks
-for existing tools first, and lists up to five: what each does, and whether to
-use it, borrow from it, or why it does not fit. The list goes to the design
-stage, the contract and the worker. It runs only with `--research-web`, which is
-off by default; without it the planner says that a prior-art look needs web
-search.
+A request to build something may already be solved. With `--research-web` on,
+every research stage on a change looks for existing tools first, however the
+request is worded, and lists up to five: what each does, and whether to use it,
+borrow from it, or why it does not fit. When it finds none, it says what it
+searched for and why nothing fit; an answer with neither is flagged as a
+warning. The list or the note goes to the design stage, the contract and the
+worker. The look runs only with `--research-web`, which is off by default.
+
+The planner picks the research stage on its own for a request worded as a new
+tool ("build a CLI that ...", "create a library for ..."); for any other
+request, `--research always` runs it. Without `--research-web` the planner says
+that a prior-art look needs web search.
 
 For the cheapest look at a contract with `sarathi contract`, which has no
 run-wide budget cap: `--loop rules --no-explore --research off --design off
@@ -209,7 +214,7 @@ run-wide budget cap: `--loop rules --no-explore --research off --design off
 | `--loop` | `auto` | `auto`, `rules` or `full` |
 | `--research`, `--design` | `auto` | `auto` lets the planner decide, `off` never, `always` every run |
 | `--security` | `auto` | Part of the floor; `always` behaves like `auto`; `off` only by your choice, with a warning |
-| `--research-web` | off | Let research search and fetch the web, and look for existing tools when the request builds a new one |
+| `--research-web` | off | Let research search and fetch the web, and look for existing tools (prior art) whenever it runs on a change |
 | `--research-budget`, `--design-budget` | 6% of `--budget` each | A hard cost cap for that stage, in USD. Without it the stage may borrow up to one more share |
 | `--security-budget` | 5% of `--budget` | A hard cost cap per security review round. One round's cap is the reserve |
 | `--security-rounds` | `2` | Times high or critical findings may send the work back before the run stops as `stuck` |
