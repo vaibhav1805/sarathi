@@ -157,7 +157,10 @@ EXAMPLE: dict[str, Any] = {
 RESEARCH_MIN = 80  # characters: a research note has to say what was found, not just that it was done
 EDIT_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 AGENT_TOOLS = ("Task", "Agent")
-REVIEWERS = ("council-scope", "council-tests", "council-impact", "security-reviewer", "check-reviewer")
+REVIEWERS = ("council-scope", "council-tests", "council-impact", "security-reviewer", "check-reviewer", "product-reviewer")
+EXPERT = "research-expert"
+MIN_EXPERTS = 2  # the research council: at least this many experts, one angle each
+PRODUCT = "product-reviewer"
 ACTIVE = ("started", "proposed", "approved", "passed", "stuck")  # a task whose activity is still worth recording
 
 
@@ -168,6 +171,43 @@ def researched(state: dict[str, Any] | None) -> bool:
         if row.get("kind") == "note" and text.startswith("research:") and len(text) - len("research:") >= RESEARCH_MIN:
             return True
     return False
+
+
+def research_gap(state: dict[str, Any] | None) -> str:
+    """What the task's research still lacks before a contract may be proposed ('' when nothing)."""
+    rows = (state or {}).get("log") or []
+    lacks = []
+    if not any(r.get("kind") == "note" and str(r.get("text", "")).startswith("angles:") for r in rows):
+        lacks.append('the angles you chose to research from (`sarathi here note angles "<angle: why>; ..."`)')
+    experts = sum(1 for r in rows if r.get("kind") == "research")
+    if experts < MIN_EXPERTS:
+        lacks.append(
+            f"a council of at least {MIN_EXPERTS} `{EXPERT}` subagents, one per angle ({experts} on record; Sarathi "
+            "records each one itself when it finishes)"
+        )
+    if not researched(state):
+        lacks.append(
+            f'the merged findings (`sarathi here note research "<findings>"`, at least {RESEARCH_MIN} characters: who '
+            "it is for, what exists already, what a finished version must do)"
+        )
+    return "; ".join(lacks)
+
+
+def product_gap(state: dict[str, Any]) -> str:
+    """Why the finished work still needs the product reviewer ('' when its last verdict approves the current files)."""
+    rows = state.get("log") or []
+    last_file = max((i for i, r in enumerate(rows) if r.get("kind") == "file"), default=-1)
+    verdicts = [(i, str(r.get("text", ""))) for i, r in enumerate(rows) if r.get("kind") == "review"]
+    verdicts = [(i, t) for i, t in verdicts if t.startswith(PRODUCT + ":")]
+    if not verdicts or verdicts[-1][0] < last_file:
+        return (
+            f"the checks pass, but the product has not been reviewed against the research requirements since the last "
+            f"change. Run the `{PRODUCT}` subagent: give it the request, the research findings and requirements, and "
+            "ask whether the finished product meets each one. Fix what it finds missing, then finish again."
+        )
+    if "VERDICT: approve" not in verdicts[-1][1]:
+        return f"the `{PRODUCT}` did not approve: {verdicts[-1][1][:300]}. Fix what it found missing, run it again, then finish."
+    return ""
 
 
 def _words(value: Any) -> str:
@@ -203,10 +243,13 @@ def record(event: dict[str, Any]) -> None:
         _log(state, "file", f"file changed: {rel} ({tool})")
     else:
         who = str(inp.get("subagent_type") or "").split(":")[-1]
-        if who not in REVIEWERS:
-            return
         said = " ".join(_words(event.get("tool_response")).split())
-        _log(state, "review", f"{who}: {said[:220] or 'finished, with no text'}")
+        if who == EXPERT:
+            _log(state, "research", f"expert: {said[:260] or 'finished, with no text'}")
+        elif who in REVIEWERS:
+            _log(state, "review", f"{who}: {said[:260] or 'finished, with no text'}")
+        else:
+            return
     save(repo, state)
 
 
@@ -220,12 +263,11 @@ def propose(repo: Path, raw: dict[str, Any], prompt: str = "") -> dict[str, Any]
 
     repo = repo_root(repo)
     before = load(repo) or {}
-    if before.get("status") not in ("started", "proposed") or not researched(before):
+    gap = "no task is on record" if before.get("status") not in ("started", "proposed") else research_gap(before)
+    if gap:
         raise HereError(
-            "research comes first: no research is on record for this task. Run `sarathi here begin --prompt "
-            '"<the request>"`, do the research the `research` skill describes, then record what you found with '
-            f'`sarathi here note research "<findings>"` (at least {RESEARCH_MIN} characters: who it is for, what '
-            "exists already, what a finished version must do). Then propose again."
+            "research comes first. Still missing for this task: " + gap + ". Start with `sarathi here begin --prompt "
+            '"<the request>"`, follow the research step of the `here` skill, then propose again.'
         )
     try:
         contract = GoalContract.from_dict(raw, prompt=prompt)
@@ -306,20 +348,27 @@ def gate(event: dict[str, Any]) -> dict[str, Any]:
     for line in summary.splitlines():
         if line.startswith(("[PASS]", "[FAIL]")):
             _log(state, "check", line.split(":", 1)[0].replace("[", "").replace("]", ""))
-    if passed:
+    unreviewed = product_gap(state) if passed else ""
+    if passed and not unreviewed:
         state["status"] = "passed"
         state["blocks"] = 0
+        _log(state, "gate", f"done: all {total} blocking checks pass and the product reviewer approves")
         save(repo, state)
-        return {"systemMessage": f"Sarathi ({LABEL}): all {total} blocking checks pass."}
+        return {"systemMessage": f"Sarathi ({LABEL}): all {total} blocking checks pass and the product review approves."}
     state["blocks"] = int(state.get("blocks", 0)) + 1
     if state["blocks"] > MAX_BLOCKS:
         state["status"] = "stuck"
-        _log(state, "gate", f"stuck: {ok}/{total} checks pass after {MAX_BLOCKS} tries; the session may stop")
+        what = "the product review is still open" if passed else f"{ok}/{total} checks pass"
+        _log(state, "gate", f"stuck: {what} after {MAX_BLOCKS} tries; the session may stop")
         save(repo, state)
         return {
-            "systemMessage": f"Sarathi ({LABEL}): {ok}/{total} checks pass after {MAX_BLOCKS} tries; "
-            "letting the session stop. Run `sarathi here status` to see what fails."
+            "systemMessage": f"Sarathi ({LABEL}): {what} after {MAX_BLOCKS} tries; "
+            "letting the session stop. Run `sarathi here status` to see where it stands."
         }
+    if passed:
+        _log(state, "gate", "checks pass; sent back for the product review")
+        save(repo, state)
+        return {"decision": "block", "reason": f"Sarathi ({LABEL}): {unreviewed}"}
     save(repo, state)
     reason = (
         f"Sarathi ({LABEL}): the goal contract is not met yet ({ok}/{total} blocking checks pass). "

@@ -19,14 +19,19 @@ source code, or any file outside this repo, to learn how Sarathi works or what a
    (steps: `research`, `design`, `contract`, `work`, `review`) saying what was found or decided. The
    person's audit panel shows these rows, so keep them true and short. Sarathi logs the contract, the
    person's decision and every run of the checks by itself.
-1. **Research first, always.** Use the `research` skill on every task, however small it looks: say what
-   the request means, who it is for and what a finished version must do. For a new product, site or
-   feature that includes the product and UX research the skill describes (who uses it, comparable
-   products, what a professional version needs). Then record the findings with
-   `sarathi here note research "<findings>"`. Sarathi refuses a contract until a research note of at
-   least 80 characters is on record for the task.
+1. **Research first, always, with a council.** Do this on every task, however small it looks:
+   a. Reflect on which angles this task is worth researching from: its users, comparable products, UX,
+      the technology, risks, or whatever fits. Pick two to four and record them:
+      `sarathi here note angles "<angle: why it matters>; <angle: why>; ..."`.
+   b. Run one `research-expert` subagent per angle, in parallel, each with the request, its angle and
+      the question it should answer. Sarathi records each expert's answer itself.
+   c. Merge what they found, as the `research` skill describes: what the request means, who it is for,
+      and the requirements a finished, professional version must meet. Record it:
+      `sarathi here note research "<findings and requirements>"`. Keep the full requirements list in
+      this conversation; the product review at the end judges the result against it.
+   Sarathi refuses a contract until the angles, at least two experts and the research note are on record.
    Then use the `design` skill for a new feature or an unclear change (skip design for small, plain
-   fixes) and note it too. Keep both short; they feed the contract.
+   fixes) and note it too.
 2. **Write the goal contract** with the `goal-contract` skill. `sarathi here schema` prints the JSON
    format and an example; use that, not Sarathi's source. Save the JSON to a temporary file outside
    the repo, then run `sarathi here propose <file> --prompt "<the person's request>"`. If Sarathi
@@ -38,7 +43,11 @@ source code, or any file outside this repo, to learn how Sarathi works or what a
 4. **Do the work** the way the `work-to-contract` skill says. When you try to finish, Sarathi's Stop
    hook runs the contract's checks; if any fail it tells you which, and you keep going. Don't edit the
    checks or protected files to make them pass.
-5. **Review before you report.** Once every check passes, run the reviewers as subagents on the change:
+5. **Review before you report.** Once every check passes, run the `product-reviewer` subagent: give it
+   the request and the research requirements, and ask whether the finished product meets each one. Its
+   answer must start with `VERDICT: approve` or `VERDICT: object`. Sarathi's Stop hook keeps you working
+   until a product review of the latest files approves; fix what it finds missing and run it again.
+   Also run the other reviewers as subagents on the change:
    `council-scope`, `council-tests` and, when the change touches other services, `council-impact`; and
    always `security-reviewer`. Note each verdict (`sarathi here note review "<seat>: <verdict>"`). Fix any
    blocker they raise, then finish again so the checks re-run.

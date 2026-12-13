@@ -189,14 +189,15 @@ not Sarathi, drives the steps; Sarathi only holds the contract and the gate.
 0. Claude Code puts the task on record (`sarathi here begin`) and notes each step it
    takes (`sarathi here note <step> "<what was decided>"`), so the status line and the
    audit panel show the task from its first moment, not only once a contract exists.
-1. Research comes first, on every task: Sarathi refuses a contract until a research note
-   is on record (`sarathi here note research "<findings>"`, 80 characters or more). For a
-   new product or feature the `research` skill asks for product and UX research too: who
-   it is for, comparable products, what a professional version needs. Sarathi can check
-   that the note exists and is not a one-liner; it cannot check that the research is good,
-   so read the note in the audit panel. Claude Code then uses the `design` and
-   `goal-contract` skills and proposes the contract: `sarathi here propose <file> --prompt "<task>"`.
-   The format comes from `sarathi here schema`; the skills never read Sarathi's source.
+1. Research comes first, on every task, and it is a council. Claude Code picks the
+   angles worth researching from (users, comparable products, UX, technology, risks),
+   runs one `research-expert` subagent per angle and merges what they find into
+   requirements. Sarathi refuses a contract until the angles, at least two experts and a
+   research note of 80 characters or more are on record. It can check that these exist;
+   it cannot check that the research is good, so read it in the audit panel. Claude Code
+   then uses the `design` and `goal-contract` skills and proposes the contract:
+   `sarathi here propose <file> --prompt "<task>"`. The format comes from
+   `sarathi here schema`; the skills never read Sarathi's source.
 2. You read it and approve it yourself, in the prompt: `! sarathi here approve`
    (or `! sarathi here reject`). Claude Code may not approve for you: the
    approval guard refuses those commands from it.
@@ -204,7 +205,11 @@ not Sarathi, drives the steps; Sarathi only holds the contract and the gate.
    Stop hook runs the contract's checks (`sarathi here gate`) and sends it back
    with the failures. After 5 failed stops the contract is marked stuck and the
    session may stop.
-4. It asks the council and security reviewers as subagents
+4. Once the checks pass, the Stop hook still holds the session until a
+   `product-reviewer` subagent has judged the latest files against the research
+   requirements and answered `VERDICT: approve`. An objection, or a change after the
+   review, sends Claude Code back.
+5. It also asks the council and security reviewers as subagents
    (`council-scope`, `council-tests`, `council-impact`, `security-reviewer`), then reports.
 
 `sarathi here status` shows the contract and where it stands; `sarathi here stop`

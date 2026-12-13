@@ -46,7 +46,20 @@ FOUND = "add is used by the billing job; it must keep its two-argument signature
 def _researched(repo):
     """A task with research on record, which Sarathi asks for before it takes a contract."""
     here.begin(repo, "make add add")
+    here.note(repo, "angles", "users: who calls add; risks: what breaks if it changes")
+    for angle in ("users", "risks"):  # Sarathi's hook records each expert of the research council
+        here.record(_agent(repo, "research-expert", f"ANGLE: {angle}. FINDINGS: add is called by billing."))
     here.note(repo, "research", FOUND)
+
+
+def _agent(repo, who, said):
+    """The PostToolUse event Claude Code sends when a subagent finishes."""
+    return {
+        "tool_name": "Task",
+        "tool_input": {"subagent_type": f"sarathi:{who}"},
+        "tool_response": {"content": [{"type": "text", "text": said}]},
+        "cwd": str(repo),
+    }
 
 
 def _stop(r):
@@ -66,6 +79,16 @@ def test_the_gate_holds_the_session_until_the_checks_pass(repo):
     assert out["decision"] == "block" and "1/2 blocking checks pass" in out["reason"] and "[FAIL] tests" in out["reason"]
 
     (repo / "m.py").write_text("def add(a, b):\n    return a + b\n")
+    here.record({"tool_name": "Edit", "tool_input": {"file_path": str(repo / "m.py")}, "cwd": str(repo)})
+    out = _stop(repo)  # the checks pass, but nobody has judged the product against the research yet
+    assert out["decision"] == "block" and "product-reviewer" in out["reason"]
+    here.record(_agent(repo, "product-reviewer", "VERDICT: object. Missing: the saving is never shown."))
+    out = _stop(repo)
+    assert out["decision"] == "block" and "did not approve" in out["reason"] and "never shown" in out["reason"]
+    here.record(_agent(repo, "product-reviewer", "VERDICT: approve. Every requirement is met."))
+    here.record({"tool_name": "Edit", "tool_input": {"file_path": str(repo / "m.py")}, "cwd": str(repo)})
+    assert _stop(repo)["decision"] == "block"  # the files changed after that review: it has to run again
+    here.record(_agent(repo, "product-reviewer", "VERDICT: approve. Every requirement is met."))
     out = _stop(repo)
     assert "decision" not in out and "all 2 blocking checks pass" in out["systemMessage"]
     assert here.load(repo)["status"] == "passed"
@@ -243,21 +266,33 @@ def test_assisted_mode_is_on_record_from_the_first_step(repo, capsys):
     with pytest.raises(here.HereError, match="research comes first"):
         here.propose(repo, CONTRACT)
     here.note(repo, "research", FOUND)
+    with pytest.raises(here.HereError, match="angles"):
+        here.propose(repo, CONTRACT)  # findings alone are not enough: no angles, no council of experts
+    here.note(repo, "angles", "users: who calls add; risks: what breaks")
+    here.record(_agent(repo, "research-expert", "ANGLE: users. FINDINGS: billing calls add."))
+    with pytest.raises(here.HereError, match="1 on record"):
+        here.propose(repo, CONTRACT)  # one expert is not a council
+    here.record(_agent(repo, "research-expert", "ANGLE: risks. FINDINGS: a sign flip breaks invoices."))
     here.propose(repo, CONTRACT, prompt="make add add")  # the same task: the log carries over
     here.approve(repo)
     here.gate({"cwd": str(repo)})  # add still subtracts, so the check fails
     rows = livestatus.audit(livestatus.for_repo(repo), repo)["rows"]
     texts = [r["text"] for r in rows]
-    assert texts[:6] == [
+    assert texts[:9] == [
         "task began: make add add",
         "design: keep add's signature",
         "research: done",
         "research: " + FOUND,
+        "angles: users: who calls add; risks: what breaks",
+        "expert: ANGLE: users. FINDINGS: billing calls add.",
+        "expert: ANGLE: risks. FINDINGS: a sign flip breaks invoices.",
         "contract proposed: 2 check(s), 2 blocking",
         "contract approved by you",
     ]
     assert "Stop hook ran the checks (try 1): 1/2 pass" in texts and "FAIL tests" in texts
-    assert rows[1]["kind"] == "note" and rows[5]["kind"] == "gate"  # the session's words are marked as its own
+    assert (
+        rows[1]["kind"] == "note" and rows[5]["kind"] == "research" and rows[8]["kind"] == "gate"
+    )  # the session's words are marked as its own
     assert [r["ts"] for r in rows] == sorted(r["ts"] for r in rows)
 
     with pytest.raises(here.HereError):
