@@ -491,6 +491,11 @@ def cmd_here(args: argparse.Namespace) -> int:
             print("stopped" if here.stop(repo) else "no contract here")
         elif args.here_cmd == "gate":
             print(json.dumps(here.gate(_hook_event())))
+        elif args.here_cmd == "record":
+            try:
+                here.record(_hook_event())
+            except Exception:  # noqa: BLE001 - a logging hook must never break the person's session
+                pass
         else:  # status
             state = here.load(here.repo_root(repo))
             if args.json:
@@ -774,6 +779,7 @@ def main(argv: list[str] | None = None) -> int:
     hs.add_parser("reject", help="reject the proposed contract")
     hs.add_parser("stop", help="end assisted mode for this repo")
     hs.add_parser("gate", help="Claude Code Stop hook: block the turn's end until the contract's checks pass")
+    hs.add_parser("record", help="Claude Code PostToolUse hook: log each file changed and each reviewer's verdict")
     hst = hs.add_parser("status", help="show the contract and where it stands")
     hst.add_argument("--json", action="store_true")
     for x in (h, hp, hst, hb, hn):

@@ -189,8 +189,13 @@ not Sarathi, drives the steps; Sarathi only holds the contract and the gate.
 0. Claude Code puts the task on record (`sarathi here begin`) and notes each step it
    takes (`sarathi here note <step> "<what was decided>"`), so the status line and the
    audit panel show the task from its first moment, not only once a contract exists.
-1. Claude Code uses the plugin's `research`, `design` and `goal-contract` skills,
-   then proposes the contract: `sarathi here propose <file> --prompt "<task>"`.
+1. Research comes first, on every task: Sarathi refuses a contract until a research note
+   is on record (`sarathi here note research "<findings>"`, 80 characters or more). For a
+   new product or feature the `research` skill asks for product and UX research too: who
+   it is for, comparable products, what a professional version needs. Sarathi can check
+   that the note exists and is not a one-liner; it cannot check that the research is good,
+   so read the note in the audit panel. Claude Code then uses the `design` and
+   `goal-contract` skills and proposes the contract: `sarathi here propose <file> --prompt "<task>"`.
    The format comes from `sarathi here schema`; the skills never read Sarathi's source.
 2. You read it and approve it yourself, in the prompt: `! sarathi here approve`
    (or `! sarathi here reject`). Claude Code may not approve for you: the
@@ -237,7 +242,9 @@ itself once the repo has a run and on `/sarathi-audit`. It lists what Sarathi di
 time order, from the run store: each stage starting and ending with its cost, every
 paid model call, each check's result, the council's and the security review's
 verdicts, warnings and gate decisions, and what is left of the budget. In assisted
-mode it shows the contract being proposed, your decision and each run of the checks.
+mode it shows the task beginning, each step Claude Code notes (research, design), the
+contract, your decision, each file changed, each run of the checks and each reviewer's
+verdict. A background run also lists each file the worker changed.
 It only reads (`sarathi status --json --audit`); it starts and approves nothing. The
 panel was written against the mod API and passes `claude plugin validate` and
 `claude plugin test`, but check it on your own machine: a pane needs a surface that

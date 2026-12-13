@@ -19,9 +19,14 @@ source code, or any file outside this repo, to learn how Sarathi works or what a
    (steps: `research`, `design`, `contract`, `work`, `review`) saying what was found or decided. The
    person's audit panel shows these rows, so keep them true and short. Sarathi logs the contract, the
    person's decision and every run of the checks by itself.
-1. **Shape the work.** Use the `research` skill when the request is in business terms or leaves real
-   questions open, and the `design` skill for a new feature or an unclear change. Skip both for small,
-   plain fixes. Keep what they find short; it feeds the contract.
+1. **Research first, always.** Use the `research` skill on every task, however small it looks: say what
+   the request means, who it is for and what a finished version must do. For a new product, site or
+   feature that includes the product and UX research the skill describes (who uses it, comparable
+   products, what a professional version needs). Then record the findings with
+   `sarathi here note research "<findings>"`. Sarathi refuses a contract until a research note of at
+   least 80 characters is on record for the task.
+   Then use the `design` skill for a new feature or an unclear change (skip design for small, plain
+   fixes) and note it too. Keep both short; they feed the contract.
 2. **Write the goal contract** with the `goal-contract` skill. `sarathi here schema` prints the JSON
    format and an example; use that, not Sarathi's source. Save the JSON to a temporary file outside
    the repo, then run `sarathi here propose <file> --prompt "<the person's request>"`. If Sarathi

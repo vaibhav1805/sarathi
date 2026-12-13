@@ -161,6 +161,18 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
         self._stop_reason = ""  # why the run stopped, when it was money
         self._floor_checks = False  # review checks run for the security review, so they may use the reserve and buffer
 
+    def _log_changed_files(self, run_id: str, node: str, repo: Path, seen: set[str]) -> set[str]:
+        """Put each file the worker changed in this attempt on the run's log, once, for the audit."""
+        from .delivery import changed_files
+
+        try:
+            now = set(changed_files(repo))
+        except OSError:
+            return seen
+        for path in sorted(now - seen):
+            self.store.log(run_id, "file", f"file changed: {path}", node)
+        return seen | now
+
     def _finish(self, out: Outcome, status: str) -> Outcome:
         out.status = status
         self._record_effects(out)
@@ -440,6 +452,7 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
         last_cost: float | None = None  # what the last attempt cost, to judge whether another one fits
         best: int | None = None  # the fewest blocking checks failing after any attempt (the stall guard)
         stalled = 0  # attempts in a row with no fewer failing checks than `best`
+        seen_files: set[str] = set()  # files already on the audit log as changed
         for attempt in range(1, self.cfg.max_attempts + 1):
             why = self._attempt_gate(run_id, attempt, last_cost)
             if why:
@@ -463,6 +476,7 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
             self._cost_node = n_imp
             res = self.backend.work(brief, repo, Hooks(stop=stop, guard=guard), self._spendable(run_id))
             self.store.add_cost(run_id, n_imp, res.cost_usd)
+            seen_files = self._log_changed_files(run_id, n_imp, Path(repo), seen_files)
             self.store.set_node(
                 n_imp,
                 "failed" if res.error else "done",

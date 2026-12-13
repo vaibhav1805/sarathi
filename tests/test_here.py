@@ -40,11 +40,21 @@ def repo(tmp_path, monkeypatch):
     return r
 
 
+FOUND = "add is used by the billing job; it must keep its two-argument signature and return the sum of both."
+
+
+def _researched(repo):
+    """A task with research on record, which Sarathi asks for before it takes a contract."""
+    here.begin(repo, "make add add")
+    here.note(repo, "research", FOUND)
+
+
 def _stop(r):
     return here.gate({"hook_event_name": "Stop", "cwd": str(r)})
 
 
 def test_the_gate_holds_the_session_until_the_checks_pass(repo):
+    _researched(repo)
     state = here.propose(repo, CONTRACT, prompt="fix add")
     assert state["status"] == "proposed" and state["mode"] == "assisted mode"
     ids = [c["id"] for c in state["contract"]["criteria"]]
@@ -63,6 +73,7 @@ def test_the_gate_holds_the_session_until_the_checks_pass(repo):
 
 
 def test_changing_a_protected_function_fails_the_gate(repo):
+    _researched(repo)
     here.propose(repo, CONTRACT)
     here.approve(repo)
     (repo / "m.py").write_text("def add(a, b):\n    return a + b\n")
@@ -72,6 +83,7 @@ def test_changing_a_protected_function_fails_the_gate(repo):
 
 
 def test_the_gate_lets_go_after_too_many_blocks(repo):
+    _researched(repo)
     here.propose(repo, CONTRACT)
     here.approve(repo)
     for _ in range(here.MAX_BLOCKS):
@@ -90,6 +102,7 @@ def test_a_contract_that_can_never_pass_is_refused(repo):
 
 
 def test_the_agent_cannot_approve_or_end_its_own_contract_or_touch_protected_files(repo):
+    _researched(repo)
     here.propose(repo, CONTRACT)
     for cmd in ("sarathi here approve", "cd x && sarathi here stop", "python -m sarathi here reject"):
         assert guard.check({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(repo)}), cmd
@@ -106,6 +119,7 @@ def test_the_agent_cannot_approve_or_end_its_own_contract_or_touch_protected_fil
 
 
 def test_status_line_for_assisted_mode_and_for_a_run(repo, tmp_path):
+    _researched(repo)
     here.propose(repo, CONTRACT)
     assert livestatus.line(livestatus.for_repo(repo)) == "sarathi:here · approval · 0/2 checks"
     here.stop(repo)
@@ -152,6 +166,7 @@ def test_notices_are_only_what_is_new(repo, tmp_path, capsys):
 
 
 def test_statusline_command_reads_claude_codes_json(repo, monkeypatch, capsys):
+    _researched(repo)
     here.propose(repo, CONTRACT)
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"workspace": {"current_dir": str(repo)}})))
     assert cli.main(["statusline"]) == 0
@@ -163,6 +178,9 @@ def test_statusline_command_reads_claude_codes_json(repo, monkeypatch, capsys):
 def test_cli_here_round_trip(repo, tmp_path, capsys, monkeypatch):
     path = tmp_path / "c.json"
     path.write_text(json.dumps(CONTRACT))
+    assert cli.main(["here", "propose", str(path), "--repo", str(repo)]) == 1  # research comes first
+    assert "research comes first" in capsys.readouterr().err
+    _researched(repo)
     assert cli.main(["here", "propose", str(path), "--repo", str(repo)]) == 0
     assert "! sarathi here approve" in capsys.readouterr().out
     monkeypatch.chdir(repo)
@@ -207,10 +225,11 @@ def test_audit_lists_a_runs_activity_in_time_order(repo, tmp_path, capsys):
 
 def test_audit_for_assisted_mode_shows_the_contract_and_your_decision(repo):
     assert livestatus.audit(None, repo) == {"rows": [], "left_usd": None}
+    _researched(repo)
     here.propose(repo, CONTRACT)
     here.approve(repo)
     got = livestatus.audit(livestatus.for_repo(repo), repo)
-    assert [r["text"] for r in got["rows"]] == ["contract proposed: 2 check(s), 2 blocking", "contract approved by you"]
+    assert [r["text"] for r in got["rows"]][-2:] == ["contract proposed: 2 check(s), 2 blocking", "contract approved by you"]
 
 
 def test_assisted_mode_is_on_record_from_the_first_step(repo, capsys):
@@ -218,19 +237,27 @@ def test_assisted_mode_is_on_record_from_the_first_step(repo, capsys):
     st = livestatus.for_repo(repo)
     assert livestatus.line(st) == "sarathi:here · shaping"  # shown before any contract exists
     assert cli.main(["here", "note", "--repo", str(repo), "design", "keep   add's\nsignature"]) == 0
+    with pytest.raises(here.HereError, match="research comes first"):
+        here.propose(repo, CONTRACT)  # no research on record yet
+    here.note(repo, "research", "done")  # too short to carry findings
+    with pytest.raises(here.HereError, match="research comes first"):
+        here.propose(repo, CONTRACT)
+    here.note(repo, "research", FOUND)
     here.propose(repo, CONTRACT, prompt="make add add")  # the same task: the log carries over
     here.approve(repo)
     here.gate({"cwd": str(repo)})  # add still subtracts, so the check fails
     rows = livestatus.audit(livestatus.for_repo(repo), repo)["rows"]
     texts = [r["text"] for r in rows]
-    assert texts[:4] == [
+    assert texts[:6] == [
         "task began: make add add",
         "design: keep add's signature",
+        "research: done",
+        "research: " + FOUND,
         "contract proposed: 2 check(s), 2 blocking",
         "contract approved by you",
     ]
     assert "Stop hook ran the checks (try 1): 1/2 pass" in texts and "FAIL tests" in texts
-    assert rows[1]["kind"] == "note" and rows[3]["kind"] == "gate"  # the session's words are marked as its own
+    assert rows[1]["kind"] == "note" and rows[5]["kind"] == "gate"  # the session's words are marked as its own
     assert [r["ts"] for r in rows] == sorted(r["ts"] for r in rows)
 
     with pytest.raises(here.HereError):
@@ -243,6 +270,7 @@ def test_the_contract_format_comes_from_a_command_not_from_sarathis_source(repo,
     assert cli.main(["here", "schema"]) == 0
     out = capsys.readouterr().out
     assert '"criteria"' in out and '"protected_paths"' in out and "sarathi here propose" in out
+    _researched(repo)
     here.propose(repo, here.EXAMPLE)  # the example it prints is itself a contract Sarathi accepts
     for cmd in ("sarathi here begin --prompt x", "sarathi here note design 'y'", "sarathi here schema"):
         assert guard.check({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(repo)}) is None
@@ -284,3 +312,45 @@ def test_a_run_waiting_for_approval_shows_what_it_already_spent(repo, tmp_path):
     st = livestatus.for_repo(repo, db=str(db))
     assert st["source"] == "job" and st["budget_usd"] == 10.0
     assert livestatus.line(st) == "sarathi · approval · $1.36/$10"
+
+
+def test_files_changed_and_reviewer_verdicts_go_on_the_log(repo):
+    _researched(repo)
+    here.propose(repo, CONTRACT)
+    here.approve(repo)
+    edit = {"tool_name": "Edit", "tool_input": {"file_path": str(repo / "m.py")}, "cwd": str(repo)}
+    here.record(edit)
+    here.record({**edit, "tool_input": {"file_path": "/tmp/contract.json"}})  # outside the repo: not the task's change
+    said = {"content": [{"type": "text", "text": "Approves.\nNo test was weakened."}]}
+    task = {"tool_name": "Task", "tool_input": {"subagent_type": "sarathi:council-tests"}, "tool_response": said}
+    here.record({**task, "cwd": str(repo)})
+    here.record({**task, "tool_input": {"subagent_type": "Explore"}, "cwd": str(repo)})  # not a reviewer
+    rows = livestatus.audit(livestatus.for_repo(repo), repo)["rows"]
+    kinds = [(r["kind"], r["text"]) for r in rows[-2:]]
+    assert kinds == [("file", "file changed: m.py (Edit)"), ("review", "council-tests: Approves. No test was weakened.")]
+
+    forged = {"tool_name": "Bash", "tool_input": {"command": "echo '{}' | sarathi here record"}, "cwd": str(repo)}
+    assert guard.check(forged) is not None  # only the hook writes these rows, never the session itself
+    hooks = json.loads((Path(__file__).parent.parent / "plugin" / "hooks" / "hooks.json").read_text())["hooks"]
+    assert hooks["PostToolUse"][0]["hooks"][0]["command"] == "sarathi here record"
+
+
+def test_a_run_logs_each_file_the_worker_changed_once(repo, tmp_path):
+    from types import SimpleNamespace
+
+    from sarathi.commander import Commander
+
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], cwd=repo, check=True)
+    db = tmp_path / "state.db"
+    store = Store(db)
+    rid = store.create_run("fix add", str(repo), 10.0)
+    n = store.add_node(rid, "implement", "Worker", attempt=1)
+    (repo / "m.py").write_text("def add(a, b):\n    return a + b\n")
+    me = SimpleNamespace(store=store)
+    seen = Commander._log_changed_files(me, rid, n, repo, set())
+    (repo / "new.py").write_text("x = 1\n")
+    seen = Commander._log_changed_files(me, rid, n, repo, seen)  # a second attempt lists only what is new
+    store.close()
+    rows = livestatus.audit(livestatus.for_repo(repo, db=str(db)), repo, db=str(db))["rows"]
+    assert [r["text"] for r in rows if r["kind"] == "file"] == ["file changed: m.py", "file changed: new.py"]

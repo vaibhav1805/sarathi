@@ -154,6 +154,62 @@ EXAMPLE: dict[str, Any] = {
 }
 
 
+RESEARCH_MIN = 80  # characters: a research note has to say what was found, not just that it was done
+EDIT_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+AGENT_TOOLS = ("Task", "Agent")
+REVIEWERS = ("council-scope", "council-tests", "council-impact", "security-reviewer", "check-reviewer")
+ACTIVE = ("started", "proposed", "approved", "passed", "stuck")  # a task whose activity is still worth recording
+
+
+def researched(state: dict[str, Any] | None) -> bool:
+    """True when the task's log holds a research note long enough to carry findings."""
+    for row in (state or {}).get("log") or []:
+        text = str(row.get("text", ""))
+        if row.get("kind") == "note" and text.startswith("research:") and len(text) - len("research:") >= RESEARCH_MIN:
+            return True
+    return False
+
+
+def _words(value: Any) -> str:
+    """The text inside a tool's answer, whatever shape Claude Code gave it."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return " ".join(_words(v) for v in value)
+    if isinstance(value, dict):
+        for key in ("text", "content", "result", "output"):
+            if key in value:
+                return _words(value[key])
+    return ""
+
+
+def record(event: dict[str, Any]) -> None:
+    """PostToolUse hook: put each file the session changes, and each reviewer's verdict, on the task's log."""
+    tool = event.get("tool_name", "")
+    if tool not in EDIT_TOOLS and tool not in AGENT_TOOLS:
+        return
+    repo = repo_root(event.get("cwd") or os.getcwd())
+    state = load(repo)
+    if state is None or state.get("status") not in ACTIVE:
+        return
+    inp = event.get("tool_input") or {}
+    if tool in EDIT_TOOLS:
+        target = Path(str(inp.get("file_path") or inp.get("notebook_path") or ""))
+        target = (repo / target).resolve() if not target.is_absolute() else target.resolve()
+        try:
+            rel = target.relative_to(repo.resolve())
+        except ValueError:
+            return  # outside the repo (the contract's temporary file, say)
+        _log(state, "file", f"file changed: {rel} ({tool})")
+    else:
+        who = str(inp.get("subagent_type") or "").split(":")[-1]
+        if who not in REVIEWERS:
+            return
+        said = " ".join(_words(event.get("tool_response")).split())
+        _log(state, "review", f"{who}: {said[:220] or 'finished, with no text'}")
+    save(repo, state)
+
+
 def contract_of(state: dict[str, Any]) -> GoalContract:
     return GoalContract.from_dict(state["contract"])
 
@@ -163,6 +219,14 @@ def propose(repo: Path, raw: dict[str, Any], prompt: str = "") -> dict[str, Any]
     from .contractsteps import ContractSteps
 
     repo = repo_root(repo)
+    before = load(repo) or {}
+    if before.get("status") not in ("started", "proposed") or not researched(before):
+        raise HereError(
+            "research comes first: no research is on record for this task. Run `sarathi here begin --prompt "
+            '"<the request>"`, do the research the `research` skill describes, then record what you found with '
+            f'`sarathi here note research "<findings>"` (at least {RESEARCH_MIN} characters: who it is for, what '
+            "exists already, what a finished version must do). Then propose again."
+        )
     try:
         contract = GoalContract.from_dict(raw, prompt=prompt)
     except ContractError as exc:
@@ -171,7 +235,6 @@ def propose(repo: Path, raw: dict[str, Any], prompt: str = "") -> dict[str, Any]
     if bad:
         raise HereError("these checks can never pass: " + "; ".join(bad))
     warnings = ContractSteps._add_auto_checks(contract, repo, have_graph=False)
-    before = load(repo) or {}
     state = {
         "repo": str(repo),
         "mode": LABEL,
@@ -183,9 +246,8 @@ def propose(repo: Path, raw: dict[str, Any], prompt: str = "") -> dict[str, Any]
         "proposed_at": time.time(),
         "checks": {"passed": 0, "total": _blocking_total(contract)},
     }
-    if before.get("status") in ("started", "proposed"):  # the same task: keep what it logged so far
-        state["log"] = list(before.get("log") or [])
-        state["started_at"] = before.get("started_at")
+    state["log"] = list(before.get("log") or [])  # the same task: keep what it logged so far
+    state["started_at"] = before.get("started_at")
     _log(state, "contract", f"contract proposed: {len(contract.criteria)} check(s), {state['checks']['total']} blocking")
     for w in warnings:
         _log(state, "warning", w)

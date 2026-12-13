@@ -21,7 +21,7 @@ REASON = (
 )
 
 
-_HERE = re.compile(r"\bsarathi\b[^\n;|&]*\shere\s+(approve|reject|stop)\b")
+_HERE = re.compile(r"\bsarathi\b[^\n;|&]*\shere\s+(approve|reject|stop|record|gate)\b")
 HERE_REASON = (
     "Only the person may approve, reject or end an assisted-mode contract. Ask them to type "
     "`! sarathi here approve` (or reject, or stop) at their own prompt."
