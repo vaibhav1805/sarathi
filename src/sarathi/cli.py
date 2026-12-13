@@ -506,7 +506,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 
     status = livestatus.for_repo(args.repo or os.getcwd(), db=args.db)
     if args.json:
-        print(livestatus.to_json(status))
+        print(livestatus.to_json(status, since=args.since))
     else:
         print(livestatus.line(status) or "no Sarathi run for this repo")
     return 0
@@ -768,6 +768,7 @@ def main(argv: list[str] | None = None) -> int:
     st = sub.add_parser("status", help="one line on where Sarathi stands for a repo (or --json)")
     st.add_argument("--repo", default=None)
     st.add_argument("--json", action="store_true")
+    st.add_argument("--since", type=float, default=None, help="with --json: list notices newer than this time")
     st.set_defaults(func=cmd_status)
 
     sl = sub.add_parser("statusline", help="Claude Code statusLine command: reads the session JSON on stdin")

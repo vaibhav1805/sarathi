@@ -67,7 +67,7 @@ afterwards without another model call.
 | Mode | What it changes | Where it works |
 | --- | --- | --- |
 | `project` (default) | Adds the `sarathi` MCP server to `.mcp.json` in the workspace folder | When you open Claude Code in that folder. Claude Code asks you once to allow the server |
-| `plugin` | Installs the Sarathi plugin: the MCP server, `/sarathi:run`, `/sarathi:status`, and the approval guard below | Everywhere. Changes your user settings, so `init` asks first |
+| `plugin` | Installs the Sarathi plugin: the MCP server, `/sarathi:run`, `/sarathi:here`, `/sarathi:status`, the stage skills and reviewer agents, the approval guard below and a status mod | Everywhere. Changes your user settings, so `init` asks first |
 | `user` | `claude mcp add --scope user sarathi` | Everywhere. Changes your user settings, so `init` asks first |
 | `none` | Nothing | Use `sarathi run` from a terminal |
 
@@ -179,6 +179,58 @@ yourself when you want teammates' changes in.
 `--crossdep-db` or `$CROSSDEP_DB` still override the workspace's graph. Structure
 docs from `sarathi init --docs` are not rewritten by a rescan, because that calls a
 model; run `sarathi init --docs` again when services change a lot.
+
+## Assisted mode: `/sarathi:here`
+
+With the plugin, `/sarathi:here <task>` keeps the work in your own Claude Code
+session instead of a background run. It is labelled **assisted** because Claude Code,
+not Sarathi, drives the steps; Sarathi only holds the contract and the gate.
+
+1. Claude Code uses the plugin's `research`, `design` and `goal-contract` skills,
+   then proposes the contract: `sarathi here propose <file> --prompt "<task>"`.
+2. You read it and approve it yourself, in the prompt: `! sarathi here approve`
+   (or `! sarathi here reject`). Claude Code may not approve for you: the
+   approval guard refuses those commands from it.
+3. Claude Code works to the contract. Each time it tries to stop, the plugin's
+   Stop hook runs the contract's checks (`sarathi here gate`) and sends it back
+   with the failures. After 5 failed stops the contract is marked stuck and the
+   session may stop.
+4. It asks the council and security reviewers as subagents
+   (`council-scope`, `council-tests`, `council-impact`, `security-reviewer`), then reports.
+
+`sarathi here status` shows the contract and where it stands; `sarathi here stop`
+ends it. What assisted mode does not have: the budget pool, the stall guard and the
+hidden checks of a full run, because Claude Code's own session spends the money.
+Use `/sarathi:run` when you want those.
+
+## See where it stands
+
+Two ways to see a run, or an assisted contract, without asking:
+
+**Status line (any Claude Code).** A plugin can't set Claude Code's status line,
+so add it to `~/.claude/settings.json` yourself:
+
+```json
+{ "statusLine": { "type": "command", "command": "sarathi statusline" } }
+```
+
+It shows one line for the repo the session is in, for example
+`sarathi · verify · try 2 · $14.20/$200 · 31/35 checks`: the stage, the attempt,
+what the run has spent against its pool, and how many of the contract's checks
+pass. In assisted mode it reads `sarathi:here · work · try 2 · 2/5 checks`. It is empty
+when there is no run for the repo, or the last one finished more than 6 hours ago.
+
+**The plugin's mod (Claude Code versions with mods).** The plugin's hooks module
+(`plugin/hooks/register.js`) puts the same line under the prompt, refreshes it every
+5 seconds, and shows a toast when something changes: a new warning, a council or
+security alert, a budget stop, or the run or contract finishing. `/sarathi-status`
+prints the line on demand. Sessions that Sarathi starts for its own stages
+(`SARATHI_HARNESS=1`) show nothing. Both read `sarathi status --json`, so the
+logic lives in `src/sarathi/livestatus.py` and is tested there.
+
+What it does not do: there is no side panel yet. Claude Code mods can draw one,
+but the mod could not be run where it was written, so a panel waits until the line
+and the toasts are tried on a real machine.
 
 ## Where things live
 

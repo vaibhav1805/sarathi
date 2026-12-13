@@ -124,6 +124,32 @@ def test_status_line_for_assisted_mode_and_for_a_run(repo, tmp_path):
     assert livestatus.line(st) == "sarathi · verify · try 2 · $14.20/$200 · 1/2 checks"
 
 
+def test_notices_are_only_what_is_new(repo, tmp_path, capsys):
+    db = tmp_path / "state.db"
+    store = Store(db)
+    rid = store.create_run("fix add", str(repo), 200.0)
+    store.add_node(rid, "implement", "Worker attempt 1", attempt=1)
+    store.log(rid, "council", "scope seat blocks: no test for the empty list")
+    store.close()
+    st = livestatus.for_repo(repo, db=str(db))
+    assert livestatus.notices(st, None) == []  # a session's first look replays nothing
+    assert livestatus.notices(st, 0) == ["sarathi council: scope seat blocks: no test for the empty list"]
+    later = st["alerts"][0]["ts"]
+    assert livestatus.notices(st, later) == []
+
+    store = Store(db)
+    store.set_run(rid, status="over_budget")
+    store.close()
+    st = livestatus.for_repo(repo, db=str(db))
+    assert livestatus.notices(st, later) == ["sarathi stopped: the budget ran out"]
+    many = {**st, "alerts": [{"kind": "warning", "message": str(i), "ts": later + 1} for i in range(9)]}
+    assert len(livestatus.notices(many, later)) == livestatus.MAX_NOTICES
+
+    assert cli.main(["--db", str(db), "status", "--repo", str(repo), "--json", "--since", str(later)]) == 0
+    body = json.loads(capsys.readouterr().out)
+    assert body["line"].startswith("sarathi · over_budget") and body["notices"] and body["now"] > later
+
+
 def test_statusline_command_reads_claude_codes_json(repo, monkeypatch, capsys):
     here.propose(repo, CONTRACT)
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"workspace": {"current_dir": str(repo)}})))

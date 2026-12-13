@@ -133,5 +133,38 @@ def line(status: dict[str, Any] | None) -> str:
     return " · ".join(parts)
 
 
-def to_json(status: dict[str, Any] | None) -> str:
-    return json.dumps(status or {})
+FINISHED = {
+    "done": "finished: all checks pass",
+    "passed": "finished: all checks pass",
+    "contract": "finished: the contract is ready",
+    "answered": "finished: the question is answered",
+    "failed": "stopped: it failed",
+    "stuck": "stuck: the checks still fail",
+    "over_budget": "stopped: the budget ran out",
+    "council_blocked": "stopped: the council blocked the contract",
+    "cancelled": "stopped: cancelled",
+    "stopped": "stopped",
+}
+MAX_NOTICES = 3
+
+
+def notices(status: dict[str, Any] | None, since: float | None) -> list[str]:
+    """What changed after `since`, worth a toast: new alerts, and the run or contract finishing.
+
+    With no `since` (the first look of a session) nothing is new, so old news is never replayed.
+    """
+    if not status or since is None:
+        return []
+    name = "sarathi" + (":here" if status["source"] == "here" else "")
+    out = [f"{name} {a['kind']}: {a['message'][:160]}" for a in status.get("alerts") or [] if float(a.get("ts") or 0) > since]
+    done = FINISHED.get(status.get("status") or "")
+    if done and float(status.get("updated_at") or 0) > since:
+        out.append(f"{name} {done}")
+    return out[-MAX_NOTICES:]
+
+
+def to_json(status: dict[str, Any] | None, since: float | None = None) -> str:
+    """The status, plus `line` for a status bar, `notices` since `since` and `now` for the next `since`."""
+    body = dict(status or {})
+    body.update(line=line(status), notices=notices(status, since), now=time.time())
+    return json.dumps(body)

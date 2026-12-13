@@ -226,6 +226,27 @@ reject). It refuses without a real terminal, so an agent can't approve for you.
 `guard-approval` is the plugin's PreToolUse hook; it is not meant to be run by
 hand.
 
+## `sarathi here …` (assisted mode)
+
+For `/sarathi:here`, which works in your own Claude Code session ([assisted mode](../claude-code.md#assisted-mode-sarathihere)).
+All take `--repo` (default: the current folder).
+
+| Command | Does |
+| --- | --- |
+| `here propose <contract.json> [--prompt TEXT]` | Checks the contract, adds the automatic checks and keeps it for your approval |
+| `here approve` / `here reject` | Yours to run (`! sarathi here approve` in Claude Code); refused when Claude Code tries |
+| `here gate` | The plugin's Stop hook: runs the checks and sends Claude Code back while they fail |
+| `here status [--json]` | The contract and where it stands |
+| `here stop` | Ends assisted mode for the repo |
+
+## `sarathi status` and `sarathi statusline`
+
+`sarathi status [--repo PATH] [--json] [--since TIME]` prints one line on where Sarathi
+stands for a repo: an assisted contract, a run waiting for approval, or the newest run.
+`--json` adds `line`, `notices` (alerts and finishes after `--since`) and `now`; the
+plugin's mod uses it. `sarathi statusline` is the command for Claude Code's
+`statusLine` setting: it reads the session's JSON on stdin and never fails.
+
 ## Environment variables
 
 | Variable | Meaning |
