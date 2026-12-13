@@ -124,9 +124,18 @@ What you will see:
    request; Sarathi never merges.
 
 The budget: `--budget` (default $5) caps the whole run. Inside it, the planner
-is capped at $0.10, discovery at $0.50 (`--explore-budget`), research and design
-at $0.30 each (`--research-budget`, `--design-budget`), and each security round
-at $0.25 (`--security-budget`). These are caps, not measured costs.
+is capped at $0.10, and four stages get a share of `--budget` unless you set
+their flag: discovery 10% (`--explore-budget`), research and design 6% each
+(`--research-budget`, `--design-budget`), and each security round 5%
+(`--security-budget`). At $5 that is $0.50, $0.30, $0.30 and $0.25. A stage may
+borrow up to one more share from unspent budget; a flag sets a hard cap. One
+security round's cap is kept back as a reserve, and `--budget-buffer` lets the
+run go over the cap by that much, only to finish work it already started. These
+are caps, not measured costs. See [budget](concepts.md#budget).
+
+When the run ends, `sarathi show <run>` prints its
+[scorecard](concepts.md#scorecard): checks, reviewer findings, what each stage
+cost and changed, questions to you, and time.
 
 The exit code is 0 when the run is `done`, and 1 when it fails or stops. To throw a run away: `git checkout - && git branch -D sarathi/<run>`.
 
@@ -185,7 +194,7 @@ sarathi run "slugs break for accented titles, fix it" --contract contract.json
 ```
 
 `contract` has no run budget cap. Discovery, research and design keep their own
-caps there, but contract derivation and the council are not capped, so the flags
+caps there (the shares are taken of $5), but contract derivation and the council are not capped, so the flags
 above give the cheapest draft.
 
 A saved contract skips derivation and the stages that shaped it: discovery,

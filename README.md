@@ -136,7 +136,7 @@ back to free keyword rules (`--loop rules`); `--loop full` runs every stage.
 | Your approval | You approve the contract once. Save it with `sarathi contract --out`, edit it, and run from the file; `--yes` skips this for unattended runs. |
 | Work, then independent verify | Claude Code works with a guard hook that blocks edits outside the repo or to protected files, `git push`, PR merges and `sudo`. When it tries to stop, Sarathi runs every check in its own subprocess and sends it back with what failed. A fresh attempt carries the failures; the same checks failing twice stops the run as `stuck`. |
 | Security review | Reads the change, with bandit, gitleaks or semgrep output when already installed. High or critical findings send the work back, at most twice; the rest go in the PR description. |
-| Budget cap | One cost cap per run (`--budget`, default $5). The planner, discovery, research, design and each security round also have their own smaller caps inside it. |
+| Budget cap | One cost cap per run (`--budget`, default $5). The planner, discovery, research, design and each security round also have their own smaller caps inside it, as shares of the budget. A reserve keeps the security review affordable, and `--budget-buffer` lets a run finish work it already started. Each run keeps a [scorecard](docs/concepts.md#scorecard). |
 | Delivery | Ends on `sarathi/<run>` or a draft PR. Never merges. |
 
 **Only when the request needs it:**

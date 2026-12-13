@@ -16,7 +16,7 @@ ask, so each run is sized to its request.
 | Goal contract | Prompt + repo context become a validated contract: goal, criteria, assumptions, out of scope, protected paths. At least one blocking deterministic check is required. | `contract.py`, `backends.py` |
 | Approval | The contract is shown before any work. `--yes` skips it. | `cli.py` |
 | Baseline | Checks run before work; if all blocking checks already pass, Sarathi warns that the contract proves nothing. | `commander.py` |
-| Worker | Claude Code via the Agent SDK, `acceptEdits`, inside the repo, with the run's remaining budget as `max_budget_usd`. | `backends.py` |
+| Worker | Claude Code via the Agent SDK, `acceptEdits`, inside the repo, with what is left of the run's budget after the reserve as `max_budget_usd`. | `backends.py` |
 | Stop hook | Runs the deterministic checks when the worker tries to stop and sends it back with the failing lines, up to a limit. | `hooks.py` |
 | Guard hook | Denies file-tool edits outside the repo or to protected paths, and shell commands matching `git push`, `gh pr merge`/`create`, sudo and hard resets. Single protected functions (`path::name`) are checked after each attempt instead. Pattern-based: a guard rail, not a sandbox. | `hooks.py`, `policy.py` |
 | Verifier | Runs checks in a subprocess with model credentials stripped, a command deny list and timeouts. Review questions go to a fresh read-only model; they are advisory by default, never run in the Stop hook, and can never be the only blocking check. | `verifier.py` |
@@ -60,11 +60,13 @@ detail. All of this has tests with scripted models only.
 | --- | --- | --- |
 | Loop planner | Before any paid step, picks the fewest stages from a fixed library (explore, research, design, contract, plan council, work, verify, change council, security) and gives a reason for each. `--loop auto` makes one small model call (capped at $0.10) and falls back to keyword rules; `rules` is free; `full` runs every stage. Flags and the floor are applied after. | `stages.py`, `commander.py` |
 | Floor | Every code change keeps the contract, the work, the independent verifier, the security review and a cost cap. Only `--security off` drops part of it, with a warning. | `stages.py` |
-| Research and design | Read-only stages with their own caps ($0.30 each). Research turns a business request into requirements and open points; `--research-web` lets it search and fetch the web. Design picks where the code goes, the conventions, rejected alternatives and risks, and names any decision the person should see. | `stages.py`, `backends.py` |
+| Research and design | Read-only stages with their own caps (6% of `--budget` each, $0.30 at the default $5; each may borrow one more share). Research turns a business request into requirements and open points; `--research-web` lets it search and fetch the web. Design picks where the code goes, the conventions, rejected alternatives and risks, and names any decision the person should see. | `stages.py`, `backends.py` |
 | Escalations | Callers found mid-run add the `impact` seat at both gates. Contract risk adds seats through the council's risk sizing. A failed attempt adds design once (not for reviewer-only failures, with no budget left, or with `--design off`). Open points need stated assumptions; a contract with none goes back once. | `commander.py` |
-| Security review | One read-only reviewer on every code change, after the change council. Critical and high findings send the work back at most `--security-rounds` times (default 2), within `--max-attempts`, then the run stops as `stuck`. Medium and low findings go into the PR description. Capped at $0.25 per round. | `commander.py`, `council.py` |
+| Security review | One read-only reviewer on every code change, after the change council. Critical and high findings send the work back at most `--security-rounds` times (default 2), within `--max-attempts`, then the run stops as `stuck`. Medium and low findings go into the PR description. Capped at 5% of `--budget` per round ($0.25 at the default $5); one round's cap is the reserve, and the review may use `--budget-buffer`. | `commander.py`, `council.py` |
 | Local scanners | bandit, gitleaks (`--redact`, only rule, file and line kept) and semgrep (repo config only, metrics off) run on the changed files when already installed. Nothing is installed. `--no-scanners` turns them off. | `scan.py` |
 | Effect record | At the end, records which stages changed the outcome, on the plan graph and in the robot-shop demo's `result.json` (`stage_effects`). Nothing uses it yet. | `commander.py`, `stages.py` |
+| Budget | One cap per run, a reserve of one security round's cap, and an optional buffer (`--budget-buffer`) that only pays to finish work already started. Unset stage caps are shares of the cap and may borrow one more share. All spend sits on a plan-graph node. | `commander.py` |
+| Scorecard | Each run writes `scorecard.json` (checks, reviewer findings, stages, cost, questions, time) to the run store, outside the repo, built from the plan graph and the log. `sarathi show` prints it. It has no baseline. | `scorecard.py` |
 
 ## Setup and freshness
 
@@ -103,9 +105,12 @@ review, and the Stop hook only runs deterministic checks.
   the whole repo) still can; Grep over file contents can match lines in one.
 - Delivery commits every non-ignored change in the working tree, not only the
   worker's. Start from a clean checkout.
-- The budget is checked before each attempt and by the SDK for worker turns
+- The budget is checked before each attempt (what is left after the reserve
+  must cover what the last attempt cost) and by the SDK for worker turns
   and every capped stage (planner, discovery, research, design, council seats,
-  security). Contract derivation, review checks, check refinement and the
+  security). The SDK checks after a turn, so a turn can go past the cap; with
+  no `--budget-buffer` such a run still ends `over_budget` before the security
+  review. Contract derivation, review checks, check refinement and the
   relevance review count toward it but are not capped mid-call.
 - The rules planner reads keywords. A business request phrased in code terms
   gets the wrong shape, and a request worded as a question that asks for no
@@ -114,7 +119,11 @@ review, and the Stop hook only runs deterministic checks.
   a change still stops for your approval of the contract. `--research` and
   `--design` add or drop those stages.
 - Per-stage caps are caps, not measurements. No real-model run has used the
-  planner, research, design, the security review or the scanners yet.
+  planner, research, design, the security review or the scanners yet, nor the
+  reserve, the buffer or borrowing. The shares (10%, 6%, 6%, 5%) and the
+  one-more-share borrow limit are a first choice, not measured.
+- `--budget-buffer` is a `sarathi run` flag only. Runs started from Claude Code
+  (`start_run`) have no buffer.
 - Caller checks are only as good as the model writes them. In the robot-shop
   demo they are text checks on the call sites; a real end-to-end check would
   start the services. Sarathi enforces that each caller has a check, not that

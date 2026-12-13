@@ -28,12 +28,20 @@ jobs:
           ruff format --check .
       - name: Tests (mocked model)
         run: pytest -q
+      # --out keeps each demo's scorecard.json outside the repo the run changes
       - name: Demo, Stop-hook path (mocked model)
-        run: python examples/demo.py
+        run: python examples/demo.py --out "$RUNNER_TEMP/scorecards/textkit-stop-hook"
       - name: Demo, replan path (mocked model)
-        run: python examples/demo.py --stop-blocks 0
+        run: python examples/demo.py --stop-blocks 0 --out "$RUNNER_TEMP/scorecards/textkit-replan"
       - name: Ticket discovery (no model)
         run: sarathi discover --issue tests/fixtures/issues/gh-vague.json --repo tests/fixtures/minishop
+      - name: Upload the textkit demos' scorecards
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scorecards-textkit-py${{ matrix.python }}
+          path: ${{ runner.temp }}/scorecards
+          if-no-files-found: warn
 
   cross-service:
     # robot-shop at a pinned commit, scanned by crossdep, with the scripted model.
@@ -53,13 +61,21 @@ jobs:
           pip install -e .
           go install github.com/vaibhav1805/crossdep/cmd/crossdep@v0.2.4
       - name: robot-shop demo (mocked model)
-        run: python -u examples/robot_shop_demo.py --crossdep "$(go env GOPATH)/bin/crossdep"
+        run: python -u examples/robot_shop_demo.py --crossdep "$(go env GOPATH)/bin/crossdep" --out "$RUNNER_TEMP/scorecards/robot-shop"
       - name: robot-shop demo from a vague ticket (mocked model)
         run: |
           python -u examples/robot_shop_demo.py --crossdep "$(go env GOPATH)/bin/crossdep" \
-            --issue examples/issues/robot-shop-pay-to-checkout.json
+            --issue examples/issues/robot-shop-pay-to-checkout.json \
+            --out "$RUNNER_TEMP/scorecards/robot-shop-ticket"
       - name: business request and question demo (mocked model)
         run: python -u examples/business_demo.py
+      - name: Upload the robot-shop demos' scorecards
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scorecards-robot-shop
+          path: ${{ runner.temp }}/scorecards
+          if-no-files-found: warn
 
   setup:
     # `sarathi init` as a new user runs it: download crossdep from its releases (checksum

@@ -9,7 +9,7 @@ about a bigger change before you build it.
 python -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 ruff check . && ruff format --check .
-pytest -q                          # about 310 tests, no model
+pytest -q                          # about 370 tests, no model
 python examples/demo.py            # a bug fix, scripted
 python examples/business_demo.py   # a business request, scripted
 ```
@@ -36,6 +36,9 @@ through the manual "Real model demo" workflow, which only maintainers can run.
   (`stages.py`), each with its reason. See [the loop](docs/loop.md).
 - Docs say what ran with a real model and what ran only with scripted models.
   Caps are caps, not measured costs.
+- All spend goes on a plan-graph node (`store.add_cost(run_id, node, usd)`, never
+  `None`), so the run's scorecard can say where the money went. Run records stay
+  outside the repo a run changes.
 - Docs: diagrams are Graphviz `.dot` files in `docs/images/`, drawn to SVG with
   `bash docs/images/render.sh`. Commit both, and don't use Mermaid (GitHub's
   mobile app shows it as raw text).

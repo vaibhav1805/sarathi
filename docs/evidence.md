@@ -21,9 +21,10 @@ discovery agent, the review council and the [self-shaping loop](loop.md) (the
 loop planner, the research, design and security stages, the scanners and
 `--research-web`). Those are tested with scripted models only. A default run
 today makes more model calls than these runs did: one planner call (capped at
-$0.10), a security review (capped at $0.25 a round), and, when the planner picks
-them, discovery (capped at $0.50), research and design (capped at $0.30 each)
-and council reviewers. So a re-run won't reproduce these figures, and the real
+$0.10), a security review (capped at $0.25 a round at the default $5 budget),
+and, when the planner picks them, discovery (capped at $0.50), research and
+design (capped at $0.30 each) and council reviewers. Those stage caps are now
+shares of `--budget`; see [budget](concepts.md#budget). So a re-run won't reproduce these figures, and the real
 cost of a default run today hasn't been measured. The caps are caps, not
 measured costs.
 
@@ -146,7 +147,7 @@ reproduce $0.50.
 
 Every push to `main` and every pull request runs:
 
-- **Tests:** ruff and about 310 offline tests (314 today) on Python 3.10 to
+- **Tests:** ruff and about 370 offline tests (374 today) on Python 3.10 to
   3.13, the textkit demo on both paths (send-back and replan), and
   `sarathi discover` on a vague ticket.
 - **Cross-service:** crossdep v0.2.4 (installed with `go install`), then the
@@ -156,6 +157,10 @@ Every push to `main` and every pull request runs:
 - **Setup:** `sarathi init` on a folder of two repos as a new user runs it
   (it downloads crossdep from its releases and checks the checksum), a second
   `init`, `sarathi refresh`, and an MCP handshake with `sarathi mcp`.
+
+The textkit and robot-shop demos write their run [scorecards](concepts.md#scorecard)
+to a folder under the runner's temp directory, outside the repo they change,
+and CI uploads them as artifacts.
 
 Tests and these demos never call a model. Real-model runs are a manual workflow
 that only maintainers can start.

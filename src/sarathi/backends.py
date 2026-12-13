@@ -450,6 +450,7 @@ class FakeBackend:
     loop_answer: dict[str, Any] | None = None  # the model planner's answer; None = no answer (rules plan)
     stage_answers: dict[str, list[dict[str, Any]]] = field(default_factory=dict)  # "design"/"research" -> answers
     stage_asked: list[tuple[str, str]] = field(default_factory=list)
+    stage_cost: float | None = None  # what a stage call needs; None = cost_per_call. Over its cap, the stage fails
     council_answers: dict[str, list[dict[str, Any]]] = field(default_factory=dict)  # "stage:lens" -> answers
     council_asked: list[dict[str, str]] = field(default_factory=list)
     calls: list[str] = field(default_factory=list)
@@ -537,6 +538,9 @@ class FakeBackend:
         self.calls.append(stage)
         self.stage_asked.append((stage, ask))
         script = self.stage_answers.get(stage)
+        cost = self.cost_per_call if self.stage_cost is None else self.stage_cost
+        if self.stage_cost is not None and budget_usd is not None and cost > budget_usd + 1e-9:
+            return {}, budget_usd, "error_max_budget_usd"  # like the SDK: the cap is spent and no answer comes back
         if not script:
             empty: dict[str, Any] = (
                 {
@@ -549,8 +553,8 @@ class FakeBackend:
                 if stage == "design"
                 else {"summary": "", "requirements": [], "open_questions": [], "answer": "", "evidence": []}
             )
-            return empty, self.cost_per_call, ""
-        return dict(script[min(n, len(script) - 1)]), self.cost_per_call, ""
+            return empty, cost, ""
+        return dict(script[min(n, len(script) - 1)]), cost, ""
 
     def council_review(
         self, lens: Any, stage: str, brief: str, repo: Path, budget_usd: float | None

@@ -73,6 +73,8 @@ class Node:
     attempt: int
     detail: dict[str, Any]
     cost_usd: float
+    created_at: float = 0.0
+    updated_at: float = 0.0
 
 
 class Store:
@@ -84,7 +86,15 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
         cols = {r["name"] for r in self.db.execute("PRAGMA table_info(runs)")}
-        for col, kind in (("pid", "INTEGER"), ("host", "TEXT")):  # which process runs it; older files lack them
+        new = (
+            ("pid", "INTEGER"),  # which process runs it
+            ("host", "TEXT"),
+            ("buffer_usd", "REAL"),  # what the run may spend past its cap to finish work already started
+            ("reserve_usd", "REAL"),  # kept back for the floor's security review
+            ("stop_reason", "TEXT"),  # why the run stopped, when it was money
+            ("scorecard_json", "TEXT"),  # the run's scorecard (scorecard.py)
+        )
+        for col, kind in new:  # older files lack them
             if col not in cols:
                 self.db.execute(f"ALTER TABLE runs ADD COLUMN {col} {kind}")
         self.db.commit()
@@ -105,7 +115,7 @@ class Store:
         return rid
 
     def set_run(self, run_id: str, **fields: Any) -> None:
-        allowed = {"status", "contract_json"}
+        allowed = {"status", "contract_json", "budget_usd", "buffer_usd", "reserve_usd", "stop_reason", "scorecard_json"}
         sets = {k: v for k, v in fields.items() if k in allowed}
         if not sets:
             return
@@ -200,6 +210,8 @@ class Store:
                 r["attempt"],
                 json.loads(r["detail_json"]) if r["detail_json"] else {},
                 r["cost_usd"],
+                r["created_at"],
+                r["updated_at"],
             )
             for r in rows
         ]

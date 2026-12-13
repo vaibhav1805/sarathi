@@ -146,16 +146,21 @@ Those runs came before the discovery agent, the review council and the
 self-shaping loop, so a default run today makes more model calls. Each has a
 cap:
 
-| Step | Cap |
-| --- | --- |
-| Loop planner (`--loop auto`; `--loop rules` is free) | $0.10 |
-| Discovery, when picked (`--explore-budget`) | $0.50 |
-| Research, when picked (`--research-budget`) | $0.30 |
-| Design, when picked (`--design-budget`) | $0.30 |
-| Security review, every code change (`--security-budget`) | $0.25 a round |
-| Council reviewers, when picked | what is left of the run's budget |
+| Step | Cap with no flag | At the default $5 budget |
+| --- | --- | --- |
+| Loop planner (`--loop auto`; `--loop rules` is free) | $0.10 | $0.10 |
+| Discovery, when picked (`--explore-budget`) | 10% of `--budget` | $0.50 |
+| Research, when picked (`--research-budget`) | 6% of `--budget` | $0.30 |
+| Design, when picked (`--design-budget`) | 6% of `--budget` | $0.30 |
+| Security review, every code change (`--security-budget`) | 5% of `--budget` a round | $0.25 a round |
+| Council reviewers, when picked | what is left of the run's budget after the reserve | |
 
 These are caps, not measurements; the real cost of a default run today hasn't
-been measured. `--budget` caps the whole run (default $5), and every step above
-counts toward it. Contract derivation, review checks, check refinement and the
+been measured. A stage that needs more than its share may borrow up to one more
+share from unspent budget; a cap you set with its flag is a hard cap. `--budget`
+caps the whole run (default $5), and every step above counts toward it. One
+security round's cap is kept back as a reserve so a change that passes can
+still be reviewed and delivered, and `--budget-buffer` lets a run go over the
+cap by a set amount, only to finish work it already started. See
+[budget](concepts.md#budget). Contract derivation, review checks, check refinement and the
 relevance review count toward `--budget` too, but are not capped mid-call.

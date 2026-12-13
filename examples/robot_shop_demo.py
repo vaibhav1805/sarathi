@@ -16,7 +16,8 @@
 
 --out writes contract.json, contract.txt, discovery.txt (with --issue), impact.dot (callers and what covers them),
 crossdep.dot (crossdep's own graph around the changed services), plan.dot (Sarathi's
-plan graph), result.json and change.diff (the commit, or what a failed run left in the tree).
+plan graph), result.json, scorecard.json (the run's scorecard) and change.diff (the commit, or what
+a failed run left in the tree).
 
 Needs git, network (to fetch robot-shop at a pinned commit, unless --robot-shop
 points at a checkout) and the crossdep binary on PATH or via --crossdep.
@@ -39,7 +40,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from sarathi import impact
+from sarathi import impact, scorecard
 from sarathi.backends import ClaudeBackend, FakeBackend
 from sarathi.commander import Commander, RunConfig
 from sarathi.council import ClaudeCouncil, Council, FakeCouncil
@@ -299,6 +300,7 @@ def write_outputs(d: Path, out, store: Store, graph: CrossdepGraph, repo: Path, 
         "security_notes": out.security_notes,
     }
     (d / "result.json").write_text(json.dumps(result, indent=2))
+    scorecard.write(store, out.run_id, extra_dir=d)  # scorecard.json beside result.json, and in the run store
     (d / "plan.dot").write_text(store.to_dot(out.run_id))
     (d / "plan.txt").write_text(store.render(out.run_id) + "\n")
     if out.discovery is not None:

@@ -2,7 +2,7 @@
 
 How Sarathi runs Claude Code from one prompt to a finished branch, part by part.
 
-**On this page:** [The loop](#the-loop) · [Ticket input and discovery](#ticket-input-and-discovery) · [Goal contract](#goal-contract) · [Checks](#checks) · [Approval](#approval) · [Baseline and check lint](#baseline-and-check-lint) · [Stop hook and verifier](#stop-hook-and-verifier) · [Replan and stuck](#replan-and-stuck) · [Review council and check refinement](#review-council-and-check-refinement) · [Guard hook](#guard-hook) · [Budget](#budget) · [Plan graph](#plan-graph) · [Delivery](#delivery)
+**On this page:** [The loop](#the-loop) · [Ticket input and discovery](#ticket-input-and-discovery) · [Goal contract](#goal-contract) · [Checks](#checks) · [Approval](#approval) · [Baseline and check lint](#baseline-and-check-lint) · [Stop hook and verifier](#stop-hook-and-verifier) · [Replan and stuck](#replan-and-stuck) · [Review council and check refinement](#review-council-and-check-refinement) · [Guard hook](#guard-hook) · [Budget](#budget) · [Scorecard](#scorecard) · [Plan graph](#plan-graph) · [Delivery](#delivery)
 
 ## The loop
 
@@ -92,8 +92,8 @@ skips it. What it may do is enforced in code, not by its prompt:
   `search`, `read`, ...). Anything that sounds like a write (`create`, `update`,
   `comment`, `transition`, ...) is refused before it runs. Sarathi never installs,
   adds or signs in to a server.
-- It has its own budget (`--explore-budget`, default $0.50, never more than what
-  is left of the run's budget) and turn limit.
+- It has its own cap (`--explore-budget`; by default 10% of `--budget`, which
+  is $0.50 of $5, see [Budget](#budget)) and turn limit.
 
 If the discovery agent fails (an error, or no answer), the run warns that it
 went on without it, and the stage is recorded as failed, not as a stage that
@@ -282,24 +282,61 @@ functions are also fingerprinted before work and re-checked after every attempt.
 ## Budget
 
 One budget covers the run (`--budget`, default $5). Every model call counts
-against it:
+against it: the loop planner (`--loop auto`, capped at $0.10), the discovery
+agent and the relevance reviewers, research and design, the contract and
+review checks, council seats, each attempt, each security review round, and
+check refinement.
 
-- the loop planner (`--loop auto`, capped at $0.10),
-- the discovery agent (capped at $0.50, `--explore-budget`) and the relevance
-  reviewers,
-- research and design (capped at $0.30 each),
-- the contract and review checks,
-- council seats,
-- each attempt,
-- each security review round (capped at $0.25),
-- check refinement.
+**Stage caps follow the budget.** Four stages have their own cap. With no flag,
+the cap is a share of `--budget`:
 
-These per-stage figures are caps, not measured costs, and no capped stage gets
-more than what is left of the run's budget. Contract derivation, review checks,
-check refinement and the relevance review are not capped mid-call. Sarathi
-checks the total before each attempt, and passes what is left to the SDK as
-`max_budget_usd` for the worker and each capped stage. Both are checked after a
-model turn, so one turn can go slightly over.
+| Stage | Share of `--budget` | At the default $5 | Flag for a hard cap |
+| --- | --- | --- | --- |
+| Discovery agent | 10% | $0.50 | `--explore-budget` |
+| Research | 6% | $0.30 | `--research-budget` |
+| Design | 6% | $0.30 | `--design-budget` |
+| Security review, per round | 5% | $0.25 | `--security-budget` |
+
+A stage that needs more than its share may borrow up to one more share from
+budget that is unspent and not reserved, so design doesn't fail at $0.30 while
+most of a $5 budget is left. The stage's node on the plan graph records its
+share and what it borrowed. A cap you set with a `--*-budget` flag is a hard
+cap: the stage gets that figure and never borrows. These figures are caps, not
+measured costs.
+
+**The reserve.** A change that passes its checks still needs the security
+review before it can be delivered. So when the security review is on the plan,
+one round's cap is kept back as a reserve (5% of `--budget`, or
+`--security-budget`). Delivery is git only and needs none. Attempts, optional
+stages, the council and check refinement can only spend what is left after the
+reserve. Before each attempt Sarathi checks that amount: if nothing is left, or
+less than the last attempt cost, the run stops as `over_budget` before starting
+an attempt it can't finish, and says so. The first attempt has no earlier cost
+to go by, so it only needs something left to spend.
+
+**The buffer.** `--budget-buffer` (default 0) is an amount the run may spend on
+top of `--budget`, only to finish work it already started: an attempt in
+flight, the security review of a change that passed, and delivery. No new
+attempt, optional stage or council review starts on the buffer. When a run uses
+it, the run prints a warning and the amount is stored with the run. With no
+buffer, a change that passes with the cap already spent stops as `over_budget`
+before the security review, undelivered, with the reason.
+
+Contract derivation, review checks, check refinement and the relevance review
+are not capped mid-call. The worker gets what is left after the reserve as the
+SDK's `max_budget_usd`, and each capped stage gets its cap the same way. The
+SDK checks after a model turn, so one turn can go over. The reserve and the
+buffer are there to absorb that.
+
+**Where the money went.** Every dollar sits on a plan-graph node, including the
+planner, the relevance review, contract derivation, review checks (on the
+verification that ran them) and check refinement. `sarathi show <run>` prints
+spend by stage, the cap, the buffer used and the reserve. When money stopped
+the run, its last line says why, and the same reason is in the run's warnings
+and log.
+
+The buffer, the reserve and borrowing have run only with scripted models, in
+tests.
 
 The SDK reports what a model call cost only when the call finishes. If a run is
 killed mid-call (Ctrl-C, `kill`, a stopped job), that call's dollars are not in
@@ -309,9 +346,34 @@ a chance to say so (`kill -9`, a crash, a closed laptop) is marked `stopped` the
 next time any `sarathi` command opens the state file.
 
 `sarathi contract` on its own has no run-wide cap. Discovery, research, design
-and the planner keep their own caps there; contract derivation and the
+and the planner keep their own caps there (the shares are taken of $5, with no
+borrowing); contract derivation and the
 plan-gate council don't. For the cheapest first look, pass `--loop rules
 --no-explore --research off --design off --council off`.
+
+## Scorecard
+
+Every run measures itself. When a run ends it writes `scorecard.json`, and
+`sarathi show <run>` prints it:
+
+| Field | What it records |
+| --- | --- |
+| `checks` | Blocking checks passed of the total at the last verification, how many failed before any work (the baseline), the attempts, and how often the Stop hook and the verifier each sent the work back |
+| `findings` | Council and security findings: raised, fixed (a blocking finding the same reviewer no longer raised when it looked again), dismissed (it did not block; kept as a note) and still open |
+| `stages` | Which stages ran, what each cost and which changed the outcome (the run's `stage_effects`) |
+| `cost` | The total, the spend per stage, spend that is on no stage (`unattributed_usd`, 0 for new runs), the cap, the buffer and how much of it was used, and the reserve |
+| `questions` | Gates that asked you (the contract approval, a check a reviewer wanted replaced), how many you approved, and contract edits (checks refined, checks reviewers added) |
+| `time` | Wall clock in all and per stage |
+
+The scorecard is kept in the run store, **outside the repo the run changed**:
+`runs/<run id>/scorecard.json` beside the state file (so under `$SARATHI_HOME`
+by default), and on the run's row in the state file. If the state file is
+inside the repo, the file goes under `$SARATHI_HOME` instead. It is built from
+the plan graph and the log alone, so `sarathi show` can also print one for a
+run that was stopped or crashed.
+
+A scorecard has no baseline. It says what one run did; it can't show that
+Sarathi did better than Claude Code alone.
 
 ## Plan graph
 
