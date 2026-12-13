@@ -171,3 +171,42 @@ def test_cli_here_round_trip(repo, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"cwd": str(repo)})))
     assert cli.main(["here", "gate"]) == 0
     assert json.loads(capsys.readouterr().out)["decision"] == "block"
+
+
+def test_audit_lists_a_runs_activity_in_time_order(repo, tmp_path, capsys):
+    db = tmp_path / "state.db"
+    store = Store(db)
+    rid = store.create_run("fix add", str(repo), 10.0)
+    store.log(rid, "run", "started")
+    imp = store.add_node(rid, "implement", "Worker", attempt=1)
+    store.add_cost(rid, imp, 2.5)
+    store.set_node(imp, "done")
+    v = store.add_node(rid, "verify", "Check", attempt=1)
+    results = [{"id": "a", "passed": True, "blocking": True}, {"id": "b", "passed": False, "blocking": False}]
+    store.set_node(v, "failed", {"results": results})
+    store.log(rid, "council", "scope seat approves\nsecond line", v)
+    store.close()
+
+    st = livestatus.for_repo(repo, db=str(db))
+    got = livestatus.audit(st, repo, db=str(db))
+    texts = [r["text"] for r in got["rows"]]
+    assert got["left_usd"] == 7.5
+    assert texts[0] == "started" and "implement (try 1) started: Worker" in texts
+    assert "model call $2.5000" in texts and "implement (try 1) done · $2.50" in texts
+    assert "PASS a" in texts and "FAIL b (advisory)" in texts
+    assert "scope seat approves" in texts and "second line" in texts  # a verdict keeps its lines
+    assert [r["ts"] for r in got["rows"]] == sorted(r["ts"] for r in got["rows"])
+    assert next(r for r in got["rows"] if r["text"].startswith("model call"))["stage"] == "implement"
+
+    assert cli.main(["--db", str(db), "status", "--repo", str(repo), "--json", "--audit"]) == 0
+    assert json.loads(capsys.readouterr().out)["audit"]["rows"]
+    assert cli.main(["--db", str(db), "status", "--repo", str(repo), "--json"]) == 0
+    assert "audit" not in json.loads(capsys.readouterr().out)  # only when asked
+
+
+def test_audit_for_assisted_mode_shows_the_contract_and_your_decision(repo):
+    assert livestatus.audit(None, repo) == {"rows": [], "left_usd": None}
+    here.propose(repo, CONTRACT)
+    here.approve(repo)
+    got = livestatus.audit(livestatus.for_repo(repo), repo)
+    assert [r["text"] for r in got["rows"]] == ["contract proposed", "contract approved by you"]

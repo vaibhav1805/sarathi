@@ -241,10 +241,12 @@ All take `--repo` (default: the current folder).
 
 ## `sarathi status` and `sarathi statusline`
 
-`sarathi status [--repo PATH] [--json] [--since TIME]` prints one line on where Sarathi
+`sarathi status [--repo PATH] [--json] [--since TIME] [--audit]` prints one line on where Sarathi
 stands for a repo: an assisted contract, a run waiting for approval, or the newest run.
 `--json` adds `line`, `notices` (alerts and finishes after `--since`) and `now`; the
-plugin's mod uses it. `sarathi statusline` is the command for Claude Code's
+plugin's mod uses it. With `--json`, `--audit` adds `audit`: the run's activity rows in
+time order (stages, paid model calls, checks, verdicts, gates) and `left_usd`, which
+the mod's side panel draws. `sarathi statusline` is the command for Claude Code's
 `statusLine` setting: it reads the session's JSON on stdin and never fails.
 
 ## Environment variables

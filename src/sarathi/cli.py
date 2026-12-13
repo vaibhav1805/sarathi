@@ -506,7 +506,8 @@ def cmd_status(args: argparse.Namespace) -> int:
 
     status = livestatus.for_repo(args.repo or os.getcwd(), db=args.db)
     if args.json:
-        print(livestatus.to_json(status, since=args.since))
+        rows = livestatus.audit(status, args.repo or os.getcwd(), db=args.db) if args.audit else None
+        print(livestatus.to_json(status, since=args.since, audit_of=rows))
     else:
         print(livestatus.line(status) or "no Sarathi run for this repo")
     return 0
@@ -769,6 +770,7 @@ def main(argv: list[str] | None = None) -> int:
     st.add_argument("--repo", default=None)
     st.add_argument("--json", action="store_true")
     st.add_argument("--since", type=float, default=None, help="with --json: list notices newer than this time")
+    st.add_argument("--audit", action="store_true", help="with --json: add the run's activity rows (the mod's side panel)")
     st.set_defaults(func=cmd_status)
 
     sl = sub.add_parser("statusline", help="Claude Code statusLine command: reads the session JSON on stdin")
