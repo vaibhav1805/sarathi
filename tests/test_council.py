@@ -287,8 +287,8 @@ def test_council_never_runs_on_failing_work(repo, tmp_path):
 
 def test_budget_gone_before_the_change_gate_skips_the_council_and_keeps_the_floor(repo, tmp_path):
     fb = FakeBackend(CONTRACT, steps=[rename], cost_per_call=0.5)
-    # $0.01 is kept back for the security review, so the worker's one $0.50 turn uses up the rest
-    out, _, fc, store = _run(repo, tmp_path, {}, fb=fb, budget_usd=1.02, security_budget_usd=0.01)
+    # $0.15 is kept back for the security review, so the contract and the worker's one turn leave $0.05: under a call
+    out, _, fc, store = _run(repo, tmp_path, {}, fb=fb, budget_usd=1.2, security_budget_usd=0.15)
     assert out.status == "done" and any("skipped the council's review of the change" in w for w in out.warnings)
     asked = [a["key"] for a in fc.asked]
     assert "change:scope" not in asked and "change:security" in asked  # the reserve paid for the security review

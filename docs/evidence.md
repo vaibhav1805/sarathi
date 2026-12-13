@@ -21,13 +21,11 @@ discovery agent, the review council and the [self-shaping loop](loop.md) (the
 loop planner, the research, design and security stages, the scanners and
 `--research-web`). Those are tested with scripted models only. A default run
 today makes more model calls than these runs did: one planner call (capped at
-$0.10), a security review ($0.25 a round at the default $5 budget), and, when
-the planner picks them, discovery ($0.50), research and design ($0.30 each)
-and council reviewers. Those stage figures are shares of `--budget`, and with
-no flag a stage may borrow up to one more share, so each can spend up to twice
-its figure; see [budget](concepts.md#budget). So a re-run won't reproduce these
-figures, and the real cost of a default run today hasn't been measured. The
-shares are defaults, not measured costs.
+$0.10), a security review, and, when the planner picks them, discovery,
+research, design and council reviewers. All of them spend from one pool
+(`--budget`, default $200); see [budget](concepts.md#budget). So a re-run won't
+reproduce these figures, and the real cost of a default run today hasn't been
+measured.
 
 ## textkit with a real model
 

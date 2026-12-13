@@ -86,6 +86,15 @@ def _ticket(args: argparse.Namespace):
         raise SystemExit(f"sarathi: could not read {args.issue}: {exc}") from None
 
 
+def _budget(args: argparse.Namespace) -> float | None:
+    """The run's cap: --budget, or none with --no-budget, or the default pool when neither is given."""
+    from .commander import DEFAULT_BUDGET_USD
+
+    if getattr(args, "no_budget", False):
+        return None
+    return DEFAULT_BUDGET_USD if args.budget is None else args.budget
+
+
 def _context_cfg(args: argparse.Namespace) -> dict:
     """Discovery switches shared by run (in the terminal and from Claude Code) and contract."""
     return {
@@ -119,7 +128,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     _workspace_crossdep(args)
     store = Store(args.db)
     cfg = RunConfig(
-        budget_usd=args.budget,
+        budget_usd=_budget(args),
         budget_buffer_usd=args.budget_buffer,
         max_attempts=args.max_attempts,
         open_pr=args.pr,
@@ -169,7 +178,7 @@ def _run_job(args: argparse.Namespace) -> int:
         _workspace_crossdep(args)
         store = Store(args.db)
         cfg = RunConfig(
-            budget_usd=args.budget,
+            budget_usd=_budget(args),
             budget_buffer_usd=args.budget_buffer,
             max_attempts=args.max_attempts,
             open_pr=args.pr,
@@ -237,9 +246,7 @@ def cmd_contract(args: argparse.Namespace) -> int:
     ticket = _ticket(args)
     _workspace_crossdep(args)
     store = Store(args.db)
-    cfg = RunConfig(
-        budget_usd=None, deliver=False, crossdep_db=args.crossdep_db, impact_depth=args.impact_depth, **_context_cfg(args)
-    )
+    cfg = RunConfig(deliver=False, crossdep_db=args.crossdep_db, impact_depth=args.impact_depth, **_context_cfg(args))
     backend = _backend(args)
     out = Commander(backend, store, cfg, council=_council(args, backend), stop_at_contract=True).run(
         args.prompt or "", args.repo, ticket=ticket
@@ -496,7 +503,7 @@ def main(argv: list[str] | None = None) -> int:
             "--explore-budget",
             type=float,
             default=None,
-            help="hard cost cap for the discovery agent in USD (default: 10%% of --budget, and it may borrow as much again)",
+            help="hard cost cap for the discovery agent in USD (default: none; it spends from the run's shared pool)",
         )
         sp.add_argument("--no-relevance", action="store_true", help="keep everything discovery found (no relevance review)")
         loop_flags(sp)
@@ -518,21 +525,20 @@ def main(argv: list[str] | None = None) -> int:
             help="security review of the change; part of the floor for code changes, off only by your choice",
         )
         sp.add_argument("--research-web", action="store_true", help="let the research stage search the web (off by default)")
-        share = "of --budget, and it may borrow as much again from unspent budget"
+        pool = "default: none; it spends from the run's shared pool"
         sp.add_argument(
             "--research-budget",
             type=float,
             default=None,
-            help=f"hard cost cap for the research stage in USD (default: 6%% {share})",
+            help=f"hard cost cap for the research stage in USD ({pool})",
         )
-        sp.add_argument(
-            "--design-budget", type=float, default=None, help=f"hard cost cap for the design stage in USD (default: 6%% {share})"
-        )
+        sp.add_argument("--design-budget", type=float, default=None, help=f"hard cost cap for the design stage in USD ({pool})")
         sp.add_argument(
             "--security-budget",
             type=float,
             default=None,
-            help=f"hard cost cap per security review round in USD (default: 5%% {share}; one round's cap is kept in reserve)",
+            help="hard cost cap per security review round in USD, and the reserve kept for it "
+            "(default: 5%% of --budget, kept back from the shared pool for the security review and delivery)",
         )
         sp.add_argument(
             "--security-rounds",
@@ -551,7 +557,20 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--issue", help=issue_help)
     common(r)
     ticket_flags(r)
-    r.add_argument("--budget", type=float, default=5.0, help="cost cap for the whole run in USD (default 5)")
+    money = r.add_mutually_exclusive_group()
+    money.add_argument(
+        "--budget",
+        type=float,
+        default=None,
+        help="cost cap for the whole run in USD: one shared pool, with 5%% kept for the security review and "
+        "delivery (default 200)",
+    )
+    money.add_argument(
+        "--no-budget",
+        action="store_true",
+        help="no cost cap at all: every stage spends what it needs; spend is still recorded, and the attempt limit "
+        "and the stall guard still stop a run that goes nowhere",
+    )
     r.add_argument(
         "--budget-buffer",
         type=float,

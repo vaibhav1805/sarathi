@@ -100,7 +100,7 @@ The MCP tools:
 
 | Tool | Does |
 | --- | --- |
-| `start_run` | `task` or `issue` (a GitHub issue, Jira key or exported issue, as for `run --issue`), and optionally `repo`, `budget_usd` (default 5), `open_pr`, `max_attempts`, `wait_seconds`. Derives the contract, asks you, starts on your yes |
+| `start_run` | `task` or `issue` (a GitHub issue, Jira key or exported issue, as for `run --issue`), and optionally `repo`, `budget_usd` (default 200), `open_pr`, `max_attempts`, `wait_seconds`. Derives the contract, asks you, starts on your yes |
 | `approve_contract` | Shows a waiting contract to you again |
 | `run_status` | State, contract, plan graph, cost, and the branch or PR |
 | `list_runs` | Runs started this way |

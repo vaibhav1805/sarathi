@@ -60,7 +60,7 @@ def test_a_scripted_run_writes_a_valid_scorecard_with_every_field(done, tmp_path
     assert sum(cost["by_stage"].values()) == pytest.approx(cost["total_usd"])
     assert set(cost["by_stage"]) == {"contract", "implement", "verify", "security"}
     assert (cost["cap_usd"], cost["buffer_usd"], cost["buffer_used_usd"]) == (1.0, 0.0, 0.0)
-    assert cost["reserve_usd"] == pytest.approx(0.05)
+    assert cost["reserve_usd"] == pytest.approx(0.10)  # 5% of $1.00 is under one $0.10 call, so the reserve is one call
     assert card["questions"] == {"gates_asked": 1, "approvals": 1, "contract_edits": 0}
     assert card["time"]["total_seconds"] > 0 and {"implement", "verify", "deliver"} <= set(card["time"]["by_stage"])
     assert card["time"]["total_seconds"] >= card["time"]["by_stage"]["implement"] > 0
@@ -191,7 +191,7 @@ def test_show_prints_the_scorecard_and_spend_by_stage(done, tmp_path, capsys):
     assert "work sent back 1x by the Stop hook, 0x by the verifier" in shown
     assert "security findings: 0 raised, 0 fixed, 0 dismissed" in shown
     assert "spend by stage:" in shown and "contract   $0.0100" in shown and "implement  $0.0200" in shown
-    assert "total $0.0500 | cap $1.00 | buffer used $0.00 of $0.00 | floor reserve $0.05" in shown
+    assert "total $0.0500 | cap $1.00 | buffer used $0.00 of $0.00 | floor reserve $0.10" in shown
     assert "questions to you: 1 asked, 1 approved; 0 contract edit(s)" in shown
     assert "time: " in shown and "stopped:" not in shown
 
@@ -203,7 +203,7 @@ def test_show_says_why_money_stopped_a_run(sample_repo, tmp_path, capsys):
     shown = _show(tmp_path / "state.db", out.run_id, capsys)
     assert out.status == "over_budget"
     assert shown.rstrip().splitlines()[-1] == "stopped: " + store.run(out.run_id)["stop_reason"]  # the final line
-    assert "scorecard (over_budget):" in shown and "floor reserve $0.03" in shown
+    assert "scorecard (over_budget):" in shown and "floor reserve $0.10" in shown
 
 
 def test_show_builds_the_scorecard_for_a_run_that_never_finished(sample_repo, tmp_path, capsys):

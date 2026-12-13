@@ -42,9 +42,9 @@ approval only if it grew. See [the loop](../loop.md).
 | `--design` | `auto` | Design stage (how this repo should make the change): `auto`, `off`, `always`. With `off`, a failed attempt doesn't add design either |
 | `--security` | `auto` | Security review of the finished change, part of the floor for every code change. `off` only by your choice, with a warning. `always` is accepted and today behaves like `auto`, since every code change already gets the review |
 | `--research-web` | off | Let the research stage search and fetch the web, and look for existing tools (prior art) whenever it runs on a change, recording what it found or why it found none |
-| `--research-budget` | 6% of `--budget` | A hard cost cap for the research stage, in USD. Without the flag the cap is the share ($0.30 of $5), and the stage may borrow up to one more share from unspent budget that is not reserved |
-| `--design-budget` | 6% of `--budget` | The same for the design stage |
-| `--security-budget` | 5% of `--budget` | A hard cost cap per security review round, in USD ($0.25 of $5 without the flag). Without the flag a round may borrow up to one more share from unspent budget under `--budget`; the buffer is never borrowed. One round's cap is kept back as the reserve |
+| `--research-budget` | none | A hard cost cap for the research stage, in USD. Without the flag the stage spends from the run's shared pool |
+| `--design-budget` | none | The same for the design stage |
+| `--security-budget` | 5% of `--budget`, at least $0.10 | A hard cost cap per security review round, in USD ($10 of $200 without the flag). One round's cap is kept back as the reserve, for the security review and delivery |
 | `--security-rounds` | `2` | Times high or critical security findings may send the work back, within `--max-attempts`, before the run stops as `stuck` |
 | `--no-scanners` | off | Don't run bandit, gitleaks or semgrep on the changed files, even when installed |
 
@@ -57,7 +57,7 @@ approval only if it grew. See [the loop](../loop.md).
 | `--no-local-tools` | off | Discovery agent: don't run local tools (`kubectl`, `helm`, `gh`, ...) |
 | `--no-workspace` | off | Discovery agent: don't read the workspace's other repos |
 | `--mcp-config FILE` | | Another MCP config file (JSON with `mcpServers`) to read as well; repeatable |
-| `--explore-budget` | 10% of `--budget` | A hard cost cap for the discovery agent, in USD. Without the flag the cap is the share ($0.50 of $5), and the agent may borrow up to one more share from unspent budget that is not reserved |
+| `--explore-budget` | none | A hard cost cap for the discovery agent, in USD. Without the flag the agent spends from the run's shared pool |
 | `--no-relevance` | off | Keep everything discovery found instead of dropping what reviewers call unrelated |
 
 **Review council**
@@ -71,9 +71,10 @@ approval only if it grew. See [the loop](../loop.md).
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--budget` | `5` | Cost cap for the whole run, in USD. Every stage counts toward it. One security round's cap is kept back as a reserve, so attempts and optional stages spend only the rest. If that can't cover another attempt, the run stops as `over_budget` before starting it, with the reason |
+| `--budget` | `200` | Cost cap for the whole run, in USD: one pool every stage spends from. One security round's cap is kept back as a reserve, so attempts and optional stages spend only the rest. No model call starts with less than $0.10. If what is left can't cover another attempt, the run stops as `over_budget` before starting it, with the reason |
+| `--no-budget` | off | No cost cap and no reserve: every stage spends what it needs. Spend is still recorded, stage flags are still hard caps, and the run still stops after `--max-attempts` or when it stalls. An error together with `--budget` |
 | `--budget-buffer` | `0` | USD the run may spend on top of `--budget`, only to finish work already started: an attempt in flight, the security review and delivery. Nothing new starts on it. Using it prints a warning and is stored with the run. See [budget](../concepts.md#budget) |
-| `--max-attempts` | `3` | Fresh attempts before the run fails |
+| `--max-attempts` | `3` | Fresh attempts before the run fails. Whatever the budget, the run also stops as `stuck` when two attempts in a row fail at least as many checks as the best attempt so far |
 | `--no-stop-on-repeat` | off | Keep going when the same checks fail on two attempts in a row |
 | `--no-refine` | off | Stop as `stuck` without asking a separate reviewer whether the failing check is wrong |
 
@@ -115,8 +116,8 @@ delivery flags and `--contract`, with the same defaults, plus:
 | --- | --- | --- |
 | `--out FILE` | | Write the contract JSON here, for `run --contract` |
 
-There is no run budget cap. The planner, discovery, research and design keep
-their own caps (the shares are taken of $5, with no borrowing); contract derivation and the plan-gate council have none. For
+It uses the default $200 pool. The planner is capped at $0.10, discovery,
+research and design spend from the pool unless their flags set hard caps, and contract derivation and the plan-gate council are not capped mid-call. For
 the cheapest look at a contract, turn the optional stages off:
 
 ```bash

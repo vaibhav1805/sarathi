@@ -33,15 +33,18 @@ from .store import Store
 from .ticket import Ticket
 from .verifier import Report, Verifier
 
-# A stage cap nobody set is a share of the run's cap. At the default $5 these are $0.50, $0.30, $0.30 and $0.25.
-SHARES = {"explore": 0.10, "research": 0.06, "design": 0.06, "security": 0.05}
-BORROW = 1.0  # a stage that needs more than its share may borrow up to this many more shares from unspent budget
+# The budget (issue #38): one pool every stage spends from, and a reserve only the security review and
+# delivery may use. With no budget flag a run gets DEFAULT_BUDGET_USD; `--no-budget` (budget_usd=None) has no cap.
+DEFAULT_BUDGET_USD = 200.0
+RESERVE_SHARE = 0.05  # the reserve, unless --security-budget sets one round's cap: $10 of the default $200
+STALL_ROUNDS = 2  # attempts in a row that fail no fewer checks than the best one so far before the run stops
+MIN_CALL_USD = 0.10  # no model call starts with a cap below this; a review cut off mid-answer is worth nothing (#40)
 EPS = 1e-9
 
 
 @dataclass
 class RunConfig:
-    budget_usd: float | None = 5.0
+    budget_usd: float | None = DEFAULT_BUDGET_USD  # None = no cap at all (`--no-budget`)
     # May be spent past the cap, only to finish work already started: an attempt in flight, the security
     # review, delivery. No new attempt and no optional stage starts on it.
     budget_buffer_usd: float = 0.0
@@ -62,8 +65,7 @@ class RunConfig:
     mcp_home: str | None = None  # where ~/.claude.json lives (default $HOME)
     mcp_configs: list[str] = field(default_factory=list)  # more MCP config files to read
     workspace_repos: list[str] | None = None  # default: the workspace from `sarathi init` that holds the repo
-    # The stage caps: None = a share of the run's cap (SHARES) that may borrow from unspent budget;
-    # a figure is a hard cap with no borrowing.
+    # The stage caps: None = the stage spends from the shared pool; a figure is a hard cap for that stage.
     explore_budget_usd: float | None = None
     explore_turns: int = 30
     explore_items: int = 12
@@ -79,7 +81,7 @@ class RunConfig:
     security_budget_usd: float | None = None  # per review round; one round's cap is kept in reserve
     security_rounds: int = 2  # high or critical findings send the work back at most this many times
     research_web: bool = False  # let the research stage search the web
-    floor_cap_usd: float = 5.0  # the cap a code change gets when none was set
+    min_call_usd: float = MIN_CALL_USD  # the least a model call may start with; less left is "not enough budget"
     scanners: bool = True  # run bandit, gitleaks, semgrep on the change when already installed
 
 
@@ -105,20 +107,21 @@ class Outcome:
 
 class _BackendReviewer:
     """Answers kind=review checks with the backend's reviewer. Each call is capped by what the run may
-    still spend on it (`budget`); with nothing left the check is not run, and so does not pass."""
+    still spend on it (`budget`); with less than `min_usd` left the check is not run, and so does not pass."""
 
     def __init__(
         self,
         backend: Backend,
         on_cost: Callable[[float], None],
         budget: Callable[[], float | None] = lambda: None,
+        min_usd: float = MIN_CALL_USD,
     ) -> None:
-        self.backend, self.on_cost, self.budget = backend, on_cost, budget
+        self.backend, self.on_cost, self.budget, self.min_usd = backend, on_cost, budget, min_usd
 
     def review(self, question, repo, contract):
         cap = self.budget()
-        if cap is not None and cap <= EPS:
-            return False, "not run: the run's budget is spent, so this review check could not be paid for"
+        if cap is not None and cap < self.min_usd - EPS:
+            return False, (f"{backends.NOT_PAID} ${cap:.2f} was left for it, under the ${self.min_usd:.2f} a review call needs")
         ok, why, cost = self.backend.review(question, repo, contract, budget_usd=cap)
         self.on_cost(cost)
         return ok, why
@@ -147,7 +150,7 @@ class Commander:
         self.echo = echo or (lambda s: None)
         self.graph = graph
         self.run_id: str | None = None  # the current run, for callers that report on it while it runs
-        self._cap: float | None = self.cfg.budget_usd  # the run's cost cap (the floor sets one for code changes)
+        self._cap: float | None = self.cfg.budget_usd  # the run's cost cap; None = `--no-budget`
         self._plan: stages.LoopPlan | None = None
         self._fx: dict[str, dict] = {}  # stage -> {"changed": bool | None, "how": str}
         self._security_blocks = 0
@@ -160,9 +163,10 @@ class Commander:
         self._floor_checks = False  # review checks run for the security review, so they may use the reserve and buffer
 
     # -- helpers ------------------------------------------------------------
-    # The budget has two limits. New or optional work (an attempt, a stage, the council, refinement) may
-    # spend what is left of the cap after the reserve. Floor work already owed (the security review of a
-    # change that passed, delivery) may spend what is left of the cap plus the buffer.
+    # The budget is one pool with two limits. Any stage, attempt, council or refinement may spend what is
+    # left of the cap after the reserve. Floor work already owed (the security review of a change that
+    # passed, delivery) may also spend the reserve and the buffer. With no cap, nothing is limited, and the
+    # stall guard and the attempt limit are what stop a run that is going nowhere.
     def _spent(self, run_id: str) -> float:
         return self.store.run(run_id)["cost_usd"]
 
@@ -189,48 +193,56 @@ class Commander:
         return max(0.0, self._cap + self._buffer() - self._spent(run_id))
 
     def _over_budget(self, run_id: str) -> bool:
+        """True when what is left for new work cannot pay for even one model call."""
         left = self._spendable(run_id)
-        return left is not None and left <= EPS
+        return left is not None and left < self._min_call() - EPS
+
+    def _min_call(self) -> float:
+        return max(0.0, self.cfg.min_call_usd)
 
     def _security_round_cap(self) -> float:
-        """One security round's cap: the flag when set, else its share of the run's cap. Also the reserve."""
+        """One security round's cap: the flag when set, else RESERVE_SHARE of the run's cap, and never less than
+        one model call's minimum. Also the reserve. With no cap (`--no-budget`) there is no round cap and no reserve."""
         cap = self.cfg.security_budget_usd
         if cap is not None:
             return cap
-        return SHARES["security"] * (self._cap if self._cap is not None else self.cfg.floor_cap_usd)
+        return max(RESERVE_SHARE * self._cap, self._min_call()) if self._cap is not None else 0.0
 
     def _review_cap(self, run_id: str) -> float | None:
         """What one review check may spend: what new work may spend, or, for the checks the security review
         runs again, what floor work may spend (the reserve and the buffer)."""
         return self._owed(run_id) if self._floor_checks else self._spendable(run_id)
 
-    def _stage_cap(self, run_id: str, stage: str) -> tuple[float, dict]:
+    def _stage_cap(self, run_id: str, stage: str) -> tuple[float | None, dict]:
         """The cap one stage call gets, and what to record about it on the stage's node.
 
-        A cap a person set is a hard cap. An unset cap is a share of the run's cap, and the stage may
-        borrow up to BORROW more shares from budget that is unspent and not reserved. The SDK gets share
-        plus borrow limit in one call, because a stage session that hit its cap cannot be resumed."""
+        A stage flag (`--design-budget` and the like) is a hard cap for that stage. Without one the stage
+        spends from the shared pool: what is left after the reserve, or for the security review, what is
+        left with the reserve and the buffer. None means no cap at all (`--no-budget`, no stage flag)."""
         explicit = getattr(self.cfg, f"{stage}_budget_usd")
         left = self._owed(run_id) if stage == "security" else self._spendable(run_id)
         if explicit is not None:
             cap = explicit if left is None else min(explicit, left)
             return cap, {"cap": round(cap, 6), "set_by": "flag"}
-        share = SHARES[stage] * (self._cap if self._cap is not None else self.cfg.floor_cap_usd)
-        if left is None or self._cap is None:  # no run cap (`sarathi contract`): nothing to borrow from
-            cap = share
-        elif stage == "security":  # its share is the reserve (the buffer covers it); it borrows only from the cap
-            cap = min(max(share, min(share * (1 + BORROW), self._cap - self._spent(run_id))), left)
-        else:
-            cap = min(share * (1 + BORROW), left)
-        return cap, {"share": round(share, 6), "cap": round(cap, 6), "set_by": "share"}
+        return left, {"cap": None if left is None else round(left, 6), "set_by": "pool"}
+
+    def _too_little(self, cap: float | None) -> bool:
+        """A cap that cannot pay for one model call: the call would be cut off before it answers."""
+        return cap is not None and cap < self._min_call() - EPS
 
     @staticmethod
     def _budget_used(info: dict, cost: float) -> dict:
-        """The stage's budget record once its cost is known: how much of it came from beyond its share."""
-        out = {**info, "spent": round(cost, 6)}
-        if "share" in info:
-            out["borrowed"] = round(max(0.0, cost - info["share"]), 6)
-        return out
+        """The stage's budget record once its cost is known."""
+        return {**info, "spent": round(cost, 6)}
+
+    @staticmethod
+    def _unpaid(report: Report) -> list[str]:
+        """The failing checks that failed only because the budget could not pay for them, when that is all
+        that failed. Another attempt cannot fix those; only more budget can."""
+        fails = report.failures
+        if not fails or not all(f.detail.startswith(backends.NOT_PAID) for f in fails):
+            return []
+        return [f.id for f in fails]
 
     def _money_stop(self, out: Outcome, run_id: str, msg: str, node: str | None = None) -> str:
         """Record why money stops the run: a warning, the log, the terminal, and (in `_finish`) the run itself."""
@@ -240,19 +252,40 @@ class Commander:
         self.echo("warning: " + msg)
         return "over_budget"
 
+    def _skip_for_money(self, out: Outcome | None, run_id: str, node: str, stage: str, cap: float | None, info: dict) -> None:
+        """An optional stage that cannot be paid for is skipped with a warning; the run goes on."""
+        msg = f"skipped the {stage} stage: ${cap or 0.0:.2f} is left for it, under the ${self._min_call():.2f} a model call needs"
+        self.store.set_node(node, "skipped", {"reason": "not enough budget", "budget": info})
+        if out is not None:
+            out.warnings.append(msg)
+        self.store.log(run_id, "warning", msg, node)
+        self.echo("warning: " + msg)
+        self._fx[stage] = {"changed": None, "how": "did not run: not enough budget", "ran": False}
+
+    def _money_left(self, run_id: str) -> str:
+        """Where the money stands, for a stop message."""
+        if self._cap is None:
+            return f"${self._spent(run_id):.2f} spent, no cap"
+        return (
+            f"${self._spent(run_id):.2f} spent of the ${self._cap:.2f} cap, ${self._reserve():.2f} kept for the security review"
+        )
+
     def _attempt_gate(self, run_id: str, attempt: int, last_cost: float | None) -> str:
         """Why this attempt cannot start, or "". The first attempt has no cost to go by, so it only needs
-        something to spend; later ones need at least what the last attempt cost, with the reserve kept back."""
+        enough for one model call; later ones need at least what the last attempt cost, with the reserve kept back."""
         left = self._spendable(run_id)
-        if left is None or (left > EPS and (last_cost is None or left >= last_cost - EPS)):
+        enough = left is not None and left >= self._min_call() - EPS
+        if left is None or (enough and (last_cost is None or left >= last_cost - EPS)):
             return ""
         assert self._cap is not None
         reserve = self._reserve()
         msg = f"stopped before attempt {attempt}: ${left:.2f} is left of the ${self._cap:.2f} cap"
         if reserve:
             msg += f" once ${reserve:.2f} is kept for the security review"
-        if last_cost is not None and left > EPS:
+        if last_cost is not None and enough:
             msg += f", and attempt {attempt - 1} cost ${last_cost:.2f}"
+        elif not enough:
+            msg += f", under the ${self._min_call():.2f} a model call needs"
         return msg + ". Nothing was delivered; raise --budget to go on."
 
     def _finish(self, out: Outcome, status: str) -> Outcome:
@@ -489,13 +522,13 @@ class Commander:
             if not ok:
                 return self._finish(out, "cancelled")
 
-        if self._cap is None:  # the floor: no code change runs without a cost cap
-            self._cap = self.cfg.floor_cap_usd
-            self.store.set_run(run_id, budget_usd=self._cap)
-            msg = f"no cost cap was set; this code change is capped at ${self._cap:.2f}"
-            out.warnings.append(msg)
-            self.store.log(run_id, "warning", msg, n_plan)
-            self.echo("warning: " + msg)
+        if self._cap is None:  # `--no-budget`: a person's choice, said once; spend is still recorded
+            msg = (
+                "no budget cap (--no-budget): every stage may spend what it needs; the spend is recorded, "
+                f"and the run still stops after {self.cfg.max_attempts} attempts or when it stalls"
+            )
+            self.store.log(run_id, "run", msg, n_plan)
+            self.echo(msg)
 
         verifier = Verifier(
             repo,
@@ -503,7 +536,10 @@ class Commander:
             timeout=self.cfg.check_timeout,
             # a review check is paid by the node it runs under: the baseline, the attempt or the verification
             reviewer=_BackendReviewer(
-                self.backend, lambda c: self.store.add_cost(run_id, self._cost_node, c), lambda: self._review_cap(run_id)
+                self.backend,
+                lambda c: self.store.add_cost(run_id, self._cost_node, c),
+                lambda: self._review_cap(run_id),
+                self._min_call(),
             ),
         )
         self.store.set_run(run_id, reserve_usd=self._reserve())
@@ -529,6 +565,8 @@ class Commander:
         before = refine.untracked(repo)  # so refinement can tell which files this run added
         refined = False
         last_cost: float | None = None  # what the last attempt cost, to judge whether another one fits
+        best: int | None = None  # the fewest blocking checks failing after any attempt (the stall guard)
+        stalled = 0  # attempts in a row with no fewer failing checks than `best`
         for attempt in range(1, self.cfg.max_attempts + 1):
             why = self._attempt_gate(run_id, attempt, last_cost)
             if why:
@@ -574,12 +612,20 @@ class Commander:
                     return self._finish(out, stop_status)
             if report.passed:
                 return self._done(out, run_id, repo, contract, report, n_ver)
+            unpaid = self._unpaid(report)
+            if unpaid:  # another attempt cannot fix a check nobody could pay to run
+                out.report = report
+                why = (
+                    f"stopped after attempt {attempt}: the budget left could not pay for {len(unpaid)} review "
+                    f"check(s) ({', '.join(unpaid)}), and every other check passed ({self._money_left(run_id)}). "
+                    "Nothing was delivered; the change is still in the working tree. Raise --budget to go on."
+                )
+                return self._finish(out, self._money_stop(out, run_id, why, n_ver))
             if res.error and "budget" in res.error:
                 out.report = report
                 why = (
                     f"the worker ran out of budget during attempt {attempt}, with its checks still failing "
-                    f"(${self._spent(run_id):.2f} spent of the ${self._cap:.2f} cap, ${self._reserve():.2f} kept for the "
-                    "security review). Nothing was delivered; raise --budget to go on."
+                    f"({self._money_left(run_id)}). Nothing was delivered; raise --budget to go on."
                 )
                 return self._finish(out, self._money_stop(out, run_id, why, n_ver))
             failing = sorted(f.id for f in report.failures)
@@ -617,6 +663,22 @@ class Commander:
                 self.echo(msg)
                 out.report = report
                 return self._finish(out, "stuck")
+            if not security_round:  # the stall guard holds in every budget mode, `--no-budget` included
+                if best is None or len(failing) < best:
+                    best, stalled = len(failing), 0
+                else:
+                    stalled += 1
+                if stalled >= STALL_ROUNDS and attempt < self.cfg.max_attempts:
+                    msg = (
+                        f"stopped early: {stalled} attempts in a row made no progress ({len(failing)} checks still "
+                        f"failing: {', '.join(failing)}; the best attempt had {best}). Look at the checks before "
+                        "paying for more attempts."
+                    )
+                    out.warnings.append(msg)
+                    self.store.log(run_id, "warning", msg, n_ver)
+                    self.echo(msg)
+                    out.report = report
+                    return self._finish(out, "stuck")
             last_failing = failing
             if attempt < self.cfg.max_attempts:
                 # a failed attempt is evidence the change needed more thought: add the design stage once
@@ -635,13 +697,15 @@ class Commander:
         out.report = report
         return self._finish(out, "failed")
 
-    def _verify(self, verifier: Verifier, contract: GoalContract, node: str, floor: bool = False) -> Report:
-        """Run every check; what its review checks cost goes on `node`. `floor`: the security review asked
-        for this run, so its review checks may spend the reserve and the buffer like the review itself."""
+    def _verify(
+        self, verifier: Verifier, contract: GoalContract, node: str, floor: bool = False, only: set[str] | None = None
+    ) -> Report:
+        """Run every check (or the `only` ones); what its review checks cost goes on `node`. `floor`: the
+        security review asked for this run, so its review checks may spend the reserve and the buffer."""
         self._cost_node = node
         self._floor_checks = floor
         try:
-            return verifier.verify(contract)
+            return verifier.verify(contract, only=only)
         finally:
             self._floor_checks = False
 
@@ -754,6 +818,9 @@ class Commander:
         self.store.set_node(n, "running")
         if not hasattr(self.backend, "stage_agent"):
             self.store.set_node(n, "skipped", {"reason": "this backend has no stage agent"})
+            return n
+        if self._too_little(budget):  # a stage cut off before it answers spends money for nothing
+            self._skip_for_money(out, run_id, n, stage, budget, cap_info)
             return n
         # with web search on, research on a change always looks for prior art, however the request is worded
         prior_art = stage == "research" and self.cfg.research_web and not (self._plan and self._plan.kind == "analysis")
@@ -948,7 +1015,7 @@ class Commander:
             self._fx["security"] = {"changed": None, "how": "could not run"}
             return contract, report, after, None
         left = self._owed(run_id)
-        if left is not None and left <= EPS:  # the review is owed, so it may use the buffer; even that is gone
+        if self._too_little(left):  # the review is owed, so it may use the reserve and buffer; even those are gone
             msg = (
                 "the budget ran out before the security review; nothing was delivered "
                 f"(${self._spent(run_id):.2f} spent, cap ${self._cap:.2f}, buffer ${self._buffer():.2f}). "
@@ -962,12 +1029,12 @@ class Commander:
         self.store.set_node(n, "running")
         found = scan.scan(repo, files) if self.cfg.scanners else scan.ScanResult([], [], [])
         budget, cap_info = self._stage_cap(run_id, "security")
-        need = min(self._security_round_cap(), self._cap) if self._cap is not None else 0.0
-        if budget + EPS < need:  # a review cut off for money gives no answer, and the change would ship unreviewed
+        need = max(min(self._security_round_cap(), self._cap), self._min_call()) if self._cap is not None else 0.0
+        if budget is not None and budget + EPS < need:  # cut off for money, it gives no answer and the change ships unreviewed
             self.store.set_node(n, "skipped", {"reason": "not enough budget", "budget": cap_info, "needs_usd": round(need, 6)})
             msg = (
                 f"the change passed its checks, but only ${budget:.2f} is left for the security review, which needs "
-                f"${need:.2f} (one round's cap); nothing was delivered "
+                f"${need:.2f} (one round's cap, the reserve); nothing was delivered "
                 f"(${self._spent(run_id):.2f} spent, cap ${self._cap:.2f}, buffer ${self._buffer():.2f}). "
                 "The change is still in the working tree; raise --budget or give --budget-buffer to have it reviewed "
                 "and delivered."
@@ -1110,6 +1177,9 @@ class Commander:
         self.store.set_node(n, "running")
         res = explore.ExploreResult(sources=sources)
         budget, cap_info = self._stage_cap(run_id, "explore")
+        if self._too_little(budget):
+            self._skip_for_money(self._out, run_id, n, "explore", budget, cap_info)
+            return n
         box = explore.Toolbox(sources, res.calls)
         try:
             raw, res.cost_usd, res.error = self.backend.explore(
@@ -1337,10 +1407,9 @@ class Commander:
             # the change passed its checks, so the optional council steps aside and the floor goes on:
             # the security review on its reserve (and the buffer), then delivery
             msg = (
-                "skipped the council's review of the change: the budget for optional work is spent "
-                f"(${self._spent(run_id):.2f} spent of the ${self._cap:.2f} cap, ${self._reserve():.2f} kept for the "
-                "security review). The change goes on to the security review and delivery; raise --budget to have "
-                "the council review it."
+                "skipped the council's review of the change: too little is left in the shared pool for it "
+                f"({self._money_left(run_id)}). The change goes on to the security review and delivery; "
+                "raise --budget to have the council review it."
             )
             out.warnings.append(msg)
             self.store.log(run_id, "warning", msg, after)
@@ -1382,7 +1451,11 @@ class Commander:
             return contract, report, n, None
         n_ver = self.store.add_node(run_id, "verify", "Check again with the council's findings", after=n, attempt=attempt)
         if v.added:
-            report = self._verify(verifier, contract, n_ver)
+            # the change has not moved since every check passed, so only the council's new checks run;
+            # running the passed ones again would pay twice for the same answer (#40)
+            new_ids = {c.id for c in v.added}
+            fresh = self._verify(verifier, contract, n_ver, only=new_ids)
+            report = Report(results=[*(r for r in report.results if r.id not in new_ids), *fresh.results])
         report = Report(results=[*report.results, *v.failures()])
         self.store.set_node(n_ver, "done" if report.passed else "failed", report.to_dict())
         self.echo(f"after the council:\n{report.summary()}")

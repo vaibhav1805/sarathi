@@ -63,7 +63,7 @@ TOOLS: list[dict[str, Any]] = [
                     "description": "Path of the git repo to work in. Default: the folder Claude Code runs in. "
                     "In a folder of many repos, pick the one the task is about.",
                 },
-                "budget_usd": {"type": "number", "description": "Cost cap for the whole run in USD (default 5).", "minimum": 0},
+                "budget_usd": {"type": "number", "description": "Cost cap for the whole run in USD (default 200).", "minimum": 0},
                 "open_pr": {"type": "boolean", "description": "Push the branch and open a draft PR when done (default false)."},
                 "max_attempts": {"type": "integer", "minimum": 1, "maximum": 10, "description": "Default 3."},
                 "wait_seconds": {
@@ -240,7 +240,7 @@ class Server:
         job = jobs.new(
             task,
             repo,
-            budget_usd=float(args.get("budget_usd", 5.0)),
+            budget_usd=float(args.get("budget_usd", 200.0)),
             open_pr=bool(args.get("open_pr", False)),
             max_attempts=int(args.get("max_attempts", 3)),
             db=self.db,

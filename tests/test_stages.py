@@ -313,10 +313,11 @@ def test_without_a_council_the_backend_reviews_security(repo, tmp_path):
     assert out.status == "done" and "seat:change:security" in fb.calls
 
 
-def test_no_cap_means_the_floor_sets_one(repo, tmp_path):
+def test_no_budget_runs_every_stage_uncapped(repo, tmp_path):
     fb = FakeBackend(CONTRACT, steps=[rename])
-    out, *_ = _run(repo, tmp_path, "rename old_name to new_name", fb, budget_usd=None, floor_cap_usd=2.0)
-    assert out.status == "done" and any("capped at $2.00" in w for w in out.warnings)
+    out, store, _ = _run(repo, tmp_path, "rename old_name to new_name", fb, budget_usd=None)
+    assert out.status == "done" and store.run(out.run_id)["budget_usd"] is None
+    assert not any("capped at" in w for w in out.warnings)
 
 
 def test_a_failed_attempt_adds_the_design_stage_once(repo, tmp_path):

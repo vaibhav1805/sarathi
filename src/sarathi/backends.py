@@ -25,6 +25,18 @@ from .contract import CONTRACT_SCHEMA, Criterion, GoalContract
 
 TOKEN_KEYS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 _INFLIGHT = threading.local()  # the model call in progress on this thread: tokens so far
+# A call that hit its `max_budget_usd` ends with this error. The Agent SDK reports it in a ResultMessage and
+# then raises ResultError as the CLI exits; `_run` turns that into this error, never a crash (#40).
+BUDGET_ERROR = "error_max_budget_usd"
+# How a review check that the budget could not pay for begins. The commander stops on these instead of
+# sending the worker back, since another attempt cannot fix them.
+NOT_PAID = "not run (budget):"
+
+
+def budget_hit(subtype: str | None, errors: list[str] | str | None = None) -> bool:
+    """Whether a failed call ended because it reached its cost cap."""
+    text = " ".join(errors) if isinstance(errors, list) else (errors or "")
+    return subtype == BUDGET_ERROR or "maximum budget" in text.lower() or BUDGET_ERROR in text
 
 
 def inflight_usage() -> dict[str, Any] | None:
@@ -183,7 +195,7 @@ class ClaudeBackend:
         import anyio
         from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, query
 
-        result: dict[str, Any] = {"structured": None, "cost": 0.0, "text": "", "error": None, "sid": None}
+        result: dict[str, Any] = {"structured": None, "cost": 0.0, "text": "", "error": None, "sid": None, "subtype": None}
         seen: dict[str, dict[str, Any]] = {}  # message id -> its usage (several blocks of one message repeat it)
         _INFLIGHT.usage = {"model": None, **dict.fromkeys(TOKEN_KEYS, 0)}
 
@@ -204,17 +216,39 @@ class ClaudeBackend:
                     result["structured"] = msg.structured_output
                     result["sid"] = msg.session_id
                     if msg.is_error:
+                        result["subtype"] = msg.subtype
                         result["error"] = "; ".join(msg.errors or []) or msg.subtype
                     if msg.result:
                         result["text"] = msg.result
 
         try:
             anyio.run(go)
-        except Exception:  # an ordinary error: the caller reports it. A kill (KeyboardInterrupt,
+        except Exception as exc:  # an ordinary error: the caller reports it. A kill (KeyboardInterrupt,
             _INFLIGHT.usage = None  # SystemExit) keeps the count so the run can record it.
-            raise
+            if not ClaudeBackend._budget_exit(exc, result):
+                raise
         _INFLIGHT.usage = None  # finished: the ResultMessage gave the dollars
+        if result["error"] and budget_hit(result["subtype"], result["error"]):
+            result["error"] = f"{BUDGET_ERROR}: {result['error']}" if result["error"] != BUDGET_ERROR else BUDGET_ERROR
         return result, result["cost"], result["text"]
+
+    @staticmethod
+    def _budget_exit(exc: Exception, result: dict[str, Any]) -> bool:
+        """The SDK raises ResultError when the CLI exits after a failed result. When that failure is the
+        call's cost cap, it is the call's answer (over budget), not a crash: fill in `result` and say so."""
+        try:
+            from claude_agent_sdk import ResultError
+        except ImportError:  # an SDK too old to have it raises a plain ProcessError, which stays a crash
+            return False
+        if not isinstance(exc, ResultError) or not budget_hit(exc.subtype or result["subtype"], exc.errors or result["error"]):
+            return False
+        result["subtype"] = result["subtype"] or exc.subtype
+        result["error"] = result["error"] or "; ".join(exc.errors) or exc.subtype or BUDGET_ERROR
+        if not result["cost"]:
+            cost = exc.data.get("total_cost_usd")
+            result["cost"] = float(cost) if isinstance(cost, (int, float)) else 0.0
+        result["sid"] = result["sid"] or exc.data.get("session_id")
+        return True
 
     def derive_contract(self, prompt: str, ctx: RepoContext, feedback: str = "") -> tuple[dict[str, Any], float]:
         from claude_agent_sdk import ClaudeAgentOptions
@@ -284,6 +318,9 @@ class ClaudeBackend:
             hooks=_read_guard(),
         )
         res, cost, _ = self._run(f"Goal: {contract.goal}\nQuestion: {question}", opts)
+        if res["error"] and res["error"].startswith(BUDGET_ERROR):  # cut off before it answered
+            cap = f"${budget_usd:.2f} " if budget_usd is not None else ""
+            return False, f"{NOT_PAID} the review reached its {cap}cap before it answered", cost
         s = res["structured"] or {}
         return bool(s.get("verdict")), str(s.get("reason", res["error"] or "")), cost
 
@@ -478,7 +515,7 @@ class FakeBackend:
         summary = "no steps"
         while True:
             if budget_usd is not None and cost + self.cost_per_call > budget_usd + 1e-9:
-                return WorkResult(cost_usd=cost, summary=summary, error="error_max_budget_usd")
+                return WorkResult(cost_usd=cost, summary=summary, error=BUDGET_ERROR)
             if self._turn < len(self.steps):
                 self.steps[self._turn](repo, self._turn)
                 summary = f"applied step {self._turn}"
@@ -493,6 +530,8 @@ class FakeBackend:
     ) -> tuple[bool, str, float]:
         self.calls.append("review")
         self.review_budgets.append(budget_usd)
+        if budget_usd is not None and self.cost_per_call > budget_usd + 1e-9:  # like the real one once it hits its cap
+            return False, f"{NOT_PAID} the review reached its ${budget_usd:.2f} cap before it answered", budget_usd
         return self.review_verdict, "fake reviewer", self.cost_per_call
 
     def refine_check(
@@ -549,7 +588,7 @@ class FakeBackend:
         script = self.stage_answers.get(stage)
         cost = self.cost_per_call if self.stage_cost is None else self.stage_cost
         if self.stage_cost is not None and budget_usd is not None and cost > budget_usd + 1e-9:
-            return {}, budget_usd, "error_max_budget_usd"  # like the SDK: the cap is spent and no answer comes back
+            return {}, budget_usd, BUDGET_ERROR  # like the SDK: the cap is spent and no answer comes back
         if not script:
             empty: dict[str, Any] = (
                 {
