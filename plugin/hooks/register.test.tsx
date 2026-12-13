@@ -11,9 +11,11 @@ const STATUS = {
   audit: {
     left_usd: 7.5,
     rows: [
-      { ts: 1, kind: 'stage', stage: 'implement', text: 'implement (try 1) started: Worker' },
-      { ts: 2, kind: 'cost', stage: 'implement', text: 'model call $2.5000' },
-      { ts: 3, kind: 'check', stage: 'verify', text: 'FAIL b' },
+      { ts: 1, kind: 'stage', stage: 'implement', text: 'implement (try 1) started: Worker', tone: 'head' },
+      { ts: 2, kind: 'cost', stage: 'implement', text: 'model call $2.5000', tone: 'money' },
+      { ts: 3, kind: 'check', stage: 'verify', text: 'PASS a', tone: 'ok' },
+      { ts: 4, kind: 'check', stage: 'verify', text: 'FAIL b: exit 1', tone: 'bad' },
+      { ts: 5, kind: 'warning', stage: 'verify', text: 'the budget is nearly spent', tone: 'warn' },
     ],
   },
 }
@@ -61,7 +63,14 @@ test('a run shows as a line, a toast and audit rows in the panel', async ($, on)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /left/ }))?.text).toBe('spent $2.50 of $10.00 · $7.50 left')
   expect(await ui.find({ type: 'Text', text: /model call \$2\.5000/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /FAIL b/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /✗ FAIL b: exit 1/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /✓ PASS a/ })).toBeTruthy()
+  // rows are grouped under a header per stage, and the tally reads at a glance
+  expect(await ui.find({ type: 'Text', text: /── implement ─/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /── verify ─/ })).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /pass/ }))?.text).toBe('✓ 1 pass  ')
+  expect((await ui.find({ type: 'Text', text: /fail/ }))?.text).toBe('✗ 1 fail  ')
+  expect((await ui.find({ type: 'Text', text: /to read/ }))?.text).toBe('! 1 to read  ')
   await ui.unmount()
 })
 
