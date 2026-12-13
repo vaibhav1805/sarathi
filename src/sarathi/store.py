@@ -129,6 +129,7 @@ class Store:
             if node_id:
                 self.db.execute("UPDATE nodes SET cost_usd=cost_usd+? WHERE id=?", (usd, node_id))
             self.db.commit()
+            self.log(run_id, "cost", f"${usd:.4f}", node_id, {"usd": usd})  # one row per paid call, for the audit
         return self.run(run_id)["cost_usd"]
 
     def stop_run(self, run_id: str, status: str, why: str, data: dict[str, Any] | None = None) -> None:
@@ -230,8 +231,10 @@ class Store:
         )
         self.db.commit()
 
-    def events(self, run_id: str) -> list[dict[str, Any]]:
-        return [dict(r) for r in self.db.execute("SELECT * FROM events WHERE run_id=? ORDER BY seq", (run_id,))]
+    def events(self, run_id: str, costs: bool = False) -> list[dict[str, Any]]:
+        """The run's log. `costs` adds the one-row-per-paid-call entries that `add_cost` writes for the audit."""
+        rows = [dict(r) for r in self.db.execute("SELECT * FROM events WHERE run_id=? ORDER BY seq", (run_id,))]
+        return rows if costs else [r for r in rows if r["kind"] != "cost"]
 
     def render(self, run_id: str) -> str:
         run = self.run(run_id)

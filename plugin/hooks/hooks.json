@@ -1,9 +1,41 @@
 {
+  "modules": [
+    "./register.jsx"
+  ],
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|Write|Edit|MultiEdit",
-        "hooks": [{ "type": "command", "command": "sarathi guard-approval", "timeout": 10 }]
+        "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sarathi guard-approval",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sarathi here gate",
+            "timeout": 600
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Task|Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sarathi here record",
+            "timeout": 10
+          }
+        ]
       }
     ]
   }

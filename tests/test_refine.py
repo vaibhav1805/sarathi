@@ -80,6 +80,7 @@ def test_narrower_check_that_hides_only_a_new_file_is_applied_on_its_own(repo, t
     # the reviewer saw the failing output and the new file
     asked = fb.refine_asked[0]
     assert asked["check"] == "old-name-gone" and "test_app.py" in asked["failure"] and "test_app.py" in asked["change"]
+    assert 0 < asked["budget_usd"] < 1.0  # the reviewer's call is capped by what the run may still spend (#42)
     # the hidden file is still in the repo: only the check's copy went without it
     assert (repo / "test_app.py").exists()
 
@@ -163,3 +164,12 @@ def test_the_model_cannot_write_ignore_into_a_first_contract():
         Criterion(id="c", kind="file_exists", path="a", ignore=["b"])
     with pytest.raises(ValueError):
         Criterion(id="c", kind="command", run="true", ignore=["../outside"])
+
+
+def test_refinement_is_not_asked_when_the_run_cannot_pay_for_it(repo, tmp_path, monkeypatch):
+    monkeypatch.setattr(Commander, "_review_cap", lambda self, run_id: 0.01)  # under one call's minimum
+    answer = {"verdict": "check_wrong", "reason": "the search matches the new test", "ignore": ["./test_app.py"]}
+    out, store, fb = _run(repo, tmp_path, answer)
+    assert fb.calls.count("refine") == 0
+    nodes = [n for n in store.nodes(out.run_id) if n.kind == "refine"]
+    assert nodes and all("not run (budget)" in n.detail.get("reason", "") for n in nodes)

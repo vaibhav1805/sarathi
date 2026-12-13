@@ -14,3 +14,6 @@ htmlcov/
 *.db-wal
 *.db-shm
 .env
+# written by Claude Code when it loads the plugin's mod
+plugin/tsconfig.json
+plugin/.claude-plugin/types/

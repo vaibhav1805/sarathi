@@ -171,7 +171,8 @@ def test_merge_keeps_every_existing_check():
 
 def test_schema_and_lenses():
     assert COUNCIL_SCHEMA["required"] == ["verdict", "reason", "findings", "add_checks"]
-    assert set(LENSES) == {*ORDER, "security"}  # the security seat is the loop's own stage
+    # the security seat is the loop's own stage; the product seat joins the change gate when research ran
+    assert set(LENSES) == {*ORDER, "security", "product"}
     assert reviewed_by_council({"criteria": [{"id": "council-tests-a"}]}) and not reviewed_by_council(CONTRACT)
 
 

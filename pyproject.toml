@@ -30,6 +30,10 @@ Source = "https://github.com/vaibhav1805/sarathi"
 [tool.hatch.build.targets.wheel]
 packages = ["src/sarathi"]
 
+# The stage prompts live in the Claude Code plugin (issue #42); the wheel carries it as sarathi/plugin.
+[tool.hatch.build.targets.wheel.force-include]
+"plugin" = "sarathi/plugin"
+
 [tool.ruff]
 line-length = 130
 src = ["src", "tests"]

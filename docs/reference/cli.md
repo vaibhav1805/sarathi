@@ -226,6 +226,33 @@ reject). It refuses without a real terminal, so an agent can't approve for you.
 `guard-approval` is the plugin's PreToolUse hook; it is not meant to be run by
 hand.
 
+## `sarathi here …` (assisted mode)
+
+For `/sarathi:here`, which works in your own Claude Code session ([assisted mode](../claude-code.md#assisted-mode-sarathihere)).
+All take `--repo` (default: the current folder).
+
+| Command | Does |
+| --- | --- |
+| `here begin [--prompt TEXT]` | Puts the task on record before its contract exists, so the status line and the audit panel show it from the start |
+| `here note <step> <text>` | Records one step Claude Code took (research, design, contract, work, review). It decides nothing, and the panel marks it as a note |
+| `here schema` | Prints the contract's JSON format and an example, so a session never reads Sarathi's source to write one |
+| `here propose <contract.json> [--prompt TEXT]` | Refused until a research note of 80 characters or more is on record for the task (`here note research ...`). Then checks the contract, adds the automatic checks and keeps it for your approval |
+| `here approve` / `here reject` | Yours to run (`! sarathi here approve` in Claude Code); refused when Claude Code tries |
+| `here record` | The plugin's PostToolUse hook: logs each file Claude Code changes and each reviewer's verdict. Refused when Claude Code runs it itself |
+| `here gate` | The plugin's Stop hook: runs the checks and sends Claude Code back while they fail |
+| `here status [--json]` | The contract and where it stands |
+| `here stop` | Ends assisted mode for the repo |
+
+## `sarathi status` and `sarathi statusline`
+
+`sarathi status [--repo PATH] [--json] [--since TIME] [--audit]` prints one line on where Sarathi
+stands for a repo: an assisted contract, a run waiting for approval, or the newest run.
+`--json` adds `line`, `notices` (alerts and finishes after `--since`) and `now`; the
+plugin's mod uses it. With `--json`, `--audit` adds `audit`: the run's activity rows in
+time order (stages, paid model calls, checks, verdicts, gates) and `left_usd`, which
+the mod's side panel draws. `sarathi statusline` is the command for Claude Code's
+`statusLine` setting: it reads the session's JSON on stdin and never fails.
+
 ## Environment variables
 
 | Variable | Meaning |
