@@ -209,8 +209,11 @@ def test_a_business_request_researches_and_designs_before_the_contract(repo, tmp
     assert "does the discount stack with coupons?" in fb.context.gaps  # the contract must state an assumption
     assert "add a discount step in cart.py" in fb.stage_asked[1][1] or "Returning customers" in fb.stage_asked[1][1]
     keys = [a["key"] for a in fc.asked]
-    assert keys == ["plan:scope", "change:scope", "change:security"]
+    # research listed requirements, so the finished change is also reviewed against them (the product seat)
+    assert keys == ["plan:scope", "change:scope", "change:product", "change:security"]
     assert "Loop for this code change" in fc.asked[0]["brief"]  # the plan gate sees the chosen stages
+    product = next(a["brief"] for a in fc.asked if a["key"] == "change:product")
+    assert "product requirements" in product and "only for customers with a past order" in product
 
 
 def test_a_research_gap_without_an_assumption_sends_the_contract_back(repo, tmp_path):
@@ -508,3 +511,49 @@ def test_no_prior_art_look_without_web_search(repo, tmp_path):
     plan, _ = plan_for("Build a new CLI tool that lets concurrent agents share one git repo")
     skipped = {c.stage: c.reason for c in plan.skipped}
     assert "research" not in plan.names() and "--research-web" in skipped["research"]
+
+
+def test_research_names_angles_and_a_council_of_experts_answers_them(repo, tmp_path):
+    research = {
+        "summary": "Returning customers get a discount.",
+        "requirements": ["only for customers with a past order"],
+        "open_questions": [],
+        "answer": "",
+        "evidence": ["cart.py:1"],
+        "angles": [
+            {"angle": "users", "expert": "a retention marketer", "question": "who counts as returning?"},
+            {"angle": "risks", "expert": "a fraud analyst", "question": "how could it be abused?"},
+        ],
+    }
+    users = {"summary": "Returning means one paid order.", "requirements": ["show the saving in the cart"],
+             "open_questions": ["do refunds count?"], "answer": "", "evidence": []}  # fmt: skip
+    risks = {"summary": "Guest checkouts could fake history.", "requirements": ["guests never get it"],
+             "open_questions": [], "answer": "", "evidence": []}  # fmt: skip
+    fb = FakeBackend(CONTRACT, steps=[rename], stage_answers={"research": [research, users, risks]})
+    out, store, fc = _run(repo, tmp_path, "Let returning customers get 10% off their cart", fb, design="off")
+    assert out.status == "done", out.warnings
+    asks = [ask for stage, ask in fb.stage_asked if stage == "research"]
+    assert len(asks) == 3 and "Angle: users" in asks[1] and "You are: a fraud analyst" in asks[2]
+    seen = fb.context.render()  # the experts' requirements reach the contract and the worker
+    assert "show the saving in the cart" in seen and "guests never get it" in seen
+    assert "Expert on risks (a fraud analyst): Guest checkouts could fake history." in seen
+    assert "do refunds count?" in fb.context.gaps
+    logged = [e["message"] for e in store.events(out.run_id) if e["kind"] == "research"]
+    assert logged[0] == "research angles: users, risks" and logged[1].startswith("expert on users (a retention marketer)")
+    product = next(a["brief"] for a in fc.asked if a["key"] == "change:product")
+    assert "guests never get it" in product  # the product reviewer judges the change against all of them
+
+
+def test_a_product_objection_sends_the_work_back(repo, tmp_path):
+    research = {"summary": "s", "requirements": ["show the saving in the cart"], "open_questions": [], "answer": "",
+                "evidence": []}  # fmt: skip
+    objects = {"verdict": "object", "reason": "the saving is never shown (cart.py)", "findings": [], "add_checks": []}
+    fine = {"verdict": "approve", "reason": "every requirement is met", "findings": [], "add_checks": []}
+    fb = FakeBackend(CONTRACT, steps=[rename, rename], stage_answers={"research": [research]})
+    out, store, fc = _run(
+        repo, tmp_path, "Let returning customers get 10% off their cart", fb,
+        answers={"change:product": [objects, fine]}, design="off",
+    )  # fmt: skip
+    assert out.status == "done", out.warnings
+    assert out.attempts == 2  # the objection failed the report, so the worker went again
+    assert [a["key"] for a in fc.asked].count("change:product") == 2

@@ -57,7 +57,13 @@ class Lens:
 
 # Each seat is an agent in Sarathi's plugin (plugin/agents/<name>.md): the seat's instructions, then one
 # "## Your lens: <title>" section with what it looks for in a contract and in a change.
-SEAT_AGENTS = {"scope": "council-scope", "tests": "council-tests", "impact": "council-impact", "security": "security-reviewer"}
+SEAT_AGENTS = {
+    "scope": "council-scope",
+    "tests": "council-tests",
+    "impact": "council-impact",
+    "security": "security-reviewer",
+    "product": "product-reviewer",  # seated by the loop at the change gate when research listed requirements
+}
 SEAT_PROMPTS = {lens: prompts.agent(name) for lens, name in SEAT_AGENTS.items()}
 
 

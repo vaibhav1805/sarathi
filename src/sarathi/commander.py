@@ -152,6 +152,8 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
         self._cap: float | None = self.cfg.budget_usd  # the run's cost cap; None = `--no-budget`
         self._plan: stages.LoopPlan | None = None
         self._fx: dict[str, dict] = {}  # stage -> {"changed": bool | None, "how": str}
+        self._requirements: list[str] = []  # what research said a finished version must do
+        self._research_text = ""
         self._security_blocks = 0
         self._plan_shown = ""
         self._design_attempt = 0
@@ -262,6 +264,7 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
         self._floor_checks = False
         self.store.set_run(run_id, buffer_usd=self._buffer())
         self._fx = {}
+        self._requirements, self._research_text = [], ""
         self._security_blocks = 0
         self._plan_shown = ""
         self.store.log(run_id, "run", "started", data={"prompt": prompt})

@@ -28,6 +28,11 @@ class GateSteps:
         """The change council (when the plan has one), then the security stage (the floor)."""
         changed = council_mod.changed_files(repo, refine.run_added(repo, before))
         lenses = self._seats(run_id, n_ver, council_mod.CHANGE, contract, changed)
+        if self.council is not None and self.council.size != "off" and self._requirements and "product" not in lenses:
+            # research said what a finished version must do, so the product is reviewed against that too
+            lenses = [*lenses, "product"]
+            why = f"research listed {len(self._requirements)} requirement(s); the finished change is reviewed against them"
+            self.store.log(run_id, "loop", f"added the product seat at the change gate: {why}", n_ver)
         if lenses:
             contract, report, n_ver, stop = self._council_change(
                 out, run_id, repo, verifier, contract, report, n_ver, attempt, before, lenses
@@ -327,6 +332,7 @@ class GateSteps:
             council_mod.CHANGE,
             contract,
             repo,
+            facts=self._research_text if lenses and "product" in lenses else "",
             change=refine.change_text(repo, added),
             report=report,
             changed_files=council_mod.changed_files(repo, added),

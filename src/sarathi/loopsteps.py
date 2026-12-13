@@ -157,9 +157,12 @@ class LoopSteps:
             self._fx[stage] = {"changed": None, "how": f"failed: {error or 'empty answer'}", "failed": True}
             return n
         if stage == "research":
+            cost += self._experts(out, run_id, n, prompt, ctx, answer, cap_info, cost)
             open_q = [str(q) for q in answer.get("open_questions") or [] if str(q).strip()]
             reqs = [str(r) for r in answer.get("requirements") or [] if str(r).strip()]
             ctx.research = stages.render_research(answer)
+            self._requirements = reqs  # the product reviewer judges the finished change against these
+            self._research_text = ctx.research
             ctx.gaps = [*ctx.gaps, *open_q]
             out.answer = str(answer.get("answer", "")).strip()
             changed = bool(out.answer or reqs or open_q)
@@ -200,6 +203,51 @@ class LoopSteps:
         if not (stage == "research" and out.answer):  # an answer is shown once, when the run ends
             self.echo((ctx.research if stage == "research" else ctx.design) or f"{stage}: done")
         return n
+
+    def _experts(self, out, run_id: str, node: str, prompt: str, ctx, answer: dict, cap_info: dict, spent: float) -> float:
+        """The research council: one expert per angle the research stage named. Their requirements and open
+        points are merged into `answer`. Returns what the experts cost, which stays inside the stage's cap."""
+        if self._plan is not None and self._plan.kind == "analysis":
+            return 0.0
+        angles = [a for a in answer.get("angles") or [] if isinstance(a, dict) and str(a.get("angle", "")).strip()]
+        angles = angles[: stages.MAX_ANGLES]
+        if not angles:
+            return 0.0
+        names = ", ".join(str(a["angle"]).strip() for a in angles)
+        self.store.log(run_id, "research", f"research angles: {names}", node)
+        self.echo(f"research angles: {names}")
+        cap = cap_info.get("cap") if isinstance(cap_info, dict) else None
+        total, experts = 0.0, []
+        for i, a in enumerate(angles):
+            angle, expert = str(a["angle"]).strip(), str(a.get("expert") or "an expert").strip()
+            left = None if cap is None else min(float(cap) - spent - total, self._spendable(run_id))
+            share = None if left is None else left / (len(angles) - i)
+            if self._too_little(share):
+                msg = f"research expert on {angle} was not asked: too little of the research budget is left"
+                out.warnings.append(msg)
+                self.store.log(run_id, "warning", msg, node)
+                continue
+            ask = stages.EXPERT_ASK.format(angle=angle, expert=expert, question=str(a.get("question") or "").strip())
+            ask += f"\n\nRequest: {prompt}\n\nRepo facts:\n" + ctx.render()
+            try:
+                found, cost, error = self.backend.stage_agent("research", ask, ctx, share, web=self.cfg.research_web)
+            except Exception as exc:  # one expert that cannot answer must not stop the others
+                found, cost, error = {}, 0.0, str(exc)[:300]
+            total += cost
+            self.store.add_cost(run_id, node, cost)
+            if error or not found:
+                msg = f"research expert on {angle} gave no answer: {error or 'empty answer'}"
+                out.warnings.append(msg)
+                self.store.log(run_id, "warning", msg, node)
+                continue
+            summary = " ".join(str(found.get("summary", "")).split())[:300]
+            experts.append({"angle": angle, "expert": expert, "summary": summary})
+            for key in ("requirements", "open_questions", "evidence"):
+                have = [str(x) for x in answer.get(key) or []]
+                answer[key] = have + [str(x) for x in found.get(key) or [] if str(x).strip() and str(x) not in have]
+            self.store.log(run_id, "research", f"expert on {angle} ({expert}): {summary}", node, found)
+        answer["experts"] = experts
+        return 0.0  # each expert's cost is already on the node
 
     def _design_after_failure(self, out, run_id: str, after: str, prompt: str, ctx, report: Report, attempt: int) -> str:
         """Escalation: an attempt failed and the plan had no design stage; work one out before trying again."""

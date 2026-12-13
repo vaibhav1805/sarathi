@@ -523,6 +523,20 @@ RESEARCH_SCHEMA: dict[str, Any] = {
                 },
             },
         },
+        "angles": {
+            "type": "array",
+            "description": "For a change: the angles worth researching this task from, each for one expert (up to four).",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["angle", "expert", "question"],
+                "properties": {
+                    "angle": {"type": "string", "description": "users, comparable products, UX, technology, risks, ..."},
+                    "expert": {"type": "string", "description": "Who would answer it: a UX researcher, a game designer, ..."},
+                    "question": {"type": "string", "description": "The one question this expert should answer."},
+                },
+            },
+        },
         "prior_art_note": {
             "type": "string",
             "description": "Only when asked to look for prior art and none was listed: what you searched for and why"
@@ -532,6 +546,8 @@ RESEARCH_SCHEMA: dict[str, Any] = {
 }
 
 PRIOR_ART_ASK = prompts.skill_file("research", "prior-art.md")
+EXPERT_ASK = prompts.skill_file("research", "expert.md")
+MAX_ANGLES = 4
 
 RESEARCH_SYSTEM = prompts.skill("research").body
 
@@ -582,6 +598,8 @@ def render_research(answer: dict[str, Any]) -> str:
         parts += ["Prior art (existing tools):", *[f"- {a['name']}: {a.get('what', '')} ({a.get('fit', '')})" for a in art]]
     elif str(answer.get("prior_art_note", "")).strip():
         parts += ["Prior art: none found. " + str(answer["prior_art_note"]).strip()]
+    for e in answer.get("experts") or []:  # the research council: one expert per angle (loopsteps._experts)
+        parts += [f"Expert on {e['angle']} ({e['expert']}): {e['summary']}"]
     return "\n".join(p for p in parts if p)
 
 
