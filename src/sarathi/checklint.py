@@ -1,7 +1,8 @@
 """Catch contract checks that can never pass, before any work is paid for.
 
 A model writing shell checks makes the same few mistakes: a ``$`` or ``^`` in the middle of an
-extended regex (an anchor there, so the pattern can never match), or a regex that does not compile.
+extended regex (an anchor there, so the pattern can never match), a regex that does not compile, or a
+command the check policy refuses to run (``git push``, ``curl``...), which fails whatever the work does.
 A check like that fails at baseline as it should, then fails after a correct change too, and the
 worker is sent back until the budget runs out. ``lint`` finds these from the text of the contract.
 """
@@ -12,6 +13,7 @@ import re
 import shlex
 
 from .contract import GoalContract
+from .policy import CommandPolicy, PolicyError
 
 _SEPARATORS = {"&&", "||", ";", "|", "!", "(", ")", "{", "}", "then", "do", "if", "else", "elif"}
 # grep options that take an argument in the next word
@@ -192,6 +194,14 @@ def lint(contract: GoalContract) -> list[str]:
             for a in misplaced_anchors(c.pattern):
                 problems.append(f"{c.id}: pattern /{c.pattern}/ can never match: {a} is an anchor there")
         if c.kind == "command" and c.run:
+            try:
+                CommandPolicy().check(c.run)
+            except PolicyError as exc:
+                problems.append(
+                    f"{c.id}: the check policy will refuse to run it ({exc}), so it can never pass;"
+                    " test the same thing without that command"
+                )
+                continue
             for seg in _segments(c.run):
                 if not seg or seg[0].rsplit("/", 1)[-1] not in ("grep", "egrep"):
                     continue

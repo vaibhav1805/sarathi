@@ -202,13 +202,16 @@ Before any work, Sarathi:
 
 - **lints** each check for patterns that can never match, such as a `$` in the
   middle of a `grep -E` pattern (inside double quotes the shell turns `\$` into
-  `$`, an end-of-line anchor). The model gets the contract back once to fix it;
+  `$`, an end-of-line anchor), and for commands the check policy will refuse
+  to run, such as `git push`. The model gets the contract back once to fix it;
   a saved contract with such a check is refused.
 - **runs the checks once.** If they all pass already, the contract proves
   nothing, and Sarathi warns you.
 
 Check lint exists because of a [real run](evidence.md#robot-shop-with-a-real-model)
-that spent three attempts on a check that could never pass.
+that spent three attempts on a check that could never pass. The policy part
+exists because a gitsplit build passed the plan council with a check that
+pushed to a local remote, then stopped at 19 of 20 checks after $21 of work.
 
 ## Stop hook and verifier
 
