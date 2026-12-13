@@ -32,7 +32,7 @@ BUDGET_ERROR = "error_max_budget_usd"
 # How a review check that the budget could not pay for begins. The commander stops on these instead of
 # sending the worker back, since another attempt cannot fix them.
 NOT_PAID = "not run (budget):"
-# Every model call Sarathi makes runs with this set, so the plugin's Claude Code mod (plugin/hooks/register.js)
+# Every model call Sarathi makes runs with this set, so the plugin's Claude Code mod (plugin/hooks/register.jsx)
 # can tell a harness session from a person's and stay quiet in it.
 HARNESS_ENV = {"SARATHI_HARNESS": "1"}
 # Reviewers (review checks, refinement, council seats, the security review) load no settings at all: the repo's

@@ -221,7 +221,7 @@ pass. In assisted mode it reads `sarathi:here · work · try 2 · 2/5 checks`. I
 when there is no run for the repo, or the last one finished more than 6 hours ago.
 
 **The plugin's mod (Claude Code versions with mods).** The plugin's hooks module
-(`plugin/hooks/register.js`) puts the same line under the prompt, refreshes it every
+(`plugin/hooks/register.jsx`) puts the same line under the prompt, refreshes it every
 5 seconds, and shows a toast when something changes: a new warning, a council or
 security alert, a budget stop, or the run or contract finishing. `/sarathi-status`
 prints the line on demand. Sessions that Sarathi starts for its own stages
