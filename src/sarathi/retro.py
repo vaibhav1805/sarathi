@@ -87,7 +87,8 @@ class Finding:
     evidence: list[str] = field(default_factory=list)  # node ids, event numbers (event:<seq>), check ids (check:<id>)
     severity: str = "medium"  # low | medium | high
     # sarathi: a likely bug in Sarathi. project: a hint for how this project should be run (a lesson
-    # candidate, never an issue). Pass 2 (a capped model call, not built yet) will classify the rest.
+    # candidate, never an issue). external: a limit or outage outside Sarathi that Sarathi handled well.
+    # Pass 2 (a capped model call, not built yet) will classify the rest.
     category: str = "sarathi"
 
     @property
@@ -296,6 +297,19 @@ def crash(v: View) -> list[Finding]:
         err = str(n.detail.get("error", "")) if n.status in ("failed", "stopped") else ""
         if err and LIMIT_ERRORS.search(err) and "usage_limit" not in seen:
             seen.add("usage_limit")
+            if v.run["status"] == "stopped":  # a clean stop, work kept: an outside limit, handled as it should be
+                out.append(
+                    Finding(
+                        "crash",
+                        n.kind,
+                        "usage_limit_stop",
+                        f"a usage or rate limit stopped the run cleanly at the {n.kind} stage: {_short(err, 120)}",
+                        [n.id],
+                        severity="low",
+                        category="external",
+                    )
+                )
+                continue
             out.append(
                 Finding(
                     "crash",
@@ -694,7 +708,8 @@ def render(result: dict[str, Any]) -> str:
     lines = [head]
     for f in found:
         ev = ", ".join(f["evidence"][:4]) + (" …" if len(f["evidence"]) > 4 else "")
-        tag = f["severity"] + ("" if f.get("category", "sarathi") == "sarathi" else ", project hint")
+        hint = {"project": ", project hint", "external": ", outside limit"}.get(f.get("category", "sarathi"), "")
+        tag = f["severity"] + hint
         lines.append(f"  [{tag}] {f['detector']} ({f['stage']}): {f['summary']}")
         if ev:
             lines.append(f"      evidence: {ev}")
