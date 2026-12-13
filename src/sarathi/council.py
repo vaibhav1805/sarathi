@@ -36,7 +36,7 @@ from typing import Any, Protocol
 
 from pydantic import ValidationError
 
-from . import checklint
+from . import checklint, prompts
 from .contract import AUTO_KINDS, CHECK_KINDS, EDGE_RE, Criterion, GoalContract, explain, split_edge
 from .policy import CommandPolicy, PolicyError
 from .verifier import CheckResult, Report
@@ -55,82 +55,24 @@ class Lens:
     change: str  # what the seat looks for in a finished change
 
 
-LENSES: dict[str, Lens] = {
-    "scope": Lens(
-        "scope",
-        "correctness and scope",
-        plan=(
-            "Do the checks, taken together, prove the request and only the request? Name anything the request needs"
-            " that no check proves, any check that proves something else, and anything the contract asks for that"
-            " the request did not."
-        ),
-        change=(
-            "Does the change do what the request asks and nothing else? Look for edits nobody asked for (renamed"
-            " functions, changed user-facing text, refactors, formatting churn, debug leftovers) and for parts of"
-            " the request the change skips even though every check passes."
-        ),
-    ),
-    "tests": Lens(
-        "tests",
-        "tests and safety",
-        plan=(
-            "Could a wrong change still pass these checks? Look for checks that only match text (a comment or a"
-            " string somewhere else would satisfy them), checks that look at the wrong function or file, existing"
-            " tests the worker could weaken that are not protected, and commands that are unsafe to run."
-        ),
-        change=(
-            "Did the change weaken, skip or delete tests, game a check (for example by adding the text a grep looks"
-            " for in a comment), or swallow errors so a failure goes unseen? Security problems belong to the security"
-            " seat."
-        ),
-    ),
-    "impact": Lens(
-        "impact",
-        "cross-service impact",
-        plan=(
-            "Who else depends on what this request changes? Start from the callers in the repo facts, then look for"
-            " ones a dependency graph misses: deploy and gateway config, docs that show the API, client libraries,"
-            " tests in other services. Name any that no check covers and no waiver explains."
-        ),
-        change=(
-            "Does the change break anything outside the files it touched: callers, deploy or gateway config,"
-            " documented APIs, shared message formats? Name the file and line."
-        ),
-    ),
-    "security": Lens(
-        "security",
-        "security",
-        plan=(
-            "Does the contract miss a security property the request needs? For a new or changed endpoint: who may"
-            " call it (authentication, authorization), input validation, size or rate limits. For data: secrets,"
-            " personal data, what gets logged. Add a deterministic check where one can prove the property."
-        ),
-        change=(
-            "Is the change unsafe? Injection (SQL, shell, template), missing authentication or authorization on a"
-            " new or changed route, secrets or keys in code or config, sensitive data in logs, disabled TLS or"
-            " certificate checks, unsafe deserialization, path traversal, weak crypto, risky new dependencies."
-            " Give every finding a level. Object only for critical or high findings an attacker could use, with"
-            " file:line; medium and low findings are notes that go into the pull request. Scanner output, when"
-            " listed below, can be wrong: judge it."
-        ),
-    ),
-}
+# Each seat is an agent in Sarathi's plugin (plugin/agents/<name>.md): the seat's instructions, then one
+# "## Your lens: <title>" section with what it looks for in a contract and in a change.
+SEAT_AGENTS = {"scope": "council-scope", "tests": "council-tests", "impact": "council-impact", "security": "security-reviewer"}
+SEAT_PROMPTS = {lens: prompts.agent(name) for lens, name in SEAT_AGENTS.items()}
+
+
+def _lens(name: str) -> Lens:
+    agent = SEAT_PROMPTS[name]
+    rest = agent.body[len(agent.before("## Your lens")) :].lstrip("\n")
+    title = rest.split("\n", 1)[0].removeprefix("## Your lens:").strip()
+    return Lens(name, title, plan=agent.section("Reviewing a goal contract"), change=agent.section("Reviewing a change"))
+
+
+LENSES: dict[str, Lens] = {name: _lens(name) for name in SEAT_AGENTS}
 ORDER = ("scope", "tests", "impact")  # the seats --council sizes from; security is added by the loop (stages.py)
 BLOCKING_LEVELS = ("critical", "high")
 
-SEAT_SYSTEM = """You sit on the review council of Sarathi, a commander of coding agents. You did not write the
-goal contract and you did not write the code. You review through one lens only, named below; other seats
-cover the rest, so stay inside yours.
-
-Answer with:
-- verdict=approve when you find nothing in your lens that blocks. Notes are fine.
-- verdict=object only for a blocker: something that would make the result wrong, unsafe or out of scope,
-  with the file and line (or the check id) that shows it. Style preferences are never blockers.
-- add_checks: deterministic checks that would catch the problem you found (same JSON shape as a contract
-  criterion; prefer kind=command with grep -F for literal code, or a small python -c script). Add a check
-  instead of objecting when a check is enough. You can only add checks; you cannot change or remove any.
-Every check runs from the repo root under bash on a clean machine with no network and no secrets.
-Read the files you need with your tools. Do not modify any files."""
+SEAT_SYSTEM = SEAT_PROMPTS["scope"].before("## Your lens")
 
 _CRITERION_PROPS = {
     "id": {"type": "string"},
