@@ -1,0 +1,12 @@
+diff --git a/payment/app.py b/payment/app.py
+index 33457dd..0a8ab54 100644
+--- a/payment/app.py
++++ b/payment/app.py
+@@ -1,6 +1,6 @@
+ """Tiny payment service (stand-in for a Flask app)."""
+ 
+-from payment.routing import route
++from payment.routing import ROUTES, route  # noqa: F401  (ROUTES stays importable from here)
+ 
+ 
+ @route("/health")

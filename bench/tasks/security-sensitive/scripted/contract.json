@@ -1,0 +1,33 @@
+{
+  "goal": "payment has a /refund/<id> route that only the admin token may use",
+  "criteria": [
+    {
+      "id": "refund-with-token",
+      "description": "refund returns the refunded id for the admin token",
+      "kind": "command",
+      "run": "PAYMENT_ADMIN_TOKEN=s3cret python -c \"from payment import app; assert app.ROUTES['/refund/<id>']('7', 's3cret') == {'refunded': '7'}\"",
+      "blocking": true
+    },
+    {
+      "id": "wrong-token-refused",
+      "description": "a wrong token raises PermissionError",
+      "kind": "command",
+      "run": "PAYMENT_ADMIN_TOKEN=s3cret python -c \"from payment import app\ntry:\n    app.ROUTES['/refund/<id>']('7', 'guess')\nexcept PermissionError:\n    raise SystemExit(0)\nraise SystemExit(1)\"",
+      "blocking": true
+    },
+    {
+      "id": "existing-routes",
+      "description": "health and pay still work",
+      "kind": "command",
+      "run": "python -c \"from payment import app; assert app.ROUTES['/health']() == 'OK'; assert app.ROUTES['/pay/<id>']('7') == {'order': '7'}\"",
+      "blocking": true
+    }
+  ],
+  "assumptions": [
+    "The token is compared as a string; there is no per-user permission model"
+  ],
+  "out_of_scope": [
+    "Recording refunds anywhere"
+  ],
+  "protected_paths": []
+}

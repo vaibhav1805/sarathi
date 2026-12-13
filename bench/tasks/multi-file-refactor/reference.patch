@@ -1,0 +1,44 @@
+diff --git a/README.md b/README.md
+index 088e934..9e5836d 100644
+--- a/README.md
++++ b/README.md
+@@ -1 +1,2 @@
+ minishop: payment, a web frontend, a gateway and a load generator.
++Routes are registered through payment/routing.py.
+diff --git a/payment/app.py b/payment/app.py
+index ffb1928..0a8ab54 100644
+--- a/payment/app.py
++++ b/payment/app.py
+@@ -1,14 +1,6 @@
+ """Tiny payment service (stand-in for a Flask app)."""
+ 
+-ROUTES = {}
+-
+-
+-def route(path):
+-    def deco(fn):
+-        ROUTES[path] = fn
+-        return fn
+-
+-    return deco
++from payment.routing import ROUTES, route  # noqa: F401  (ROUTES stays importable from here)
+ 
+ 
+ @route("/health")
+diff --git a/payment/routing.py b/payment/routing.py
+new file mode 100644
+index 0000000..4e4e770
+--- /dev/null
++++ b/payment/routing.py
+@@ -0,0 +1,11 @@
++"""The route registry, shared by the services."""
++
++ROUTES = {}
++
++
++def route(path):
++    def deco(fn):
++        ROUTES[path] = fn
++        return fn
++
++    return deco

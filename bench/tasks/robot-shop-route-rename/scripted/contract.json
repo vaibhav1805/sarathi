@@ -1,0 +1,33 @@
+{
+  "goal": "payment serves POST /checkout/<id> instead of /pay/<id>, and every caller uses the new route",
+  "criteria": [
+    {
+      "id": "route-renamed",
+      "description": "payment serves POST /checkout/<id> and no longer /pay/<id>",
+      "kind": "command",
+      "run": "grep -q \"@app.route('/checkout/<id>', methods=\\['POST'\\])\" payment/payment.py && ! grep -q \"route('/pay/\" payment/payment.py",
+      "blocking": true
+    },
+    {
+      "id": "payment-parses",
+      "description": "payment.py is still valid Python",
+      "kind": "command",
+      "run": "python -c \"import ast; ast.parse(open('payment/payment.py').read())\"",
+      "blocking": true
+    },
+    {
+      "id": "callers-updated",
+      "description": "web and load-gen call /api/payment/checkout/ and nothing calls the old route",
+      "kind": "command",
+      "run": "grep -qF '/api/payment/checkout/' web/static/js/controller.js && grep -qF '/api/payment/checkout/' load-gen/robot-shop.py && ! grep -rqF '/api/payment/pay/' web load-gen",
+      "blocking": true
+    }
+  ],
+  "assumptions": [
+    "The gateway prefix /api/payment/ stays as it is; only the path behind it changes"
+  ],
+  "out_of_scope": [
+    "Keeping /pay/<id> as an alias"
+  ],
+  "protected_paths": []
+}

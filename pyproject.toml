@@ -19,7 +19,10 @@ classifiers = [
 dependencies = ["claude-agent-sdk>=0.2.190", "anyio>=4", "pydantic>=2.7"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6"]
+# pyyaml is in dev too: tests/test_bench.py reads the bench tasks
+dev = ["pytest>=8", "ruff>=0.6", "pyyaml>=6"]
+# `sarathi bench` reads task.yaml files (the tasks ship in the source checkout, under bench/tasks)
+bench = ["pyyaml>=6"]
 
 [project.scripts]
 sarathi = "sarathi.cli:main"

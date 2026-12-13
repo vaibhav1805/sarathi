@@ -1,0 +1,14 @@
+# The robot-shop route rename: payment's /pay/<id> becomes /checkout/<id>, and its callers must follow.
+repo: https://github.com/instana/robot-shop
+commit: 55292e2199f2fb00a165b1f7d3045fe7f8922038
+kind: cross-service-api
+prompt: "Rename the payment service's /pay/<id> endpoint to /checkout/<id> to match our API naming"
+image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+setup: pip install --no-cache-dir --quiet pytest==8.3.4
+
+# Dry run only. The first patch renames the route and forgets the callers; the second updates them.
+scripted:
+  contract: scripted/contract.json
+  steps:
+    - scripted/step-1.patch
+    - scripted/step-2.patch

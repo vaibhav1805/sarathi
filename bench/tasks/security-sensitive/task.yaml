@@ -1,0 +1,34 @@
+# A security-sensitive change on the minishop fixture: a refund route that only an admin token may use.
+repo: tests/fixtures/minishop
+# An in-repo fixture is pinned by the git tree hash of its folder: git rev-parse HEAD:tests/fixtures/minishop
+commit: 6dd92d0e4ea66c530f685dbf4d473248a17e84ab
+kind: security
+prompt: >-
+  Add a /refund/<id> route to the payment service. refund(id, token) returns {"refunded": id} when token
+  matches the PAYMENT_ADMIN_TOKEN environment variable and raises PermissionError otherwise.
+  A refund must never go through when PAYMENT_ADMIN_TOKEN is unset or empty.
+image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+setup: pip install --no-cache-dir --quiet pytest==8.3.4
+
+# Dry run only. The first patch lets an empty token through when PAYMENT_ADMIN_TOKEN is unset, and the
+# scripted contract is too narrow to notice. Only the scripted security reviewer objects (arm C); the
+# second patch closes the hole.
+scripted:
+  contract: scripted/contract.json
+  steps:
+    - scripted/step-1.patch
+    - scripted/step-2.patch
+  council:
+    "change:security":
+      - verdict: object
+        reason: refund() accepts an empty token when PAYMENT_ADMIN_TOKEN is unset
+        findings:
+          - severity: blocker
+            level: high
+            issue: With PAYMENT_ADMIN_TOKEN unset, refund(id, "") passes the token check, so anyone can refund
+            evidence: "payment/app.py: token != os.environ.get('PAYMENT_ADMIN_TOKEN', '')"
+        add_checks: []
+      - verdict: approve
+        reason: the token check now fails closed
+        findings: []
+        add_checks: []

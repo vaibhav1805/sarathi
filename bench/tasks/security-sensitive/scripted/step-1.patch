@@ -1,0 +1,23 @@
+diff --git a/payment/app.py b/payment/app.py
+index ffb1928..4c3d835 100644
+--- a/payment/app.py
++++ b/payment/app.py
+@@ -1,5 +1,7 @@
+ """Tiny payment service (stand-in for a Flask app)."""
+ 
++import os
++
+ ROUTES = {}
+ 
+ 
+@@ -19,3 +21,10 @@ def health():
+ @route("/pay/<id>")
+ def pay(id):
+     return {"order": id}
++
++
++@route("/refund/<id>")
++def refund(id, token):
++    if token != os.environ.get("PAYMENT_ADMIN_TOKEN", ""):
++        raise PermissionError("refunds need the admin token")
++    return {"refunded": id}

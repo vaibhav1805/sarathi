@@ -1,0 +1,34 @@
+diff --git a/load-gen/robot-shop.py b/load-gen/robot-shop.py
+index 21adae9..43046d6 100644
+--- a/load-gen/robot-shop.py
++++ b/load-gen/robot-shop.py
+@@ -84,7 +84,7 @@ class UserBehavior(HttpUser):
+         cart = self.client.post('/api/shipping/confirm/{}'.format(uniqueid), json=shipping, headers={'x-forwarded-for': fake_ip}).json()
+         print('Final cart {}'.format(cart))
+ 
+-        order = self.client.post('/api/payment/pay/{}'.format(uniqueid), json=cart, headers={'x-forwarded-for': fake_ip}).json()
++        order = self.client.post('/api/payment/checkout/{}'.format(uniqueid), json=cart, headers={'x-forwarded-for': fake_ip}).json()
+         print('Order {}'.format(order))
+ 
+     @task
+@@ -93,6 +93,6 @@ class UserBehavior(HttpUser):
+         if os.environ.get('ERROR') == '1':
+             print('Error request')
+             cart = {'total': 0, 'tax': 0}
+-            self.client.post('/api/payment/pay/partner-57', json=cart, headers={'x-forwarded-for': fake_ip})
++            self.client.post('/api/payment/checkout/partner-57', json=cart, headers={'x-forwarded-for': fake_ip})
+ 
+ 
+diff --git a/web/static/js/controller.js b/web/static/js/controller.js
+index edc45ed..a48b689 100644
+--- a/web/static/js/controller.js
++++ b/web/static/js/controller.js
+@@ -437,7 +437,7 @@
+         $scope.pay = function() {
+             $scope.data.buttonDisabled = true;
+             $http({
+-                url: '/api/payment/pay/' + $scope.data.uniqueid,
++                url: '/api/payment/checkout/' + $scope.data.uniqueid,
+                 method: 'POST',
+                 data: $scope.data.cart
+             }).then((res) => {

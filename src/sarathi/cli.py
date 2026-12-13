@@ -109,16 +109,11 @@ def _context_cfg(args: argparse.Namespace) -> dict:
     }
 
 
-def cmd_run(args: argparse.Namespace) -> int:
-    _exit_on_sigterm()
-    if args.job:
-        return _run_job(args)
-    from .commander import Commander, RunConfig
+def run_config(args: argparse.Namespace):
+    """The RunConfig `sarathi run`'s flags ask for. `sarathi bench` builds its arms with it too, so they match the CLI."""
+    from .commander import RunConfig
 
-    ticket = _ticket(args)
-    _workspace_crossdep(args)
-    store = Store(args.db)
-    cfg = RunConfig(
+    return RunConfig(
         budget_usd=args.budget,
         budget_buffer_usd=args.budget_buffer,
         max_attempts=args.max_attempts,
@@ -130,6 +125,18 @@ def cmd_run(args: argparse.Namespace) -> int:
         refine=not args.no_refine,
         **_context_cfg(args),
     )
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    _exit_on_sigterm()
+    if args.job:
+        return _run_job(args)
+    from .commander import Commander
+
+    ticket = _ticket(args)
+    _workspace_crossdep(args)
+    store = Store(args.db)
+    cfg = run_config(args)
     backend = _backend(args)
     cmd = Commander(
         backend,
@@ -159,7 +166,7 @@ def _run_job(args: argparse.Namespace) -> int:
     """`run --job ID`: the background half of a run started from Claude Code. Waits for the
     person's approval of the exact contract before any work; writes progress to the job."""
     from . import jobs
-    from .commander import Commander, RunConfig
+    from .commander import Commander
 
     job = jobs.load(args.job)
     job.pid, job.status = os.getpid(), "deriving"
@@ -168,18 +175,7 @@ def _run_job(args: argparse.Namespace) -> int:
         ticket = _ticket(args)
         _workspace_crossdep(args)
         store = Store(args.db)
-        cfg = RunConfig(
-            budget_usd=args.budget,
-            budget_buffer_usd=args.budget_buffer,
-            max_attempts=args.max_attempts,
-            open_pr=args.pr,
-            deliver=not args.no_deliver,
-            crossdep_db=args.crossdep_db,
-            impact_depth=args.impact_depth,
-            stop_on_repeat=not args.no_stop_on_repeat,
-            refine=not args.no_refine,
-            **_context_cfg(args),
-        )
+        cfg = run_config(args)
         holder: dict = {}
 
         def approve(contract: GoalContract) -> bool:
@@ -444,7 +440,14 @@ def cmd_guard(args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def cmd_bench(args: argparse.Namespace) -> int:
+    """Compare Claude Code alone, contract + verifier and full Sarathi on tasks with hidden answer keys."""
+    from . import bench
+
+    return bench.main(args)
+
+
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="sarathi", description="Commander for coding agents.")
     p.add_argument("--version", action="version", version=f"sarathi {__version__}")
     p.add_argument("--db", default=_default_db(), help="SQLite state file (default: $SARATHI_HOME/sarathi.db)")
@@ -663,7 +666,46 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--dot", action="store_true", help="print the plan graph as Graphviz DOT")
     s.set_defaults(func=cmd_show)
 
-    args = p.parse_args(argv)
+    b = sub.add_parser(
+        "bench",
+        help="compare Claude Code alone, contract + verifier and full Sarathi on tasks graded by hidden answer keys",
+        description="Run the same tasks through each arm and grade every patch with an answer key no arm sees. "
+        "`sarathi bench validate` checks the keys; `sarathi bench --dry-run` runs the arms with scripted models.",
+    )
+    b.add_argument(
+        "action",
+        nargs="?",
+        choices=["validate", "arm"],
+        help="validate: prove each key fails at the pinned commit and passes on its reference patch (no model). "
+        "arm: run one arm inside the bench container (used by --real)",
+    )
+    b.add_argument("--dry-run", action="store_true", help="run the arms with scripted models (no model call, no cost)")
+    b.add_argument(
+        "--real",
+        action="store_true",
+        help="run the arms with a real model, each in a container that mounts only its workspace. Costs money; never the default",
+    )
+    b.add_argument("--tasks", default=None, metavar="DIR", help="folder whose sub-folders are tasks (default: bench/tasks)")
+    b.add_argument("--arms", default="a,b,c", help="arms to run, of a, b, c and c-nocouncil (default a,b,c)")
+    b.add_argument("--out", default=None, metavar="DIR", help="where bench.json and each run's record go")
+    b.add_argument(
+        "--sandbox",
+        choices=["docker", "local"],
+        default="docker",
+        help="where answer keys run: docker (the task's pinned image, no network) or local (this machine)",
+    )
+    b.add_argument("--budget", type=float, default=5.0, help="cost cap per arm and task in USD, the same for every arm")
+    b.add_argument("--model", default=None, help="model id for --real, the same for every arm")
+    b.add_argument("--image", default="sarathi-bench", help="--real: the image built from bench/Dockerfile")
+    b.add_argument("--arm", default=None, help=argparse.SUPPRESS)  # `bench arm`, inside the container
+    b.add_argument("--repo", default=None, help=argparse.SUPPRESS)
+    b.add_argument("--record", default=None, help=argparse.SUPPRESS)
+    b.set_defaults(func=cmd_bench)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     return args.func(args)
 
 

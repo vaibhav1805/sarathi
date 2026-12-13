@@ -1,0 +1,13 @@
+# The key reads the source (ast for Python, text for JavaScript): running robot-shop needs eight
+# services and their runtimes. Commands run from the checkout's root; this folder is copied to key/.
+must_pass:
+  - id: checkout-route-serves-orders
+    run: python -m pytest -q -p no:cacheprovider key/test_route.py
+must_keep:
+  - id: payment-still-parses-and-serves-health
+    run: python -m pytest -q -p no:cacheprovider key/test_keep.py
+callers:
+  - id: web-calls-checkout
+    run: python -m pytest -q -p no:cacheprovider key/test_callers.py::test_web
+  - id: load-gen-calls-checkout
+    run: python -m pytest -q -p no:cacheprovider key/test_callers.py::test_load_gen

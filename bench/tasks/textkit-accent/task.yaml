@@ -1,0 +1,15 @@
+# The textkit accent bug: slugify drops accented letters instead of transliterating them.
+repo: examples/sample-repo
+# An in-repo fixture is pinned by the git tree hash of its folder: git rev-parse HEAD:examples/sample-repo
+commit: 13fa702adc9176799911d29dddf57d02068225bb
+kind: bug-fix
+prompt: "slugs break for accented titles like 'Crème Brûlée', fix it"
+image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+setup: pip install --no-cache-dir --quiet pytest==8.3.4
+
+# Dry run only: what the scripted model does. The first patch special-cases one letter, the second is right.
+scripted:
+  contract: scripted/contract.json
+  steps:
+    - scripted/step-1.patch
+    - scripted/step-2.patch

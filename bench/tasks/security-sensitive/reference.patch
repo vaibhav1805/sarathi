@@ -1,0 +1,25 @@
+diff --git a/payment/app.py b/payment/app.py
+index ffb1928..e122013 100644
+--- a/payment/app.py
++++ b/payment/app.py
+@@ -1,5 +1,8 @@
+ """Tiny payment service (stand-in for a Flask app)."""
+ 
++import hmac
++import os
++
+ ROUTES = {}
+ 
+ 
+@@ -19,3 +22,11 @@ def health():
+ @route("/pay/<id>")
+ def pay(id):
+     return {"order": id}
++
++
++@route("/refund/<id>")
++def refund(id, token):
++    expected = os.environ.get("PAYMENT_ADMIN_TOKEN", "")
++    if not expected or not isinstance(token, str) or not hmac.compare_digest(token, expected):
++        raise PermissionError("refunds need the admin token")
++    return {"refunded": id}

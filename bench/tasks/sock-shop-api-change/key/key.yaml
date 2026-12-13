@@ -1,0 +1,13 @@
+# Each Go test file is compiled on its own with service.go (see gotest.sh), so a missing field
+# fails only the check that needs it. Commands run from the checkout's root; this folder is copied to key/.
+must_pass:
+  - id: response-has-code
+    run: sh key/gotest.sh code_test.go
+  - id: api-spec-documents-code
+    run: grep -q '"code"' api-spec/payment.json
+must_keep:
+  - id: authorisation-rules
+    run: sh key/gotest.sh keep_test.go
+callers:
+  - id: orders-still-reads-authorised-and-message
+    run: sh key/gotest.sh orders_test.go

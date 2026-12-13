@@ -1,0 +1,23 @@
+diff --git a/tests/test_unicode.py b/tests/test_unicode.py
+new file mode 100644
+index 0000000..f2bf268
+--- /dev/null
++++ b/tests/test_unicode.py
+@@ -0,0 +1,5 @@
++from textkit import slugify
++
++
++def test_accents():
++    assert slugify("Crème Brûlée") == "creme-brulee"
+diff --git a/textkit/slug.py b/textkit/slug.py
+index 609e28a..63046e8 100644
+--- a/textkit/slug.py
++++ b/textkit/slug.py
+@@ -3,6 +3,6 @@ import re
+ 
+ def slugify(text: str) -> str:
+     """Turn a title into a URL slug: 'Hello World' -> 'hello-world'."""
+-    text = text.lower()
++    text = text.lower().replace("è", "e")
+     text = re.sub(r"[^a-z0-9]+", "-", text)
+     return text.strip("-")

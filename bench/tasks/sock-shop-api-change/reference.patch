@@ -1,0 +1,49 @@
+diff --git a/api-spec/payment.json b/api-spec/payment.json
+index 0cb8d23..2a42184 100644
+--- a/api-spec/payment.json
++++ b/api-spec/payment.json
+@@ -92,6 +92,13 @@
+             "properties": {
+ 		"authorised": {
+ 		    "type": "boolean"
++		},
++		"message": {
++		    "type": "string"
++		},
++		"code": {
++		    "type": "string",
++		    "enum": ["authorised", "declined_over_limit"]
+ 		}
+             },
+             "required": [
+diff --git a/service.go b/service.go
+index ec1949d..9b0105b 100644
+--- a/service.go
++++ b/service.go
+@@ -17,6 +17,7 @@ type Service interface {
+ type Authorisation struct {
+ 	Authorised bool   `json:"authorised"`
+ 	Message    string `json:"message"`
++	Code       string `json:"code"`
+ }
+ 
+ type Health struct {
+@@ -47,15 +48,18 @@ func (s *service) Authorise(amount float32) (Authorisation, error) {
+ 	}
+ 	authorised := false
+ 	message := "Payment declined"
++	code := "declined_over_limit"
+ 	if amount <= s.declineOverAmount {
+ 		authorised = true
+ 		message = "Payment authorised"
++		code = "authorised"
+ 	} else {
+ 		message = fmt.Sprintf("Payment declined: amount exceeds %.2f", s.declineOverAmount)
+ 	}
+ 	return Authorisation{
+ 		Authorised: authorised,
+ 		Message:    message,
++		Code:       code,
+ 	}, nil
+ }
+ 

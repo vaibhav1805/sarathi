@@ -171,6 +171,7 @@ class ClaudeBackend:
         self.cli_path = cli_path or os.environ.get("SARATHI_CLAUDE_CLI") or None
         self.mcp_servers = mcp_servers or {}
         self.max_turns = max_turns
+        self.worker_append = WORKER_SYSTEM_APPEND  # `sarathi bench` arm A (Claude Code alone) empties it
 
     def _mcp(self, ctx: RepoContext | None) -> dict[str, Any]:
         servers = dict(self.mcp_servers)
@@ -248,7 +249,7 @@ class ClaudeBackend:
             cwd=str(repo),
             model=self.model,
             cli_path=self.cli_path,
-            system_prompt={"type": "preset", "preset": "claude_code", "append": WORKER_SYSTEM_APPEND},
+            system_prompt={"type": "preset", "preset": "claude_code", "append": self.worker_append},
             allowed_tools=["Read", "Grep", "Glob", "Edit", "Write", "MultiEdit", "Bash", "TodoWrite"],
             disallowed_tools=["WebFetch", "WebSearch"],
             permission_mode="acceptEdits",

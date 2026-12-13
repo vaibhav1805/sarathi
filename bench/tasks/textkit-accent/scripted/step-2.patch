@@ -1,0 +1,17 @@
+diff --git a/textkit/slug.py b/textkit/slug.py
+index 63046e8..8e348cb 100644
+--- a/textkit/slug.py
++++ b/textkit/slug.py
+@@ -1,8 +1,9 @@
+ import re
++import unicodedata
+ 
+ 
+ def slugify(text: str) -> str:
+-    """Turn a title into a URL slug: 'Hello World' -> 'hello-world'."""
+-    text = text.lower().replace("è", "e")
+-    text = re.sub(r"[^a-z0-9]+", "-", text)
++    """Turn a title into a URL slug: 'Crème Brûlée' -> 'creme-brulee'."""
++    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
++    text = re.sub(r"[^a-z0-9]+", "-", text.lower())
+     return text.strip("-")

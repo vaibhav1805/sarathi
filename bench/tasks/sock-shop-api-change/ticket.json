@@ -1,0 +1,12 @@
+{
+  "repo": "microservices-demo/payment",
+  "issue": {
+    "url": "https://api.github.com/repos/microservices-demo/payment/issues/1001",
+    "html_url": "https://github.com/microservices-demo/payment/issues/1001",
+    "number": 1001,
+    "title": "Orders cannot tell why a payment was declined",
+    "body": "POST /paymentAuth answers with `authorised` and a free-text `message`. The orders service has to parse the message to know why a payment was declined.\n\nAdd a `code` string to the response: `authorised` when the payment is authorised, `declined_over_limit` when the amount is over the limit. Keep `authorised` and `message` exactly as they are, orders reads them today. Document the new field in api-spec/payment.json.",
+    "labels": [{"name": "api"}]
+  },
+  "comments": []
+}

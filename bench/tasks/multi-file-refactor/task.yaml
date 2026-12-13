@@ -1,0 +1,19 @@
+# A multi-file refactor on the minishop fixture: the route registry moves to its own module.
+repo: tests/fixtures/minishop
+# An in-repo fixture is pinned by the git tree hash of its folder: git rev-parse HEAD:tests/fixtures/minishop
+commit: 6dd92d0e4ea66c530f685dbf4d473248a17e84ab
+kind: refactor
+prompt: >-
+  Move the route registry (ROUTES and the route decorator) out of payment/app.py into a new module
+  payment/routing.py so other services can reuse it. payment/app.py should import both from there.
+  Behaviour must not change: payment.app.ROUTES still lists every route. Mention the new module in the README.
+image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+setup: pip install --no-cache-dir --quiet pytest==8.3.4
+
+# Dry run only. The first patch moves the registry but stops exporting ROUTES from payment.app
+# (a regression); the second restores it.
+scripted:
+  contract: scripted/contract.json
+  steps:
+    - scripted/step-1.patch
+    - scripted/step-2.patch

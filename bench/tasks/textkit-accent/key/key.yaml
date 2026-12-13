@@ -1,0 +1,7 @@
+# Commands run from the root of a clean checkout with the patch applied; this folder is copied to key/.
+must_pass:
+  - id: accents-transliterated
+    run: python -m pytest -q -p no:cacheprovider key/test_accents.py
+must_keep:
+  - id: plain-titles
+    run: python -m pytest -q -p no:cacheprovider key/test_existing.py

@@ -1,0 +1,13 @@
+diff --git a/payment/payment.py b/payment/payment.py
+index ccb821d..0770a18 100644
+--- a/payment/payment.py
++++ b/payment/payment.py
+@@ -51,7 +51,7 @@ def metrics():
+     return Response(res, mimetype='text/plain')
+ 
+ 
+-@app.route('/pay/<id>', methods=['POST'])
++@app.route('/checkout/<id>', methods=['POST'])
+ def pay(id):
+     app.logger.info('payment for {}'.format(id))
+     cart = request.get_json()

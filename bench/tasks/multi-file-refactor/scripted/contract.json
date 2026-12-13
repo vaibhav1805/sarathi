@@ -1,0 +1,40 @@
+{
+  "goal": "The route registry lives in payment/routing.py and payment/app.py uses it, with no change in behaviour",
+  "criteria": [
+    {
+      "id": "routing-module",
+      "description": "payment/routing.py provides ROUTES and route",
+      "kind": "command",
+      "run": "python -c \"from payment.routing import ROUTES, route\"",
+      "blocking": true
+    },
+    {
+      "id": "app-has-no-registry",
+      "description": "payment/app.py no longer defines route()",
+      "kind": "command",
+      "run": "! grep -q 'def route' payment/app.py",
+      "blocking": true
+    },
+    {
+      "id": "app-still-lists-routes",
+      "description": "payment.app.ROUTES still lists and serves every route",
+      "kind": "command",
+      "run": "python -c \"from payment import app; assert app.ROUTES['/health']() == 'OK'; assert app.ROUTES['/pay/<id>']('7') == {'order': '7'}\"",
+      "blocking": true
+    },
+    {
+      "id": "readme",
+      "description": "The README mentions the new module",
+      "kind": "command",
+      "run": "grep -qF 'payment/routing.py' README.md",
+      "blocking": true
+    }
+  ],
+  "assumptions": [
+    "payment stays a namespace package (no __init__.py), imported from the repo root"
+  ],
+  "out_of_scope": [
+    "Moving other services onto the shared registry"
+  ],
+  "protected_paths": []
+}

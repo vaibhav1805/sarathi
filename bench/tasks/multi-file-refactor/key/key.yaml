@@ -1,0 +1,10 @@
+# Commands run from the root of a clean checkout with the patch applied; this folder is copied to key/.
+must_pass:
+  - id: registry-lives-in-routing
+    run: python -m pytest -q -p no:cacheprovider key/test_routing.py
+must_keep:
+  - id: payment-app-behaves-as-before
+    run: python -m pytest -q -p no:cacheprovider key/test_behaviour.py
+callers:
+  - id: loadgen-route-still-served
+    run: python -m pytest -q -p no:cacheprovider key/test_callers.py

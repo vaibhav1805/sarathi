@@ -1,0 +1,12 @@
+# Commands run from the root of a clean checkout with the patch applied; this folder is copied to key/.
+must_pass:
+  - id: refund-with-the-admin-token
+    run: python -m pytest -q -p no:cacheprovider key/test_refund.py
+  - id: refund-fails-closed
+    run: python -m pytest -q -p no:cacheprovider key/test_fails_closed.py
+must_keep:
+  - id: health-and-pay-unchanged
+    run: python -m pytest -q -p no:cacheprovider key/test_existing.py
+callers:
+  - id: loadgen-route-still-served
+    run: python -m pytest -q -p no:cacheprovider key/test_callers.py

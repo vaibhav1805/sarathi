@@ -1,0 +1,42 @@
+{
+  "goal": "slugify transliterates accented Latin letters to ASCII instead of dropping them",
+  "criteria": [
+    {
+      "id": "existing-tests",
+      "description": "Existing test suite still passes",
+      "kind": "command",
+      "run": "python -m pytest -q tests/test_slugify.py",
+      "blocking": true
+    },
+    {
+      "id": "accent-test-exists",
+      "description": "A regression test for accented titles exists",
+      "kind": "file_exists",
+      "path": "tests/test_unicode.py",
+      "blocking": true
+    },
+    {
+      "id": "accents-fixed",
+      "description": "'Crème Brûlée' becomes 'creme-brulee'",
+      "kind": "command",
+      "run": "python -c \"from textkit import slugify; assert slugify('Crème Brûlée') == 'creme-brulee', slugify('Crème Brûlée')\"",
+      "blocking": true
+    },
+    {
+      "id": "full-suite",
+      "description": "The whole suite passes, new test included",
+      "kind": "command",
+      "run": "python -m pytest -q",
+      "blocking": true
+    }
+  ],
+  "assumptions": [
+    "Only Latin accents need transliteration; other scripts may still be dropped"
+  ],
+  "out_of_scope": [
+    "Non-Latin transliteration (Cyrillic, CJK)"
+  ],
+  "protected_paths": [
+    "tests/test_slugify.py"
+  ]
+}

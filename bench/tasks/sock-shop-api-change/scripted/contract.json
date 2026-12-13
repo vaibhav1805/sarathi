@@ -1,0 +1,41 @@
+{
+  "goal": "The /paymentAuth response carries a machine-readable code beside authorised and message",
+  "criteria": [
+    {
+      "id": "code-field",
+      "description": "Authorisation has a code field in its JSON",
+      "kind": "command",
+      "run": "grep -qF 'json:\"code\"' service.go",
+      "blocking": true
+    },
+    {
+      "id": "both-codes",
+      "description": "Both codes are set",
+      "kind": "command",
+      "run": "grep -qF '\"authorised\"' service.go && grep -qF '\"declined_over_limit\"' service.go",
+      "blocking": true
+    },
+    {
+      "id": "old-fields-kept",
+      "description": "authorised and message keep their JSON names",
+      "kind": "command",
+      "run": "grep -qF 'json:\"authorised\"' service.go && grep -qF 'json:\"message\"' service.go",
+      "blocking": true
+    },
+    {
+      "id": "spec-documents-code",
+      "description": "api-spec/payment.json documents code",
+      "kind": "command",
+      "run": "grep -qF '\"code\"' api-spec/payment.json",
+      "blocking": true
+    }
+  ],
+  "assumptions": [
+    "Invalid amounts keep returning an error and no code",
+    "The ticket names both code values; no other codes are added"
+  ],
+  "out_of_scope": [
+    "Changing the orders service, which lives in another repo"
+  ],
+  "protected_paths": []
+}

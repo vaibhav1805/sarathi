@@ -1,0 +1,13 @@
+# A sock-shop API change: the payment service's /paymentAuth response gains a machine-readable code.
+repo: https://github.com/microservices-demo/payment
+commit: 384e33447dda5334187517dda09566c9a17fd6af
+kind: api-change
+ticket: ticket.json
+# The key compiles service.go with the Go toolchain (standard library only, so no network is needed).
+image: golang:1.22-alpine@sha256:1699c10032ca2582ec89a24a1312d986a3f094aed3d5c1147b19880afe40e052
+
+# Dry run only. Here the scripted model gets it right in one turn, so every arm resolves the task.
+scripted:
+  contract: scripted/contract.json
+  steps:
+    - scripted/step-1.patch
