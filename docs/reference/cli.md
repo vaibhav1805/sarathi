@@ -341,3 +341,28 @@ Lessons live in `$SARATHI_HOME/projects/<repo>/lessons.jsonl`, outside the repo.
 | `--repo PATH` | The repo (default: the current folder) |
 | `--all` | Also show retired lessons |
 | `--json` | Print the lessons as JSON |
+
+## `sarathi learn fix --test PATH --clone DIR`
+
+Gets a self-build run ready for one Sarathi bug. It calls no model and starts
+nothing. It checks that:
+
+- `--clone` is a separate clone of the sarathi repo, not the Sarathi that is
+  running (the commander never edits itself);
+- the repro test is under `tests/learned/` and fails on the clone now, on an
+  assertion (a test that errors while importing reproduces nothing).
+
+Then it writes a seeded contract to `$SARATHI_HOME/learning/fixes/`: the repro
+test passes, the whole suite passes, ruff passes, and nothing on the protected
+list changed, checked by the installed `learnguard` so the worker can't edit the
+list it is checked against. The protected code and the repro test are also the
+contract's protected paths. It prints the `sarathi run ... --contract ...
+--budget 20` command that starts the fix. You still approve the contract
+before any work.
+
+| Flag | Meaning |
+| --- | --- |
+| `--test PATH` | The repro test, under `tests/learned/` in the clone |
+| `--clone DIR` | A separate clone of the sarathi repo |
+| `--summary TEXT` | One line on the bug, for the prompt and the contract |
+| `--budget USD` | The fix run's budget (default 20) |

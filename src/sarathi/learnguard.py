@@ -18,7 +18,8 @@ pull request's head:
 
     python learnguard.py --base origin/main --head HEAD
 
-Exit 0: nothing protected changed. Exit 1: the list of what changed, one per line.
+Exit 0: nothing protected changed. Exit 1: the list of what changed, one per line. `--worktree`
+compares the working tree, uncommitted edits included, with --base: a self-fix run's contract uses it.
 """
 
 from __future__ import annotations
@@ -123,16 +124,33 @@ def changed_between(base: str, head: str) -> dict[str, tuple[str | None, str | N
     return {p: (_show(merge_base, p), _show(head, p)) for p in paths}
 
 
+def worktree_changes(base: str) -> dict[str, tuple[str | None, str | None]]:
+    """What the working tree changed since `base`, committed or not, new files included: the view a
+    self-fix run's contract check needs, since the worker's edits are not committed yet."""
+    paths = {p for p in _git("diff", "--name-only", base).splitlines() if p.strip()}
+    paths |= {p for p in _git("ls-files", "--others", "--exclude-standard").splitlines() if p.strip()}
+    out: dict[str, tuple[str | None, str | None]] = {}
+    for p in sorted(paths):
+        try:
+            with open(p, encoding="utf-8", errors="replace") as f:
+                head: str | None = f.read()
+        except OSError:
+            head = None  # deleted
+        out[p] = (_show(base, p), head)
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="fail when a change touches code a self-fix may not change")
     ap.add_argument("--base", default="origin/main")
     ap.add_argument("--head", default="HEAD")
+    ap.add_argument("--worktree", action="store_true", help="compare the working tree (uncommitted edits too) with --base")
     ap.add_argument("--list", action="store_true", help="print the protected list and exit")
     args = ap.parse_args(argv)
     if args.list:
         print("\n".join(PROTECTED))
         return 0
-    bad = violations(changed_between(args.base, args.head))
+    bad = violations(worktree_changes(args.base) if args.worktree else changed_between(args.base, args.head))
     if bad:
         print("this change touches code a self-fix may not change; a person has to make it (needs-human):")
         print("\n".join("  " + b for b in bad))
