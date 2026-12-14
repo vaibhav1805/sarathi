@@ -281,11 +281,11 @@ class GateSteps:
                 contract, callers = self._derive(
                     run_id, n2, prompt, ctx, graph, repo, feedback="the review council objected:\n" + v.feedback()
                 )
+                out.warnings += self._add_auto_checks(contract, repo, graph is not None)
             except (ContractError, RuntimeError) as exc:
                 self.store.set_node(n2, "failed", {"error": str(exc)})
                 out.warnings.append(str(exc))
                 return contract, callers, n2, "failed"
-            out.warnings += self._add_auto_checks(contract, repo, graph is not None)
             contract = council_mod.merge(contract, kept)
             self.store.set_node(n2, "done", contract.to_dict())
             after = n2

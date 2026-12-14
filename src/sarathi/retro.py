@@ -17,6 +17,8 @@ incidents it finds, each with the evidence it rests on (node ids, event numbers,
                         or with no research stage at all); a run logs its flags as it starts
     stall_or_repeat     the stall guard fired, the same checks failed twice, or check refinement ran
     stage_no_effect     a stage cost money and the stage effects record says it changed nothing
+    over_cap            the run spent past its budget cap and its buffer (a model call's last turn overshot)
+    check_unpaid        a check never ran because its review reached its own cap before it answered
 
 Retro never changes the run's outcome and never calls a model. Its output is a `retro` node on the
 plan graph, `retro.json` beside the scorecard, the scorecard's `learning` section, and the local
@@ -572,6 +574,56 @@ def stage_no_effect(v: View) -> list[Finding]:
     return out
 
 
+def over_cap(v: View) -> list[Finding]:
+    """Spend past the cap and the buffer is a broken promise: the cap is the most a run may spend."""
+    cap = v.run.get("budget_usd")
+    if cap is None:
+        return []
+    cap = float(cap)
+    buf = float(v.run.get("buffer_usd") or 0.0)
+    cost = float(v.run.get("cost_usd") or 0.0)
+    over = cost - cap - buf
+    if over <= COST_TOLERANCE_USD:
+        return []
+    where = f"${cap:.2f} cap" + (f" and ${buf:.2f} buffer" if buf else " and no buffer")
+    return [
+        Finding(
+            "over_cap",
+            "budget",
+            "over_cap",
+            f"the run spent ${cost:.2f} against a {where}, ${over:.2f} over",
+            [f"run:{v.run['id']}"],
+            severity="high",
+        )
+    ]
+
+
+NOT_PAID = "not run (budget):"  # backends.NOT_PAID; repeated so the detectors import nothing that runs models
+
+
+def check_unpaid(v: View) -> list[Finding]:
+    """A check whose review hit its cap before answering tested nothing, and an advisory one fails quietly."""
+    found: dict[str, Finding] = {}
+    for n in v.of("verify"):
+        for r in _results(n):
+            detail = str(r.get("detail", ""))
+            if r.get("passed") or not detail.startswith(NOT_PAID):
+                continue
+            cid = str(r.get("id", "?"))
+            f = found.get(cid)
+            if f is None:
+                kind = "blocking" if r.get("blocking", True) else "advisory"
+                f = found[cid] = Finding(
+                    "check_unpaid",
+                    "verify",
+                    kind,
+                    f"{kind} check {cid} never ran: " + _short(detail[len(NOT_PAID) :], 100),
+                    [f"check:{cid}"],
+                )
+            f.evidence.append(n.id)
+    return list(found.values())
+
+
 DETECTORS = {
     "policy_refusal": policy_refusal,
     "check_cannot_run": check_cannot_run,
@@ -583,6 +635,8 @@ DETECTORS = {
     "flag_ignored": flag_ignored,
     "stall_or_repeat": stall_or_repeat,
     "stage_no_effect": stage_no_effect,
+    "over_cap": over_cap,
+    "check_unpaid": check_unpaid,
 }
 
 

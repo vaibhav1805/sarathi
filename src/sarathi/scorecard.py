@@ -28,7 +28,7 @@ SCHEMA: dict[str, Any] = {
     "version": int,
     "run_id": str,
     "status": str,
-    "stop_reason": (str, type(None)),  # set when money stopped the run
+    "stop_reason": (str, type(None)),  # set when money stopped the run, or the worker said it needs a person
     "checks": {
         "blocking_passed": int,
         "blocking_total": int,

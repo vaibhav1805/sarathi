@@ -306,6 +306,10 @@ def test_the_contract_format_comes_from_a_command_not_from_sarathis_source(repo,
     out = capsys.readouterr().out
     assert '"criteria"' in out and '"protected_paths"' in out and "sarathi here propose" in out
     _researched(repo)
+    with pytest.raises(here.HereError, match="unguarded"):  # it protects a test, which must exist
+        here.propose(repo, here.EXAMPLE)
+    (repo / "tests").mkdir(exist_ok=True)
+    (repo / "tests" / "test_slugify.py").write_text("def test_spaces():\n    assert True\n")
     here.propose(repo, here.EXAMPLE)  # the example it prints is itself a contract Sarathi accepts
     for cmd in ("sarathi here begin --prompt x", "sarathi here note design 'y'", "sarathi here schema"):
         assert guard.check({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(repo)}) is None

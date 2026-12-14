@@ -419,6 +419,10 @@ def cmd_learn_fix(args: argparse.Namespace) -> int:
         got = selffix.prepare(
             Path(args.clone), args.test, retro.home() / "learning" / "fixes", summary=args.summary or "", budget=args.budget
         )
+    except selffix.NeedsPerson as exc:
+        print(f"needs a person, not prepared: {exc}", file=sys.stderr)
+        print(f"The proposal is at {exc.proposal_path}. Nothing was spent.", file=sys.stderr)
+        return 3
     except selffix.SelfFixError as exc:
         print(f"not prepared: {exc}", file=sys.stderr)
         return 2

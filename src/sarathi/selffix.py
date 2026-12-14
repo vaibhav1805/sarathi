@@ -6,7 +6,12 @@ repo, and prepares a run of the installed Sarathi on that clone:
 1. The clone must not hold the running copy: the commander never edits itself.
 2. The repro test must fail there now, on an assertion. A test that errors (a typo, an import that
    does not exist) proves nothing, so the fix is refused.
-3. The contract is seeded, not written by a model: the repro test passes, the whole suite passes,
+3. The repro must not test protected code. Its pytest run records which of the clone's functions the
+   test calls itself; when one is on the protected list, no self-fix can pass (the guard refuses the edit
+   and learnguard fails the check), so nothing is prepared and the bug is written up for a person
+   instead (`NeedsPerson`). Protected code reached only through unprotected code does not count: the fix
+   may well belong in the caller.
+4. The contract is seeded, not written by a model: the repro test passes, the whole suite passes,
    ruff passes, and nothing on the protected list changed (checked by the *installed* learnguard, so
    the worker cannot rewrite the list it is checked against). The protected code and the repro test
    are also the contract's protected paths, so the guard hook refuses edits to them.
@@ -38,6 +43,51 @@ class SelfFixError(Exception):
     """The fix cannot be prepared; the message says why, for a person."""
 
 
+class NeedsPerson(SelfFixError):
+    """The repro tests protected code, so a self-fix cannot pass; a proposal for a person was written."""
+
+    def __init__(self, message: str, proposal_path: str, protected: list[str]):
+        super().__init__(message)
+        self.proposal_path = proposal_path
+        self.protected = protected
+
+
+# A pytest plugin, written to a temporary folder for the repro run: it records each call the test file
+# makes into the clone's src/ (file, first line, name), so prepare() can tell what the repro tests.
+_TRACER = """
+import json, os, sys
+import pytest
+
+_OUT, _TEST, _SRC = os.environ["SARATHI_TRACE_OUT"], os.environ["SARATHI_TRACE_TEST"], os.environ["SARATHI_TRACE_SRC"]
+_seen = set()
+
+
+def _profile(frame, event, arg):
+    if event != "call" or frame.f_back is None:
+        return
+    if os.path.realpath(frame.f_back.f_code.co_filename) != _TEST:
+        return
+    code = frame.f_code
+    path = os.path.realpath(code.co_filename)
+    if path.startswith(_SRC + os.sep):
+        _seen.add((os.path.relpath(path, os.path.dirname(_SRC)), code.co_firstlineno, code.co_name))
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_call(item):
+    sys.setprofile(_profile)
+    try:
+        yield
+    finally:
+        sys.setprofile(None)
+
+
+def pytest_sessionfinish(session):
+    with open(_OUT, "w") as f:
+        json.dump(sorted(_seen), f)
+"""
+
+
 def installed_package() -> Path:
     """The folder of the Sarathi that is running now."""
     import sarathi
@@ -67,17 +117,31 @@ def _relative_test(clone: Path, test: str) -> str:
     return rel
 
 
-def prove_fails(clone: Path, test: str, python: str = sys.executable, timeout: float = 600) -> tuple[bool, str]:
+def prove_fails(
+    clone: Path, test: str, python: str = sys.executable, timeout: float = 600, calls: list | None = None
+) -> tuple[bool, str]:
     """Run the repro test on the clone as it is. True only when it fails on an assertion; an error while
-    collecting or importing it is no repro. Returns (fails as a repro should, the end of pytest's output)."""
-    proc = subprocess.run(
-        [python, "-m", "pytest", "-q", "-p", "no:cacheprovider", test],
-        cwd=clone,
-        env={**os.environ, "PYTHONPATH": "src", "PYTHONDONTWRITEBYTECODE": "1"},  # the clone's code, as it is now
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
+    collecting or importing it is no repro. Returns (fails as a repro should, the end of pytest's output).
+
+    With `calls` (a list), it is filled with what the test called in the clone's src/: (path, line, name)."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="sarathi-repro-") as tmp:
+        env = {**os.environ, "PYTHONPATH": "src", "PYTHONDONTWRITEBYTECODE": "1"}  # the clone's code, as it is now
+        cmd = [python, "-m", "pytest", "-q", "-p", "no:cacheprovider", test]
+        out = Path(tmp) / "calls.json"
+        if calls is not None:
+            (Path(tmp) / "sarathi_repro_trace.py").write_text(_TRACER)
+            env["PYTHONPATH"] = os.pathsep.join(["src", tmp])
+            env.update(
+                SARATHI_TRACE_OUT=str(out),
+                SARATHI_TRACE_TEST=os.path.realpath(clone / test),
+                SARATHI_TRACE_SRC=os.path.realpath(clone / "src"),
+            )
+            cmd[3:3] = ["-p", "sarathi_repro_trace"]
+        proc = subprocess.run(cmd, cwd=clone, env=env, capture_output=True, text=True, timeout=timeout)
+        if calls is not None and out.is_file():
+            calls.extend(tuple(c) for c in json.loads(out.read_text()))
     text = (proc.stdout + proc.stderr).strip()
     tail = "\n".join(text.splitlines()[-15:])
     if proc.returncode != 1:  # 0: it passes; 2: errors while collecting; 4, 5: usage or nothing collected
@@ -85,6 +149,70 @@ def prove_fails(clone: Path, test: str, python: str = sys.executable, timeout: f
     if re.search(r"^ERROR |\berror(s)? during collection\b", text, re.M | re.I):
         return False, tail
     return bool(re.search(r"^FAILED |\bAssertionError\b|\bassert\b", text, re.M)), tail
+
+
+def _qualname(source: str, line: int, name: str) -> str:
+    """`f` or `Class.m` for the function whose code starts at `line` (decorators included), as learnguard names it."""
+    import ast
+
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return name
+    for node in tree.body:
+        defs = [(None, node)] if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else []
+        if isinstance(node, ast.ClassDef):
+            defs = [(node.name, m) for m in node.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))]
+        for cls, fn in defs:
+            starts = {fn.lineno, *(d.lineno for d in fn.decorator_list)}
+            if line in starts and fn.name == name:
+                return f"{cls}.{name}" if cls else name
+    return name
+
+
+def protected_calls(clone: Path, calls: list) -> list[str]:
+    """The protected entries among the functions the repro test called itself, as `path::name` (or the path)."""
+    hit: list[str] = []
+    for path, line, name in calls:
+        try:
+            qual = _qualname((clone / path).read_text(errors="replace"), int(line), str(name))
+        except OSError:
+            continue
+        for entry in learnguard.PROTECTED:
+            epath, _, ename = entry.partition("::")
+            if epath == path and (not ename or ename == qual or qual.startswith(ename + ".")):
+                key = f"{path}::{qual}"
+                if key not in hit:
+                    hit.append(key)
+    return hit
+
+
+def write_proposal(out_dir: Path, test: str, base: str, summary: str, protected: list[str], tail: str) -> Path:
+    """The bug, written up for a person: a self-fix may not change the code it needs."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"needs-person-{Path(test).stem}-{base[:8]}.md"
+    lines = [
+        f"# Needs a person: the bug {test} reproduces",
+        "",
+        "The repro test calls protected code, so a self-fix run could not pass: the guard refuses edits to it and "
+        "the learnguard check fails any change to it. Nothing was prepared and nothing was spent.",
+        "",
+        f"- Repro test: `{test}` (fails on an assertion at {base[:8]})",
+        *([f"- The bug: {summary}"] if summary else []),
+        "- Protected code it tests:",
+        *[f"  - `{p}`" for p in protected],
+        "",
+        "Fix it in an ordinary pull request that a person reviews and merges. Keep the repro test with the fix.",
+        "",
+        "## The repro's output",
+        "",
+        "```",
+        tail,
+        "```",
+        "",
+    ]
+    path.write_text("\n".join(lines))
+    return path
 
 
 def base_commit(clone: Path) -> str:
@@ -155,10 +283,20 @@ def prepare(
     rel = _relative_test(clone, test)
     if not rel.startswith(learnguard.LEARNED_TESTS):
         raise SelfFixError(f"repro tests live in {learnguard.LEARNED_TESTS} (got {rel}); existing tests are protected")
-    fails, tail = prove_fails(clone, rel, python)
+    calls: list = []
+    fails, tail = prove_fails(clone, rel, python, calls=calls)
     if not fails:
         raise SelfFixError(f"{rel} does not fail on an assertion on the clone as it is, so it reproduces nothing:\n{tail}")
     base = base_commit(clone)
+    guarded = protected_calls(clone, calls)
+    if guarded:
+        proposal = write_proposal(out_dir, rel, base, summary, guarded, tail)
+        raise NeedsPerson(
+            f"{rel} tests protected code ({', '.join(guarded)}), which a self-fix may not change; "
+            f"wrote the bug up for a person: {proposal}",
+            str(proposal),
+            guarded,
+        )
     contract = seeded_contract(rel, base, summary, python)
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"fix-{Path(rel).stem}-{base[:8]}.json"

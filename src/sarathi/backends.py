@@ -157,6 +157,10 @@ def _read_guard() -> dict[str, Any]:
 class ClaudeBackend:
     """Claude Code via the Agent SDK. Imported lazily so tests need no CLI."""
 
+    # The SDK checks `max_budget_usd` after each turn, so a call's last turn can end past its cap: one turn's
+    # worth, which the run's pool keeps back (budget.py). The Dec 14 gitsplit run went $0.17 over.
+    overshoot_usd = 0.50
+
     def __init__(
         self,
         model: str | None = None,
@@ -483,6 +487,7 @@ class FakeBackend:
     feedback: list[str] = field(default_factory=list)
     context: Any = None
     cost_per_call: float = 0.01
+    overshoot_usd: float = 0.0  # scripted calls stop exactly at their cap
     review_verdict: bool = True
     review_budgets: list[float | None] = field(default_factory=list)  # the cap each review check was given
     refine_answer: dict[str, Any] | None = None

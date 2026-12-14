@@ -16,6 +16,10 @@ DEFAULT_BUDGET_USD = 200.0
 RESERVE_SHARE = 0.05  # the reserve, unless --security-budget sets one round's cap: $10 of the default $200
 STALL_ROUNDS = 2  # attempts in a row that fail no fewer checks than the best one so far before the run stops
 MIN_CALL_USD = 0.10  # no model call starts with a cap below this; a review cut off mid-answer is worth nothing (#40)
+# A model call checks its cap after each turn, so its last turn can end past it (the Mac's Dec 14 gitsplit run
+# spent $20.168 against a $20 cap with no buffer). The pool keeps back one turn's worth, the backend's
+# `overshoot_usd`, at most this share of the cap, so a call given all that is left still ends inside the cap.
+OVERSHOOT_SHARE = 0.05
 EPS = 1e-9
 
 if TYPE_CHECKING:
@@ -44,17 +48,26 @@ class BudgetSteps:
             return 0.0
         return max(0.0, min(self._cap, self._security_round_cap()))
 
+    def _margin(self) -> float:
+        """Kept back from every call's cap for the turn that can end past it (see OVERSHOOT_SHARE)."""
+        if self._cap is None:
+            return 0.0
+        per_call = self.cfg.call_overshoot_usd
+        if per_call is None:
+            per_call = float(getattr(self.backend, "overshoot_usd", 0.0) or 0.0)
+        return max(0.0, min(per_call, OVERSHOOT_SHARE * self._cap))
+
     def _spendable(self, run_id: str) -> float | None:
-        """What new or optional work may spend: the cap, less the reserve, less what is spent."""
+        """What new or optional work may spend: the cap, less the reserve and the overshoot margin, less what is spent."""
         if self._cap is None:
             return None
-        return max(0.0, self._cap - self._reserve() - self._spent(run_id))
+        return max(0.0, self._cap - self._reserve() - self._margin() - self._spent(run_id))
 
     def _owed(self, run_id: str) -> float | None:
-        """What floor work already owed may spend: the cap plus the buffer, less what is spent."""
+        """What floor work already owed may spend: the cap plus the buffer, less the overshoot margin and what is spent."""
         if self._cap is None:
             return None
-        return max(0.0, self._cap + self._buffer() - self._spent(run_id))
+        return max(0.0, self._cap + self._buffer() - self._margin() - self._spent(run_id))
 
     def _over_budget(self, run_id: str) -> bool:
         """True when what is left for new work cannot pay for even one model call."""

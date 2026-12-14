@@ -118,13 +118,15 @@ worker can still add tests next to it:
 
 ```
 tests/test_slugify.py::test_basic            # pytest node id (also Class::method; [params] ignored)
+src/app/gate.py::Gate.check                  # a Python method as Class.method
 cart/cart_test.go::TestAddItem               # Go
 web/cart.spec.js::adds an item               # a JS it()/test() title
 src/test/java/CartTest.java::addsItem        # Java or Kotlin method
 ```
 
 Sarathi fingerprints each one before work and adds a blocking check that it is
-still unchanged.
+still unchanged. An entry it can't find would guard nothing, so the run stops at
+the contract, before any work, and names the entry to fix.
 
 A Graphify `graph.json` in `graphify-out/` is mentioned in the context too.
 

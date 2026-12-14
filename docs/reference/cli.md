@@ -291,7 +291,7 @@ All three run offline with scripted models unless you pass `--real`.
 
 Learning mode, pass 1, on a run already recorded. Every run ends with a retro
 unless `--no-retro`; this command runs one again, for example on a run from an
-older version. It calls no model and costs nothing. Ten rule-based detectors
+older version. It calls no model and costs nothing. Twelve rule-based detectors
 read the run's record (plan graph, event log, job record, stage effects) and
 list what went wrong, each with its evidence:
 
@@ -307,6 +307,8 @@ list what went wrong, each with its evidence:
 | `flag_ignored` | `--research-web` was on and research recorded no prior-art search |
 | `stall_or_repeat` | the stall guard fired, the same checks failed twice, or check refinement ran |
 | `stage_no_effect` | an optional stage cost $0.10 or more and changed nothing (a hint for this project, not a bug) |
+| `over_cap` | the run spent more than its cap and its buffer |
+| `check_unpaid` | a check never ran because its review reached its own cap before it answered (advisory ones fail quietly) |
 
 The retro adds a `retro` node to the plan graph, writes `retro.json` beside
 `scorecard.json`, fills the scorecard's `learning` section, and adds each
@@ -368,7 +370,12 @@ nothing. It checks that:
 - `--clone` is a separate clone of the sarathi repo, not the Sarathi that is
   running (the commander never edits itself);
 - the repro test is under `tests/learned/` and fails on the clone now, on an
-  assertion (a test that errors while importing reproduces nothing).
+  assertion (a test that errors while importing reproduces nothing);
+- the repro test does not call protected code itself. If it does, no self-fix
+  can pass, so nothing is prepared: it writes the bug up for a person
+  (`needs-person-*.md` in the same folder), says which protected code the test
+  calls, and exits with 3. Protected code the test reaches only through
+  unprotected code does not count.
 
 Then it writes a seeded contract to `$SARATHI_HOME/learning/fixes/`: the repro
 test passes, the whole suite passes, ruff passes, and nothing on the protected

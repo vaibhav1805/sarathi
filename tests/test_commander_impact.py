@@ -115,12 +115,15 @@ def test_protected_function_edit_fails(minishop, minishop_graph, tmp_path):
     assert "payment/app.py::health was changed" in out.report.failures[0].detail
 
 
-def test_missing_protected_function_is_a_warning(minishop, minishop_graph, tmp_path):
+def test_missing_protected_function_stops_the_run_before_work(minishop, minishop_graph, tmp_path):
+    # A protected entry that names nothing guards nothing: the Dec 14 Mac run warned and went on with
+    # GateSteps._security unguarded. Now it stops at the contract, before any work is paid for.
     c = {**WIDE, "protected_paths": ["payment/app.py::no_such_fn"]}
     fb = FakeBackend(contract=c, steps=[rename_route, update_callers])
     out, _ = run(minishop, minishop_graph, fb, tmp_path)
-    assert out.status == "done"
-    assert any("no_such_fn was not found" in w for w in out.warnings)
+    assert out.status == "failed"
+    assert "work" not in fb.calls
+    assert any("payment/app.py::no_such_fn" in w and "not found" in w and "unguarded" in w for w in out.warnings)
 
 
 def test_change_outside_declared_scope_fails(minishop, minishop_graph, tmp_path):

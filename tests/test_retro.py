@@ -10,7 +10,7 @@ import sys
 import pytest
 from demo import FAKE_CONTRACT, step_partial, step_right
 
-from sarathi import cli, learnguard, retro, scorecard
+from sarathi import cli, learnguard, protect, retro, scorecard
 from sarathi.backends import FakeBackend
 from sarathi.commander import Commander, RunConfig
 from sarathi.store import Store
@@ -516,3 +516,33 @@ def test_the_protected_list_names_files_that_exist():
         assert (root / path).is_file(), path
         if name:
             assert name in learnguard.functions((root / path).read_text()), entry
+            # and the run-time guard finds it too (the Mac run logged GateSteps._security as not found)
+            assert protect.snapshot(root, entry) is not None, entry
+
+
+def test_over_cap_when_a_run_spent_past_its_cap_and_buffer(tmp_path):
+    store, rid = _store(tmp_path)
+    store.set_run(rid, budget_usd=20.0, buffer_usd=0.0)
+    _node(store, rid, "implement", "Worker attempt 1", {}, cost=20.168, attempt=1)
+    [f] = [f for f in _found(store, rid) if f["detector"] == "over_cap"]
+    assert f["severity"] == "high" and "$20.17" in f["summary"] and "$0.17 over" in f["summary"]
+    store2, rid2 = _store(tmp_path / "b")
+    store2.set_run(rid2, budget_usd=20.0, buffer_usd=0.5)
+    _node(store2, rid2, "implement", "Worker attempt 1", {}, cost=20.3, attempt=1)
+    assert "over_cap" not in _detectors(_found(store2, rid2))  # inside the buffer is what the buffer is for
+
+
+def test_an_advisory_check_whose_review_hit_its_cap_never_ran(tmp_path):
+    store, rid = _store(tmp_path)
+    unpaid = "not run (budget): the review reached its $0.15 cap before it answered"
+    results = [_check("unit", True), _check("review-docs", False, unpaid, blocking=False)]
+    v = _node(store, rid, "verify", "Independent verification", {"passed": True, "results": results})
+    [f] = [f for f in _found(store, rid) if f["detector"] == "check_unpaid"]
+    assert "review-docs" in f["summary"] and "$0.15" in f["summary"] and v in f["evidence"]
+    assert f["error_class"] == "advisory"
+
+
+def test_the_unpaid_marker_matches_the_backends():
+    from sarathi import backends
+
+    assert retro.NOT_PAID == backends.NOT_PAID

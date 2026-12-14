@@ -397,3 +397,52 @@ def test_a_review_check_is_capped_by_the_budget_left_for_optional_work(sample_re
     out, _ = _run(sample_repo, tmp_path, fb, budget_usd=1.0)
     assert out.status == "done" and fb.review_budgets
     assert all(b is not None and 0 < b < 1.0 for b in fb.review_budgets)
+
+
+# --------------------------------------------------------------------------- a call's last turn can go past its cap
+
+
+class Overshooting(FakeBackend):
+    """Like the Agent SDK: a worker session checks its cap after each turn, so its last turn can go past it."""
+
+    def work(self, brief, repo, hooks, budget_usd):
+        import anyio
+
+        self.calls.append("work")
+        cost = 0.0
+        while True:
+            if self._turn < len(self.steps):
+                self.steps[self._turn](repo, self._turn)
+            self._turn += 1
+            cost += self.cost_per_call
+            if budget_usd is not None and cost > budget_usd + 1e-9:
+                return backends.WorkResult(cost_usd=cost, summary="cut off", error=backends.BUDGET_ERROR)
+            out = anyio.run(hooks.stop, {"hook_event_name": "Stop", "stop_hook_active": False}, None, None)
+            if out.get("decision") != "block":
+                return backends.WorkResult(cost_usd=cost, summary="done", session_id="fake")
+
+
+def test_a_run_never_ends_past_its_cap_when_a_call_overshoots(sample_repo, tmp_path):
+    # the Mac's gitsplit run: $20.168 spent against a $20 cap and no buffer. A worker that never finishes
+    # keeps turning until its cap; its last turn ($0.30) goes past it. The pool keeps that much back.
+    fb = Overshooting(FAKE_CONTRACT, steps=[nothing] * 50, cost_per_call=0.3, overshoot_usd=0.3)
+    out, store = _run(sample_repo, tmp_path, fb, budget_usd=5.0, stop_blocks=50, design="off", security="off")
+    run = store.run(out.run_id)
+    assert run["cost_usd"] <= 5.0 + 1e-9, run["cost_usd"]
+
+
+def test_the_backend_says_how_far_a_call_can_go_past_its_cap():
+    assert ClaudeBackend.overshoot_usd > 0  # the SDK checks the cap after each turn
+    assert FakeBackend(FAKE_CONTRACT).overshoot_usd == 0  # scripted calls stop exactly at their cap
+
+
+def test_spend_past_the_cap_and_the_buffer_is_said_plainly(sample_repo, tmp_path):
+    # with the margin turned off, the overshoot happens; the run must say so, not stay silent
+    fb = Overshooting(FAKE_CONTRACT, steps=[nothing] * 50, cost_per_call=0.3)
+    out, store = _run(
+        sample_repo, tmp_path, fb, budget_usd=5.0, stop_blocks=50, design="off", security="off", call_overshoot_usd=0.0
+    )
+    run = store.run(out.run_id)
+    assert run["cost_usd"] > 5.0
+    msg = next(w for w in out.warnings if "over the" in w)
+    assert f"${run['cost_usd']:.2f}" in msg and "$5.00 cap" in msg

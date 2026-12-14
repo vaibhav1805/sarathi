@@ -25,6 +25,21 @@ def _git(repo: Path, *args: str) -> None:
                    capture_output=True)  # fmt: skip
 
 
+def _protected_stubs(c: Path) -> None:
+    """The protected functions a real clone has: a missing one stops the run before work, by design."""
+    files: dict[str, list[str]] = {}
+    for entry in learnguard.PROTECTED:
+        path, _, name = entry.partition("::")
+        if not name:
+            continue
+        cls, _, meth = name.rpartition(".")
+        stub = f"class {cls}:\n    def {meth}(self):\n        pass\n" if cls else f"def {name}():\n    pass\n"
+        files.setdefault(path, []).append(stub)
+    for path, defs in files.items():
+        (c / path).parent.mkdir(parents=True, exist_ok=True)
+        (c / path).write_text("\n\n".join(defs))
+
+
 @pytest.fixture
 def clone(tmp_path: Path) -> Path:
     """A stand-in for a clone of the sarathi repo: a tiny package with one bug, and its repro test."""
@@ -33,6 +48,7 @@ def clone(tmp_path: Path) -> Path:
     (c / "src" / "sarathi" / "__init__.py").write_text("")
     (c / "src" / "sarathi" / "mathx.py").write_text(BUGGY)
     (c / "src" / "sarathi" / "budget.py").write_text("CAP = 200\n")
+    _protected_stubs(c)
     (c / "tests" / "learned").mkdir(parents=True)
     (c / "tests" / "learned" / "test_double.py").write_text(REPRO)
     _git(c, "init", "-q", "-b", "main")
@@ -128,3 +144,75 @@ def test_learn_fix_command(clone, capsys):
     (clone / "src" / "sarathi" / "mathx.py").write_text(FIXED)
     assert main(["learn", "fix", "--test", "tests/learned/test_double.py", "--clone", str(clone)]) == 2
     assert "reproduces nothing" in capsys.readouterr().err
+
+
+GUARDED = "def judge(x):\n    return x > 1\n"  # a stand-in for retro.check_cannot_run, which is protected
+JUDGE_REPRO = (
+    "from sarathi.mathx import double\nfrom sarathi.retro import judge\n\n\ndef test_judge():\n    assert judge(double(0))\n"
+)
+
+
+def test_learn_fix_stops_before_spending_when_the_repro_tests_protected_code(clone, tmp_path):
+    # The Dec 14 Mac self-fix paid $2.53 for a run that could not pass: its repro called a protected retro
+    # detector. learn fix now sees that up front, prepares no run and writes the bug up for a person.
+    (clone / "src" / "sarathi" / "retro.py").write_text(GUARDED)
+    (clone / "tests" / "learned" / "test_judge.py").write_text(JUDGE_REPRO)
+    with pytest.raises(selffix.NeedsPerson) as err:
+        selffix.prepare(clone, "tests/learned/test_judge.py", tmp_path / "fixes", summary="judge is off by one")
+    proposal = Path(err.value.proposal_path)
+    assert proposal.is_file() and proposal.parent == tmp_path / "fixes"
+    text = proposal.read_text()
+    assert "src/sarathi/retro.py::judge" in text and "tests/learned/test_judge.py" in text and "judge is off by one" in text
+    assert "src/sarathi/retro.py::judge" in str(err.value)
+    assert not list((tmp_path / "fixes").glob("*.json"))  # no seeded contract, so no run to start
+
+
+def test_learn_fix_prepares_a_run_when_protected_code_is_only_setup(clone, tmp_path):
+    # Calling unprotected code that itself uses protected code is fine: the fix may well be in the caller.
+    (clone / "src" / "sarathi" / "retro.py").write_text(GUARDED)
+    big = "\n\ndef big(x):\n    from sarathi.retro import judge\n\n    return judge(x)\n"
+    (clone / "src" / "sarathi" / "mathx.py").write_text(BUGGY + big)
+    repro = "from sarathi.mathx import big, double\n\n\ndef test_big():\n    assert big(double(0))\n"
+    (clone / "tests" / "learned" / "test_big.py").write_text(repro)
+    got = selffix.prepare(clone, "tests/learned/test_big.py", tmp_path / "fixes")
+    assert Path(got["contract_path"]).is_file()
+
+
+def test_learn_fix_command_says_a_person_is_needed(clone, capsys, monkeypatch, tmp_path):
+    monkeypatch.setenv("SARATHI_HOME", str(tmp_path / "home"))
+    (clone / "src" / "sarathi" / "retro.py").write_text(GUARDED)
+    (clone / "tests" / "learned" / "test_judge.py").write_text(JUDGE_REPRO)
+    assert main(["learn", "fix", "--test", "tests/learned/test_judge.py", "--clone", str(clone)]) == 3
+    err = capsys.readouterr().err
+    assert "needs a person" in err and "src/sarathi/retro.py::judge" in err and "proposal" in err
+
+
+def test_the_run_says_the_worker_asked_for_a_person(clone, tmp_path):
+    class Asks(FakeBackend):
+        def work(self, brief, repo, hooks, budget_usd):
+            res = super().work(brief, repo, hooks, budget_usd)
+            res.summary = (
+                "I looked at the failing check. The fix belongs in src/sarathi/retro.py, which is protected, "
+                "so I can't change it here; this needs a person. Nothing else to change."
+            )
+            return res
+
+    got = selffix.prepare(clone, "tests/learned/test_double.py", tmp_path / "fixes")
+    contract = json.loads(Path(got["contract_path"]).read_text())
+    cfg = RunConfig(deliver=False, explore=False, security="off", max_attempts=2, refine=False)
+    store = Store(tmp_path / "state.db")
+    noop = lambda repo, _t: None  # noqa: E731
+    out = Commander(Asks(contract, steps=[noop, noop]), store, cfg, approve=lambda c: True).run("fix double", clone, contract)
+    assert out.status in ("stuck", "failed")
+    run = store.run(out.run_id)
+    assert run["stop_reason"].startswith("the worker says this needs a person")
+    assert "src/sarathi/retro.py, which is protected" in run["stop_reason"]
+
+
+def test_an_ordinary_summary_asks_for_nobody():
+    from sarathi.commander import person_ask
+
+    ordinary = ("Fixed double(); all checks pass.", "I protected the endpoint with a lock.", "Added a test for the person model.")
+    for text in ordinary:
+        assert person_ask(text) == "", text
+    assert person_ask("Done mostly. The rest needs-human review of budget.py.") == "The rest needs-human review of budget.py."

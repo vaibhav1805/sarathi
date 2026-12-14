@@ -348,8 +348,10 @@ mid-call. The worker gets what is left after the reserve as the SDK's
 review check: it gets what is left after the reserve, or, when it re-checks a
 change with the security findings, what is left of the cap and the buffer. A
 review check with less than $0.10 left is not run, and fails with that reason. The
-SDK checks after a model turn, so one turn can go over. The reserve and the
-buffer are there to absorb that.
+SDK checks after a model turn, so one turn can go over. So the pool keeps one
+turn's worth back from every call, $0.50 or 5% of the cap, whichever is less,
+and a run ends inside its cap and buffer. If a run still spends past them, it
+says so in a warning, and the retro flags it as `over_cap`.
 
 **Where the money went.** Every dollar sits on a plan-graph node, including the
 planner, the relevance review, contract derivation, review checks (on the

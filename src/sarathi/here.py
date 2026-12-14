@@ -393,7 +393,10 @@ def propose(repo: Path, raw: dict[str, Any], prompt: str = "") -> dict[str, Any]
     bad = checklint.lint(contract)
     if bad:
         raise HereError("these checks can never pass: " + "; ".join(bad))
-    warnings = ContractSteps._add_auto_checks(contract, repo, have_graph=False)
+    try:
+        warnings = ContractSteps._add_auto_checks(contract, repo, have_graph=False)
+    except ContractError as exc:
+        raise HereError(str(exc)) from exc
     state = {
         "repo": str(repo),
         "mode": LABEL,
