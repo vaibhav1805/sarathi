@@ -48,6 +48,7 @@ approval only if it grew. See [the loop](../loop.md).
 | `--security-rounds` | `2` | Times high or critical security findings may send the work back, within `--max-attempts`, before the run stops as `stuck` |
 | `--no-scanners` | off | Don't run bandit, gitleaks or semgrep on the changed files, even when installed |
 | `--no-retro` | off | Skip the retro after the run (learning mode's free checks of the run's record) |
+| `--no-lessons` | off | Don't give the run the lessons you accepted for this repo (`sarathi lessons`) |
 
 **Discovery** (runs when the loop planner picks `explore`)
 
@@ -319,3 +320,24 @@ Nothing in it is filed anywhere. Filing an issue from it is your decision.
 | --- | --- |
 | `--all` | Also show fixed and dismissed incidents |
 | `--json` | Print the queue as JSON |
+
+## `sarathi lessons [accept|retire <id>]`
+
+What runs in one repo taught about running Sarathi there. The retro proposes a
+lesson when an incident says something about the repo rather than about
+Sarathi: a check pattern the check policy refuses, a tool that is missing, a
+stage that keeps costing money and changing nothing. A proposed lesson is
+never used. Once you accept it, later runs in the repo get it as a quoted note
+for the contract writer and the worker; it never changes a plan, a contract or
+a check on its own. A lesson not seen again for 30 days stops being used, and
+a run uses at most 20.
+
+Lessons live in `$SARATHI_HOME/projects/<repo>/lessons.jsonl`, outside the repo.
+
+| Argument or flag | Meaning |
+| --- | --- |
+| `accept <id>` | Use this lesson in later runs (a unique start of the id is enough) |
+| `retire <id>` | Stop using it; the retro won't propose it again |
+| `--repo PATH` | The repo (default: the current folder) |
+| `--all` | Also show retired lessons |
+| `--json` | Print the lessons as JSON |

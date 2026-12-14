@@ -20,7 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import backends, checklint, discover, impact, refine, retro, scorecard, stages
+from . import backends, checklint, discover, impact, lessons, refine, retro, scorecard, stages
 from . import council as council_mod
 from .backends import Backend, Hooks
 
@@ -85,6 +85,7 @@ class RunConfig:
     # Learning mode, pass 1: after the run, free rule-based detectors read its record and queue what went
     # wrong in $SARATHI_HOME/learning (retro.py). No model call; it never changes the outcome of the run.
     retro: bool = True
+    lessons: bool = True  # learning mode: accepted lessons from earlier runs in this repo reach the contract and worker
 
 
 @dataclass
@@ -225,6 +226,24 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
             kinds = ", ".join(sorted(result["by_detector"]))
             self.echo(f"retro: {found} incident(s) in the record of this run ({kinds}); see `sarathi retro {run_id}`")
 
+    def _lessons(self, run_id: str, repo: Path, ctx) -> None:
+        """Learning mode, the project loop: the lessons the person accepted for this repo go into the
+        context as quoted notes. Proposed ones are only mentioned. Never fails the run."""
+        if not self.cfg.lessons:
+            return
+        try:
+            use, wait = lessons.used(repo), lessons.waiting(repo)
+        except (OSError, ValueError) as exc:
+            self.echo(f"warning: the lessons file could not be read: {exc}")
+            return
+        if use:
+            ctx.lessons = lessons.render_for_prompt(use)
+            self.store.log(run_id, "lessons", f"{len(use)} accepted lesson(s) from earlier runs in this repo used", None,
+                           {"ids": [i["id"] for i in use]})  # fmt: skip
+            self.echo(f"using {len(use)} accepted lesson(s) for this repo (`sarathi lessons`)")
+        if wait:
+            self.echo(f"{len(wait)} proposed lesson(s) for this repo wait for you: `sarathi lessons` (not used until accepted)")
+
     def _state_inside(self, repo: Path) -> bool:
         if self.store.path == ":memory:":
             return False
@@ -335,6 +354,7 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
 
         n_ctx = self.store.add_node(run_id, "context", "Gather repo context")
         ctx = gather(repo, crossdep_db=self.cfg.crossdep_db)
+        self._lessons(run_id, repo, ctx)
         lag, fetched_at = workspace_lag(repo)
         if lag:
             # The map and the worker see the local checkout; say so rather than pull for him.
