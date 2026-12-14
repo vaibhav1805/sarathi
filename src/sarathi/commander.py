@@ -301,12 +301,22 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
             "budget_usd": c.budget_usd,
         }
 
-    def run(self, prompt: str, repo: str | Path, contract: dict | None = None, ticket: Ticket | None = None) -> Outcome:
+    def run(
+        self,
+        prompt: str,
+        repo: str | Path,
+        contract: dict | None = None,
+        ticket: Ticket | None = None,
+        resumes: str | None = None,
+    ) -> Outcome:
         """Run one request (see `_run`). A run that is interrupted (Ctrl-C, SIGTERM, a crash) is not left
-        showing "running": it is marked stopped or failed, with what is known of the spend in progress."""
+        showing "running": it is marked stopped or failed, with what is known of the spend in progress.
+
+        `resumes` names the run this one continues (its contract is the one that run saved when a usage limit
+        stopped it): the new run records it, so `sarathi show` adds up the whole build."""
         self.run_id = None
         try:
-            return self._run(prompt, repo, contract, ticket)
+            return self._run(prompt, repo, contract, ticket, resumes)
         except backends.UsageLimitError as exc:
             if self.run_id is None or self.store.run(self.run_id)["status"] != "running":
                 raise
@@ -334,7 +344,8 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
                 (d / "contract.json").write_text(contract_json)
                 reason += (
                     f". Work so far is left in the repo, uncommitted. Once the limit resets, run again with the"
-                    f" approved contract: --contract {d / 'contract.json'}"
+                    f" approved contract: --contract {d / 'contract.json'} (the new run is recorded as continuing"
+                    " this one)"
                 )
             except OSError:
                 reason += ". Once the limit resets, run again"
@@ -366,7 +377,14 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
         self.store.stop_run(run_id, "stopped" if killed else "failed", why, data=data)
         self.echo(f"run {run_id}: {'stopped' if killed else 'failed'} ({why})")
 
-    def _run(self, prompt: str, repo: str | Path, contract: dict | None = None, ticket: Ticket | None = None) -> Outcome:
+    def _run(
+        self,
+        prompt: str,
+        repo: str | Path,
+        contract: dict | None = None,
+        ticket: Ticket | None = None,
+        resumes: str | None = None,
+    ) -> Outcome:
         """Run one request. `contract` skips derivation and uses a contract written earlier
         (for example by `sarathi contract`, so a person can read it before any code changes).
         It is still checked against the callers, and Sarathi's own checks are added again.
@@ -395,6 +413,18 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
         self._security_blocks = 0
         self._plan_shown = ""
         self.store.log(run_id, "run", "started", data={"prompt": prompt, "flags": self._flags(given)})
+        if resumes:
+            try:
+                self.store.run(resumes)
+            except KeyError:
+                msg = f"run {resumes} is not in this state file, so this run is not linked to it"
+                out.warnings.append(msg)
+                self.store.log(run_id, "warning", msg)
+                self.echo("warning: " + msg)
+            else:
+                self.store.set_run(run_id, resumed_from=resumes)
+                self.store.log(run_id, "run", f"resumes run {resumes}", data={"resumed_from": resumes})
+                self.echo(f"run {run_id} continues run {resumes}")
         if self._state_inside(repo):
             msg = (
                 "Sarathi's state file is inside the repo, so repo-wide checks (grep -r and the like) also search it "

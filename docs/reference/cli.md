@@ -32,6 +32,7 @@ approval only if it grew. See [the loop](../loop.md).
 | `--issue` | | Start from a ticket: a GitHub issue URL, `owner/repo#N`, a Jira key, or a saved issue JSON file. A prompt given as well adds instructions. See [ticket input](../concepts.md#ticket-input-and-discovery) |
 | `--repo` | `.` | Repository to work in (one per run) |
 | `--contract FILE` | | Use a saved contract (from `sarathi contract --out`) instead of deriving one. It is still linted and its callers still checked. The run skips discovery, research, design and the plan gate, which made it |
+| `--resumes RUN_ID` | | With `--contract`: this run continues RUN_ID, and `sarathi show` adds up the whole build (cost and time over every run). Found on its own when `--contract` is the `contract.json` a usage-limit stop saved in its run folder |
 
 **The loop**
 
@@ -298,6 +299,7 @@ list what went wrong, each with its evidence:
 | Detector | Fires when |
 | --- | --- |
 | `policy_refusal` | the check policy refused a contract check or a reviewer's check |
+| `contract_rejected` | the run failed at the contract step, or its contract was sent back two or more times before it got through |
 | `check_cannot_run` | a check errored for an environment reason (missing command, network, port, timeout) |
 | `late_check_failure` | a check got through the contract step and the gate, then could not run in the work |
 | `crash` | the run crashed; a usage or rate limit is its own class |

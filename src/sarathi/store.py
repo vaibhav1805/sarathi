@@ -93,6 +93,7 @@ class Store:
             ("reserve_usd", "REAL"),  # kept back for the floor's security review
             ("stop_reason", "TEXT"),  # why the run stopped, when it was money
             ("scorecard_json", "TEXT"),  # the run's scorecard (scorecard.py)
+            ("resumed_from", "TEXT"),  # the run this one continues, with its saved contract (see build())
         )
         for col, kind in new:  # older files lack them
             if col not in cols:
@@ -115,7 +116,16 @@ class Store:
         return rid
 
     def set_run(self, run_id: str, **fields: Any) -> None:
-        allowed = {"status", "contract_json", "budget_usd", "buffer_usd", "reserve_usd", "stop_reason", "scorecard_json"}
+        allowed = {
+            "status",
+            "contract_json",
+            "budget_usd",
+            "buffer_usd",
+            "reserve_usd",
+            "stop_reason",
+            "scorecard_json",
+            "resumed_from",
+        }
         sets = {k: v for k, v in fields.items() if k in allowed}
         if not sets:
             return
@@ -175,6 +185,32 @@ class Store:
 
     def runs(self, limit: int = 20) -> list[dict[str, Any]]:
         return [dict(r) for r in self.db.execute("SELECT * FROM runs ORDER BY created_at DESC LIMIT ?", (limit,))]
+
+    def build(self, run_id: str) -> list[dict[str, Any]]:
+        """Every run of one build, oldest first: the run, the runs it continues, and the runs that continue it.
+
+        A run stopped by a usage limit saves its approved contract; `sarathi run --contract` with that file
+        starts a new run that records the old one in `resumed_from`. Each run keeps its own cost and time, so
+        one build's spend is the sum over this list. A run that resumes nothing and was never resumed is a
+        build of one."""
+        seen = {run_id}
+        root = self.run(run_id)
+        while root.get("resumed_from") and root["resumed_from"] not in seen:
+            seen.add(root["resumed_from"])
+            try:
+                root = self.run(root["resumed_from"])
+            except KeyError:  # the run it continues is not in this state file
+                break
+        out, todo = [root], [root["id"]]
+        found = {root["id"]}
+        while todo:
+            rows = self.db.execute("SELECT * FROM runs WHERE resumed_from=? ORDER BY created_at", (todo.pop(0),))
+            for r in map(dict, rows):
+                if r["id"] not in found:
+                    found.add(r["id"])
+                    out.append(r)
+                    todo.append(r["id"])
+        return sorted(out, key=lambda r: r["created_at"])
 
     # graph ----------------------------------------------------------------
     def add_node(self, run_id: str, kind: str, title: str, after: str | None = None, attempt: int = 0, label: str = "") -> str:
