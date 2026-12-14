@@ -268,7 +268,7 @@ class Server:
         return _summary(_load(args.get("job_id")), self.db, full=True)
 
     def t_list(self, args: dict[str, Any], token: Any) -> str:
-        rows = [f"{j.id}  {j.status:<17} ${j.cost_usd:.2f}  {Path(j.repo).name}: {j.prompt[:70]}" for j in jobs.all_jobs()]
+        rows = [f"{j.id}  {j.status:<17} ${jobs.spent(j):.2f}  {Path(j.repo).name}: {j.prompt[:70]}" for j in jobs.all_jobs()]
         return "\n".join(rows) or "No runs yet."
 
     def t_stop(self, args: dict[str, Any], token: Any) -> str:
@@ -368,8 +368,9 @@ def _git_root(path: str) -> str:
 
 def _summary(job: jobs.Job, db: str | None = None, full: bool = False) -> str:
     lines = [f"Job {job.id}: {job.status}", f"Repo: {job.repo}", f"Task: {job.prompt}"]
-    if job.cost_usd:
-        lines.append(f"Cost so far: ${job.cost_usd:.4f} of ${job.budget_usd:g}")
+    cost = jobs.spent(job)
+    if cost:
+        lines.append(f"Cost so far: ${cost:.4f} of ${job.budget_usd:g}")
     if job.approved_by:
         lines.append(f"Approved through: {job.approved_by}")
     if job.delivery:

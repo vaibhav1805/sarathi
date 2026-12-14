@@ -194,6 +194,7 @@ def _run_job(args: argparse.Namespace) -> int:
 
         def approve(contract: GoalContract) -> bool:
             job.run_id = holder["cmd"].run_id
+            job.cost_usd = store.run(job.run_id)["cost_usd"]  # what the contract and its reviews cost so far
             jobs.offer_contract(job, contract.to_json(), contract.render())
             print(f"contract ready; waiting up to {int(args.approval_timeout)}s for approval", flush=True)
             return jobs.wait_for_decision(job, timeout=args.approval_timeout)
@@ -451,7 +452,7 @@ def cmd_jobs(args: argparse.Namespace) -> int:
             print("\nlog (last lines):\n" + tail)
         return 0
     for j in jobs.all_jobs():
-        print(f"{j.id}  {j.status:<17} ${j.cost_usd:.4f}  {Path(j.repo).name:<16} {j.prompt[:60]}")
+        print(f"{j.id}  {j.status:<17} ${jobs.spent(j):.4f}  {Path(j.repo).name:<16} {j.prompt[:60]}")
     return 0
 
 
