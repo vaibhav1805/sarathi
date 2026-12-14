@@ -202,13 +202,16 @@ Before any work, Sarathi:
 
 - **lints** each check for patterns that can never match, such as a `$` in the
   middle of a `grep -E` pattern (inside double quotes the shell turns `\$` into
-  `$`, an end-of-line anchor). The model gets the contract back once to fix it;
+  `$`, an end-of-line anchor), and for commands the check policy will refuse
+  to run, such as `git push`. The model gets the contract back once to fix it;
   a saved contract with such a check is refused.
 - **runs the checks once.** If they all pass already, the contract proves
   nothing, and Sarathi warns you.
 
 Check lint exists because of a [real run](evidence.md#robot-shop-with-a-real-model)
-that spent three attempts on a check that could never pass.
+that spent three attempts on a check that could never pass. The policy part
+exists because a gitsplit build passed the plan council with a check that
+pushed to a local remote, then stopped at 19 of 20 checks after $21 of work.
 
 ## Stop hook and verifier
 
@@ -345,8 +348,10 @@ mid-call. The worker gets what is left after the reserve as the SDK's
 review check: it gets what is left after the reserve, or, when it re-checks a
 change with the security findings, what is left of the cap and the buffer. A
 review check with less than $0.10 left is not run, and fails with that reason. The
-SDK checks after a model turn, so one turn can go over. The reserve and the
-buffer are there to absorb that.
+SDK checks after a model turn, so one turn can go over. So the pool keeps one
+turn's worth back from every call, $0.50 or 5% of the cap, whichever is less,
+and a run ends inside its cap and buffer. If a run still spends past them, it
+says so in a warning, and the retro flags it as `over_cap`.
 
 **Where the money went.** Every dollar sits on a plan-graph node, including the
 planner, the relevance review, contract derivation, review checks (on the
@@ -383,6 +388,7 @@ Every run measures itself. When a run ends it writes `scorecard.json`, and
 | `cost` | The total, the spend per stage, spend that is on no stage (`unattributed_usd`, 0 for new runs), the cap, the buffer and how much of it was used, and the reserve |
 | `questions` | Gates that asked you (the contract approval, a check a reviewer wanted replaced), how many you approved, and contract edits (checks refined, checks reviewers added) |
 | `time` | Wall clock in all and per stage |
+| `learning` | What the run's retro found: incidents by detector, how many were new to the learning queue and how many seen before, and its model cost (0: the retro calls no model). See `sarathi retro` |
 
 The scorecard is kept in the run store, **outside the repo the run changed**:
 `runs/<run id>/scorecard.json` beside the state file (so under `$SARATHI_HOME`
@@ -390,6 +396,8 @@ by default), and on the run's row in the state file. If the state file is
 inside the repo, the file goes under `$SARATHI_HOME` instead. It is built from
 the plan graph and the log alone, so `sarathi show` can also print one for a
 run that was stopped or crashed.
+
+The `learning` section is new in scorecard version 2.
 
 A scorecard has no baseline. It says what one run did; it can't show that
 Sarathi did better than Claude Code alone.

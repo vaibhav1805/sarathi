@@ -16,11 +16,13 @@ the run records which stages changed its outcome.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
-from . import backends, checklint, discover, impact, refine, scorecard, stages
+from . import backends, checklint, discover, impact, lessons, refine, retro, scorecard, stages
 from . import council as council_mod
 from .backends import Backend, Hooks
 
@@ -39,6 +41,21 @@ from .runtext import RunText
 from .store import Store
 from .ticket import Ticket
 from .verifier import Report, Verifier
+
+_PERSON = re.compile(
+    r"needs?[ -](?:a )?(?:person|human|maintainer)|needs-human"
+    r"|\bprotected\b[^.\n]{0,120}\b(?:can(?:no|')t|cannot|not allowed|may not|refused)\b"
+    r"|\b(?:can(?:no|')t|cannot|not allowed to|may not)\b[^.\n]{0,80}\bprotected\b",
+    re.I,
+)
+
+
+def person_ask(summary: str) -> str:
+    """The worker's sentences that say the work needs a person (protected code it may not change, say), or ''."""
+    text = " ".join(str(summary or "").split())
+    said = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if _PERSON.search(s)]
+    out = " ".join(said)
+    return out if len(out) <= 300 else out[:299] + "…"
 
 
 @dataclass
@@ -81,7 +98,13 @@ class RunConfig:
     security_rounds: int = 2  # high or critical findings send the work back at most this many times
     research_web: bool = False  # let the research stage search the web
     min_call_usd: float = MIN_CALL_USD  # the least a model call may start with; less left is "not enough budget"
+    # How far one call's last turn can go past its cap; kept back from the pool. None = what the backend says.
+    call_overshoot_usd: float | None = None
     scanners: bool = True  # run bandit, gitleaks, semgrep on the change when already installed
+    # Learning mode, pass 1: after the run, free rule-based detectors read its record and queue what went
+    # wrong in $SARATHI_HOME/learning (retro.py). No model call; it never changes the outcome of the run.
+    retro: bool = True
+    lessons: bool = True  # learning mode: accepted lessons from earlier runs in this repo reach the contract and worker
 
 
 @dataclass
@@ -161,6 +184,7 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
         self._out: Outcome | None = None  # the run in progress, for helpers that add warnings
         self._cost_node: str | None = None  # the node that pays for review checks (baseline, implement or verify)
         self._stop_reason = ""  # why the run stopped, when it was money
+        self._person_ask = ""  # the worker's own words when it said the work needs a person
         self._floor_checks = False  # review checks run for the security review, so they may use the reserve and buffer
 
     def _log_changed_files(self, run_id: str, node: str, repo: Path, seen: set[str]) -> set[str]:
@@ -188,9 +212,23 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
             out.warnings.append(msg)
             self.store.log(out.run_id, "warning", msg, data={"buffer_used_usd": round(used, 6)})
             self.echo("warning: " + msg)
+        over = out.cost_usd - self._cap - self._buffer() if self._cap is not None else 0.0
+        if over > EPS:
+            msg = (
+                f"spent ${out.cost_usd:.2f}, ${over:.2f} over the ${self._cap:.2f} cap"
+                + (f" and its ${self._buffer():.2f} buffer" if self._buffer() else "")
+                + ": a model call's last turn went past what was left"
+            )
+            out.warnings.append(msg)
+            self.store.log(out.run_id, "warning", msg, data={"over_cap_usd": round(over, 6)})
+            self.echo("warning: " + msg)
         reason = ""
         if status == "over_budget":
             reason = self._stop_reason or f"the run's cost cap of ${self._cap or 0.0:.2f} was reached"
+        elif status not in ("done", "answered") and self._person_ask:
+            # The worker said why it could not finish; that beats the generic "the same checks failed" text.
+            reason = f"the worker says this needs a person: {self._person_ask}"
+            out.warnings.append(reason)
         self.store.set_run(
             out.run_id,
             status=status,
@@ -200,6 +238,7 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
             stop_reason=reason or None,
         )
         self.store.log(out.run_id, "run", f"finished: {status}" + (f": {reason}" if reason else ""))
+        self._retro(out.run_id)
         try:
             out.scorecard, out.scorecard_path = scorecard.write(self.store, out.run_id)
         except OSError as exc:  # the scorecard is still on the run in the store
@@ -207,22 +246,109 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
         self.echo(f"run {out.run_id}: {status} (cost ${out.cost_usd:.4f})" + (f": {reason}" if reason else ""))
         return out
 
+    def _retro(self, run_id: str) -> None:
+        """Learning mode, pass 1 (retro.py): what the record of this run shows went wrong. Never fails the run."""
+        if not self.cfg.retro:
+            return
+        try:
+            result = retro.run_retro(self.store, run_id)
+        except Exception as exc:  # noqa: BLE001 - the retro is a reading of the run, not part of it
+            self.echo(f"warning: the retro did not run: {type(exc).__name__}: {str(exc)[:200]}")
+            return
+        found = len(result["findings"])
+        if found:
+            kinds = ", ".join(sorted(result["by_detector"]))
+            self.echo(f"retro: {found} incident(s) in the record of this run ({kinds}); see `sarathi retro {run_id}`")
+
+    def _lessons(self, run_id: str, repo: Path, ctx) -> None:
+        """Learning mode, the project loop: the lessons the person accepted for this repo go into the
+        context as quoted notes. Proposed ones are only mentioned. Never fails the run."""
+        if not self.cfg.lessons:
+            return
+        try:
+            use, wait = lessons.used(repo), lessons.waiting(repo)
+        except (OSError, ValueError) as exc:
+            self.echo(f"warning: the lessons file could not be read: {exc}")
+            return
+        if use:
+            ctx.lessons = lessons.render_for_prompt(use)
+            self.store.log(run_id, "lessons", f"{len(use)} accepted lesson(s) from earlier runs in this repo used", None,
+                           {"ids": [i["id"] for i in use]})  # fmt: skip
+            self.echo(f"using {len(use)} accepted lesson(s) for this repo (`sarathi lessons`)")
+        if wait:
+            self.echo(f"{len(wait)} proposed lesson(s) for this repo wait for you: `sarathi lessons` (not used until accepted)")
+
     def _state_inside(self, repo: Path) -> bool:
         if self.store.path == ":memory:":
             return False
         return Path(self.store.path).resolve().is_relative_to(repo)
 
     # -- main ---------------------------------------------------------------
+    def _flags(self, given: dict | None) -> dict[str, Any]:
+        """The settings that change what a run does, as it starts: the retro checks each one had its effect."""
+        c = self.cfg
+        return {
+            "research_web": bool(c.research_web),
+            "research": c.research,
+            "design": c.design,
+            "security": c.security,
+            "loop": c.loop,
+            "explore": bool(c.explore),
+            "deliver": bool(c.deliver),
+            "open_pr": bool(c.open_pr),
+            "lessons": bool(c.lessons),
+            "contract_given": given is not None,
+            "budget_usd": c.budget_usd,
+        }
+
     def run(self, prompt: str, repo: str | Path, contract: dict | None = None, ticket: Ticket | None = None) -> Outcome:
         """Run one request (see `_run`). A run that is interrupted (Ctrl-C, SIGTERM, a crash) is not left
         showing "running": it is marked stopped or failed, with what is known of the spend in progress."""
         self.run_id = None
         try:
             return self._run(prompt, repo, contract, ticket)
+        except backends.UsageLimitError as exc:
+            if self.run_id is None or self.store.run(self.run_id)["status"] != "running":
+                raise
+            return self._limit_stop(self.run_id, exc)
         except BaseException as exc:
             if self.run_id is not None and self.store.run(self.run_id)["status"] == "running":
                 self._interrupted(self.run_id, exc)
+                if not isinstance(exc, (KeyboardInterrupt, SystemExit)):  # a person stopping a run is no defect
+                    self._retro(self.run_id)  # a crash is what the retro most needs to see
             raise
+
+    def _limit_stop(self, run_id: str, exc: backends.UsageLimitError) -> Outcome:
+        """A usage or rate limit: stop the run cleanly, not as a crash. The spend so far is kept, the stage
+        that was running is marked stopped, and the approved contract is saved where a rerun can use it."""
+        backends.clear_inflight()
+        running = [n for n in self.store.nodes(run_id) if n.status == "running"]
+        if exc.cost_usd:
+            self.store.add_cost(run_id, running[-1].id if running else None, exc.cost_usd)
+        reason = f"a usage or rate limit was reached ({str(exc)[:160]})"
+        contract_json = self.store.run(run_id)["contract_json"]
+        if contract_json:
+            try:
+                d = scorecard.run_dir(self.store, run_id)
+                d.mkdir(parents=True, exist_ok=True)
+                (d / "contract.json").write_text(contract_json)
+                reason += (
+                    f". Work so far is left in the repo, uncommitted. Once the limit resets, run again with the"
+                    f" approved contract: --contract {d / 'contract.json'}"
+                )
+            except OSError:
+                reason += ". Once the limit resets, run again"
+        else:
+            reason += ". Once the limit resets, run again"
+        self.store.stop_run(run_id, "stopped", reason)
+        self.store.set_run(run_id, stop_reason=reason, budget_usd=self._cap)
+        out = Outcome(run_id=run_id, status="stopped", cost_usd=self._spent(run_id), warnings=[reason])
+        try:
+            out.scorecard, out.scorecard_path = scorecard.write(self.store, run_id)
+        except OSError as e:
+            self.echo(f"warning: scorecard.json was not written: {e}")
+        self.echo(f"run {run_id}: stopped: {reason}")
+        return out
 
     def _interrupted(self, run_id: str, exc: BaseException) -> None:
         killed = isinstance(exc, (KeyboardInterrupt, SystemExit))
@@ -261,13 +387,14 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
         self._plan = None
         self._cost_node = None
         self._stop_reason = ""
+        self._person_ask = ""
         self._floor_checks = False
         self.store.set_run(run_id, buffer_usd=self._buffer())
         self._fx = {}
         self._requirements, self._research_text = [], ""
         self._security_blocks = 0
         self._plan_shown = ""
-        self.store.log(run_id, "run", "started", data={"prompt": prompt})
+        self.store.log(run_id, "run", "started", data={"prompt": prompt, "flags": self._flags(given)})
         if self._state_inside(repo):
             msg = (
                 "Sarathi's state file is inside the repo, so repo-wide checks (grep -r and the like) also search it "
@@ -279,6 +406,7 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
 
         n_ctx = self.store.add_node(run_id, "context", "Gather repo context")
         ctx = gather(repo, crossdep_db=self.cfg.crossdep_db)
+        self._lessons(run_id, repo, ctx)
         lag, fetched_at = workspace_lag(repo)
         if lag:
             # The map and the worker see the local checkout; say so rather than pull for him.
@@ -379,11 +507,11 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
                 self.store.log(run_id, "contract", "contract given, not derived", n_con)
             else:
                 contract, callers = self._derive(run_id, n_con, prompt, ctx, graph, repo)
+            out.warnings += self._add_auto_checks(contract, repo, graph is not None)
         except (ContractError, RuntimeError) as exc:
             self.store.set_node(n_con, "failed", {"error": str(exc)})
             out.warnings.append(str(exc))
             return self._finish(out, "failed")
-        out.warnings += self._add_auto_checks(contract, repo, graph is not None)
         # --- review council, plan gate (council.py); the seats come from the loop plan ---
         n_plan = n_con
         lenses = self._seats(run_id, n_con, council_mod.PLAN, contract)
@@ -475,10 +603,11 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
                     run_id, "stop-check", self._stop_msg(r, blocked), n, r.to_dict()
                 ),
             )
-            # the worker's cap leaves the reserve alone, so a turn that overshoots lands in the reserve or the buffer
+            # the worker's cap leaves the reserve and one turn's overshoot alone (budget._margin), so a run ends inside its cap
             self._cost_node = n_imp
             res = self.backend.work(brief, repo, Hooks(stop=stop, guard=guard), self._spendable(run_id))
             self.store.add_cost(run_id, n_imp, res.cost_usd)
+            self._person_ask = person_ask(res.summary) or self._person_ask
             seen_files = self._log_changed_files(run_id, n_imp, Path(repo), seen_files)
             self.store.set_node(
                 n_imp,

@@ -12,6 +12,11 @@ only add what hooks allow. This module is that part:
   its turn until the contract's deterministic checks pass, up to ``MAX_BLOCKS`` times in a row.
 - ``guard``: the same PreToolUse hook refuses edits to the contract's protected files.
 
+Learning mode: each task is also on record as a run in Sarathi's store (the same SQLite file `sarathi run`
+uses), so the retro can read it: research experts, the contract, each Stop-hook check, each reviewer's
+verdict and how the task ended. ``begin`` shows the project's accepted lessons before any planning, and the
+retro runs when the task ends (passed, stuck or stopped). Recording never fails the person's session.
+
 What assisted mode does not have, and says so: no per-call cost cap (the session spends what Claude Code
 spends), no separate reviewer calls the agent can't see, and no worker isolation beyond these hooks.
 """
@@ -21,12 +26,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any
 
 from . import checklint
-from .config import home
+from .config import default_db, home
 from .contract import ContractError, GoalContract
 from .hooks import is_protected
 from .verifier import Verifier
@@ -85,16 +91,98 @@ def _log(state: dict[str, Any], kind: str, text: str) -> None:
     del rows[:-LOG_LIMIT]
 
 
-def begin(repo: Path, prompt: str = "") -> dict[str, Any]:
+# ---------------------------------------------------------------- the run record (learning mode)
+#
+# A task in assisted mode keeps its state in a JSON file, which the hooks read. The retro reads runs in the
+# SQLite store, so each task is mirrored there as a run: its status is the task's status (never "running",
+# which the store would take for a crashed `sarathi run` once the short-lived hook process is gone).
+
+
+def _store(state: dict[str, Any]):
+    from .store import Store
+
+    return Store(state.get("db") or default_db())
+
+
+def _mirror(state: dict[str, Any], write=None) -> None:
+    """Put what just happened on the task's run (creating the run the first time). Never raises: a full disk
+    or a locked database is noted on the task and the session goes on."""
+    try:
+        store = _store(state)
+        try:
+            rid = state.get("run_id")
+            try:
+                if rid:
+                    store.run(rid)
+            except KeyError:
+                rid = None
+            if not rid:
+                rid = store.create_run(state.get("prompt") or "(assisted mode)", state["repo"], None)
+                store.set_run(rid, status=state.get("status", "started"))
+                store.log(rid, "run", "started", data={"prompt": state.get("prompt", ""), "flags": {"assisted": True}})
+                state["run_id"], state["db"] = rid, store.path
+            if write is not None:
+                write(store, rid)
+            store.set_run(rid, status=state.get("status", "started"))
+        finally:
+            store.close()
+        state.pop("record_error", None)
+    except Exception as exc:  # noqa: BLE001 - the record is for learning; it must never stop the person's work
+        state["record_error"] = f"{type(exc).__name__}: {exc}"[:200]
+
+
+def _carry(old: dict[str, Any] | None, new: dict[str, Any]) -> dict[str, Any]:
+    """The same task's run: a new state keeps the run it is recorded under."""
+    for key in ("run_id", "db", "lessons"):
+        if old and old.get(key) is not None:
+            new[key] = old[key]
+    return new
+
+
+def begin(repo: Path, prompt: str = "", db: str | None = None) -> dict[str, Any]:
     """Start a task in assisted mode, so its activity is on record before any contract exists."""
+    from . import lessons
+
     repo = repo_root(repo)
     old = load(repo)
     if old is not None and old.get("status") == "approved":
         raise HereError("an approved contract is still open in this repo; the person can end it with `sarathi here stop`")
     state: dict[str, Any] = {"repo": str(repo), "mode": LABEL, "status": "started", "prompt": prompt, "started_at": time.time()}
+    if db:
+        state["db"] = db
     _log(state, "task", "task began: " + (prompt or "(no request text)"))
+    try:
+        use, wait = lessons.used(repo), lessons.waiting(repo)
+    except (OSError, ValueError):
+        use, wait = [], []
+    state["lessons"] = {"used": [i["id"] for i in use], "text": lessons.render_for_prompt(use), "waiting": len(wait)}
+    if use:
+        _log(state, "lessons", f"{len(use)} accepted lesson(s) from earlier runs in this repo shown before planning")
+
+    def write(store, rid):
+        if use:
+            store.log(rid, "lessons", f"{len(use)} accepted lesson(s) from earlier runs in this repo used", None,
+                      {"ids": [i["id"] for i in use]})  # fmt: skip
+
+    _mirror(state, write)
     save(repo, state)
     return state
+
+
+def lessons_text(state: dict[str, Any]) -> str:
+    """What `sarathi here begin` prints about the project's lessons: the accepted ones in full."""
+    got = state.get("lessons") or {}
+    out = []
+    if got.get("text"):
+        out.append(got["text"])
+    else:
+        out.append("No accepted lessons for this repo yet.")
+    if got.get("waiting"):
+        n = got["waiting"]
+        out.append(
+            f"{n} proposed lesson{'s' if n != 1 else ''} wait for the person (`sarathi lessons`); not used until accepted."
+        )
+    return "\n".join(out)
 
 
 def note(repo: Path, step: str, text: str) -> dict[str, Any]:
@@ -104,6 +192,7 @@ def note(repo: Path, step: str, text: str) -> dict[str, Any]:
     if state is None or state.get("status") in ("stopped", "rejected"):
         state = {"repo": str(repo), "mode": LABEL, "status": "started", "prompt": "", "started_at": time.time()}
     _log(state, "note", f"{step}: {text}")  # kind=note marks it as the session's own words, not Sarathi's
+    _mirror(state, lambda store, rid: store.log(rid, "note", f"{step}: {' '.join(str(text).split())[:NOTE_LIMIT]}"))
     save(repo, state)
     return state
 
@@ -161,6 +250,7 @@ REVIEWERS = ("council-scope", "council-tests", "council-impact", "security-revie
 EXPERT = "research-expert"
 MIN_EXPERTS = 2  # the research council: at least this many experts, one angle each
 PRODUCT = "product-reviewer"
+RETRO_REVIEWER = "retro-reviewer"
 ACTIVE = ("started", "proposed", "approved", "passed", "stuck")  # a task whose activity is still worth recording
 
 
@@ -223,16 +313,28 @@ def _words(value: Any) -> str:
     return ""
 
 
+def _verdict(said: str) -> str:
+    m = re.search(r"VERDICT:\s*([a-z_-]+)", said, re.I)
+    return m.group(1).lower() if m else ""
+
+
 def record(event: dict[str, Any]) -> None:
-    """PostToolUse hook: put each file the session changes, and each reviewer's verdict, on the task's log."""
+    """PostToolUse hook: put each file the session changes, and each reviewer's verdict, on the task's log
+    and its run. A retro-reviewer's verdict goes to the learning queue, with or without a task open."""
     tool = event.get("tool_name", "")
     if tool not in EDIT_TOOLS and tool not in AGENT_TOOLS:
+        return
+    inp = event.get("tool_input") or {}
+    who = str(inp.get("subagent_type") or "").split(":")[-1] if tool in AGENT_TOOLS else ""
+    if who == RETRO_REVIEWER:
+        from . import retro
+
+        retro.judge_from_text(_words(event.get("tool_response")))
         return
     repo = repo_root(event.get("cwd") or os.getcwd())
     state = load(repo)
     if state is None or state.get("status") not in ACTIVE:
         return
-    inp = event.get("tool_input") or {}
     if tool in EDIT_TOOLS:
         target = Path(str(inp.get("file_path") or inp.get("notebook_path") or ""))
         target = (repo / target).resolve() if not target.is_absolute() else target.resolve()
@@ -240,16 +342,31 @@ def record(event: dict[str, Any]) -> None:
             rel = target.relative_to(repo.resolve())
         except ValueError:
             return  # outside the repo (the contract's temporary file, say)
-        _log(state, "file", f"file changed: {rel} ({tool})")
+        text = f"file changed: {rel} ({tool})"
+        _log(state, "file", text)
+        _mirror(state, lambda store, rid: store.log(rid, "file", text, state.get("implement_node")))
     else:
-        who = str(inp.get("subagent_type") or "").split(":")[-1]
-        said = " ".join(_words(event.get("tool_response")).split())
+        raw = " ".join(_words(event.get("tool_response")).split())
+        said = raw[:260] or "finished, with no text"
         if who == EXPERT:
-            _log(state, "research", f"expert: {said[:260] or 'finished, with no text'}")
+            _log(state, "research", f"expert: {said}")
+
+            def write(store, rid):
+                n = store.add_node(rid, "research", f"Research expert ({LABEL})")
+                store.set_node(n, "done", {"summary": raw[:2000]})
+
         elif who in REVIEWERS:
-            _log(state, "review", f"{who}: {said[:260] or 'finished, with no text'}")
+            _log(state, "review", f"{who}: {said}")
+            gate_name = "Plan" if state.get("status") in ("started", "proposed") else "Change"
+
+            def write(store, rid):
+                n = store.add_node(rid, "council", f"{gate_name} council: {who} ({LABEL})")
+                seat = {"lens": who, "verdict": _verdict(raw), "reason": raw[:2000], "findings": [], "added": [], "rejected": []}
+                store.set_node(n, "done", {"seats": [seat]})
+
         else:
             return
+        _mirror(state, write)
     save(repo, state)
 
 
@@ -276,7 +393,10 @@ def propose(repo: Path, raw: dict[str, Any], prompt: str = "") -> dict[str, Any]
     bad = checklint.lint(contract)
     if bad:
         raise HereError("these checks can never pass: " + "; ".join(bad))
-    warnings = ContractSteps._add_auto_checks(contract, repo, have_graph=False)
+    try:
+        warnings = ContractSteps._add_auto_checks(contract, repo, have_graph=False)
+    except ContractError as exc:
+        raise HereError(str(exc)) from exc
     state = {
         "repo": str(repo),
         "mode": LABEL,
@@ -290,9 +410,20 @@ def propose(repo: Path, raw: dict[str, Any], prompt: str = "") -> dict[str, Any]
     }
     state["log"] = list(before.get("log") or [])  # the same task: keep what it logged so far
     state["started_at"] = before.get("started_at")
+    state["prompt"] = prompt or before.get("prompt", "")
+    _carry(before, state)
     _log(state, "contract", f"contract proposed: {len(contract.criteria)} check(s), {state['checks']['total']} blocking")
     for w in warnings:
         _log(state, "warning", w)
+
+    def write(store, rid):
+        store.set_run(rid, contract_json=json.dumps(state["contract"]))
+        n = store.add_node(rid, "contract", f"Goal contract proposed in the session ({LABEL})")
+        store.set_node(n, "done", {"criteria": state["contract"]["criteria"], "warnings": warnings})
+        for w in warnings:
+            store.log(rid, "warning", w, n)
+
+    _mirror(state, write)
     save(repo, state)
     return state
 
@@ -305,6 +436,17 @@ def approve(repo: Path, yes: bool = True) -> dict[str, Any]:
     state["status"] = "approved" if yes else "rejected"
     state["decided_at"] = time.time()
     _log(state, "gate", f"contract {state['status']} by you")
+
+    def write(store, rid):
+        store.log(rid, "gate", f"contract {state['status']} by the person")
+        if yes:
+            state["implement_node"] = store.add_node(rid, "implement", f"Work in the person's own session ({LABEL})")
+        else:
+            store.stop_run(rid, "rejected", "the person rejected the contract")
+
+    _mirror(state, write)
+    if not yes:
+        _end(state)
     save(repo, state)
     return state
 
@@ -316,6 +458,8 @@ def stop(repo: Path) -> dict[str, Any] | None:
         return None
     state["status"] = "stopped"
     _log(state, "gate", "assisted mode ended by you")
+    _mirror(state, lambda store, rid: store.stop_run(rid, "stopped", "assisted mode ended by the person"))
+    _end(state)
     save(repo, state)
     return state
 
@@ -326,12 +470,60 @@ def _blocking_total(contract: GoalContract) -> int:
 
 def check(repo: Path, state: dict[str, Any]) -> tuple[bool, str, int, int]:
     """Run the contract's deterministic checks: (passed, summary, blocking checks passing, blocking total)."""
+    passed, summary, ok, total, _ = _check(repo, state)
+    return passed, summary, ok, total
+
+
+def _check(repo: Path, state: dict[str, Any]):
     contract = contract_of(state)
     report = Verifier(repo).verify(contract, include_reviews=False)
     total = _blocking_total(contract)
     failing = {f.id for f in report.failures}
     ok_count = sum(1 for c in contract.criteria if c.blocking and c.kind != "review" and c.id not in failing)
-    return report.passed, report.summary(), ok_count, total
+    return report.passed, report.summary(), ok_count, total, report
+
+
+def _end(state: dict[str, Any]) -> str:
+    """The task ended (passed, stuck, stopped, rejected): run the retro on its run. One line, or '' if it
+    could not run. Free: no model call. What it finds goes to the learning queue and proposes lessons."""
+    if not state.get("run_id"):
+        return ""
+    try:
+        from . import retro
+
+        store = _store(state)
+        try:
+            result = retro.run_retro(store, state["run_id"])
+        finally:
+            store.close()
+    except Exception as exc:  # noqa: BLE001 - the retro reads the task; it never changes how it ended
+        state["record_error"] = f"retro: {type(exc).__name__}: {exc}"[:200]
+        return ""
+    found = len(result["findings"])
+    state["retro"] = {"incidents": found, "by_detector": result["by_detector"]}
+    _log(state, "retro", f"retro: {found} incident(s)" + (f" ({', '.join(sorted(result['by_detector']))})" if found else ""))
+    return f" retro: {found} incident(s) in the record of this task; see `sarathi here retro`."
+
+
+def retro(repo: Path, evidence: str = "") -> dict[str, Any]:
+    """`sarathi here retro`: the retro of this repo's task, run again on its record. With a fingerprint, only
+    what that finding rests on (for the retro-reviewer), changing nothing."""
+    from . import retro as retro_mod
+
+    repo = repo_root(repo)
+    state = load(repo)
+    if state is None or not state.get("run_id"):
+        raise HereError("no assisted-mode task on record in this repo")
+    store = _store(state)
+    try:
+        if evidence:
+            try:
+                return retro_mod.evidence(store, state["run_id"], evidence)
+            except KeyError:
+                raise HereError(f"no single finding of this task matches {evidence!r}") from None
+        return retro_mod.run_retro(store, state["run_id"])
+    finally:
+        store.close()
 
 
 def gate(event: dict[str, Any]) -> dict[str, Any]:
@@ -340,10 +532,17 @@ def gate(event: dict[str, Any]) -> dict[str, Any]:
     state = load(repo)
     if state is None or state.get("status") != "approved":
         return {}
-    passed, summary, ok, total = check(repo, state)
+    passed, summary, ok, total, report = _check(repo, state)
     state["attempts"] = int(state.get("attempts", 0)) + 1
     state["checks"] = {"passed": ok, "total": total}
     state["last_check_at"] = time.time()
+
+    def write(store, rid):
+        n = store.add_node(rid, "verify", f"Stop-hook check, try {state['attempts']} ({LABEL})", state.get("implement_node"),
+                           attempt=state["attempts"])  # fmt: skip
+        store.set_node(n, "done" if report.passed else "failed", report.to_dict())
+
+    _mirror(state, write)
     _log(state, "check", f"Stop hook ran the checks (try {state['attempts']}): {ok}/{total} pass")
     for line in summary.splitlines():
         if line.startswith(("[PASS]", "[FAIL]")):
@@ -353,17 +552,34 @@ def gate(event: dict[str, Any]) -> dict[str, Any]:
         state["status"] = "passed"
         state["blocks"] = 0
         _log(state, "gate", f"done: all {total} blocking checks pass and the product reviewer approves")
+
+        def done(store, rid):
+            if state.get("implement_node"):
+                store.set_node(state["implement_node"], "done", {"attempts": state["attempts"]})
+            store.log(rid, "run", f"passed: all {total} blocking checks pass and the product reviewer approves")
+
+        _mirror(state, done)
+        said = _end(state)
         save(repo, state)
-        return {"systemMessage": f"Sarathi ({LABEL}): all {total} blocking checks pass and the product review approves."}
+        return {"systemMessage": f"Sarathi ({LABEL}): all {total} blocking checks pass and the product review approves." + said}
     state["blocks"] = int(state.get("blocks", 0)) + 1
     if state["blocks"] > MAX_BLOCKS:
         state["status"] = "stuck"
         what = "the product review is still open" if passed else f"{ok}/{total} checks pass"
         _log(state, "gate", f"stuck: {what} after {MAX_BLOCKS} tries; the session may stop")
+
+        def stuck(store, rid):
+            if state.get("implement_node"):
+                store.set_node(state["implement_node"], "failed", {"error": f"stuck: {what} after {MAX_BLOCKS} tries"})
+            store.log(rid, "warning", f"stopped early: no progress after {MAX_BLOCKS} Stop-hook tries ({what})")
+            store.log(rid, "run", f"stuck: {what} after {MAX_BLOCKS} tries")
+
+        _mirror(state, stuck)
+        said = _end(state)
         save(repo, state)
         return {
             "systemMessage": f"Sarathi ({LABEL}): {what} after {MAX_BLOCKS} tries; "
-            "letting the session stop. Run `sarathi here status` to see where it stands."
+            "letting the session stop. Run `sarathi here status` to see where it stands." + said
         }
     if passed:
         _log(state, "gate", "checks pass; sent back for the product review")

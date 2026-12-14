@@ -22,6 +22,7 @@ import json
 import os
 import secrets
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
@@ -138,6 +139,24 @@ def load(job_id: str) -> Job:
         job.status, job.error = "failed", job.error or "the background process ended without a result; see log.txt"
         job.save()
     return job
+
+
+def spent(job: Job) -> float:
+    """What the job's run has spent so far. The job record's own figure is written only when the run
+    ends, so a job waiting for approval would show $0 after paying for its contract and reviews.
+    Reads the run store read-only (opening a Store would also reap other runs); falls back to the
+    job's figure when the run or the store can't be read."""
+    if not (job.run_id and job.db) or job.db == ":memory:":
+        return job.cost_usd
+    try:
+        con = sqlite3.connect(f"file:{Path(job.db).resolve()}?mode=ro", uri=True)
+        try:
+            row = con.execute("SELECT cost_usd FROM runs WHERE id=?", (job.run_id,)).fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return job.cost_usd
+    return max(float(row[0] or 0.0), job.cost_usd) if row else job.cost_usd
 
 
 def all_jobs(limit: int = 20) -> list[Job]:

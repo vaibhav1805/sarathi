@@ -143,6 +143,7 @@ def test_background_run_waits_for_approval_then_works(sample_repo, tmp_path, mon
     waiting = _wait_status(job.id, {jobs.WAITING})
     assert fb.calls.count("work") == 0  # nothing touched before the person says yes
     assert "accents-fixed" in waiting.contract_text() and waiting.run_id
+    assert waiting.cost_usd > 0  # what the contract cost is on the job while it waits
     jobs.decide(job.id, True, by="test")
     t.join(60)
     done = jobs.load(job.id)
@@ -317,3 +318,33 @@ def test_spawn_passes_the_ticket_on(tmp_path, monkeypatch):
     cmd = seen["cmd"]
     assert cmd[cmd.index("--issue") + 1] == "SHOP-1" and "--pr" in cmd and cmd[cmd.index("--job") + 1] == job.id
     assert jobs.load(job.id).pid == 4242
+
+
+def _waiting_job_with_spend(repo, tmp_path, usd=6.79):
+    """A job waiting for approval whose run has already spent money (contract, research, council)."""
+    from sarathi.store import Store
+
+    db = str(tmp_path / "state.db")
+    store = Store(db)
+    rid = store.create_run("build gitsplit", str(repo), 200.0)
+    n = store.add_node(rid, "contract", "Derive the contract")
+    store.add_cost(rid, n, usd)
+    job = _offered(repo)
+    job.run_id, job.db = rid, db
+    job.save()
+    return job
+
+
+def test_the_job_list_shows_what_a_waiting_job_has_spent(tmp_path, capsys):
+    job = _waiting_job_with_spend(tmp_path, tmp_path)
+    assert job.status == jobs.WAITING and job.cost_usd == 0.0  # the job record is written in full only at the end
+    assert jobs.spent(job) == pytest.approx(6.79)
+    assert cli.main(["jobs"]) == 0
+    assert "$6.7900" in capsys.readouterr().out
+
+
+def test_the_mcp_job_list_and_status_show_what_a_waiting_job_has_spent(tmp_path):
+    job = _waiting_job_with_spend(tmp_path, tmp_path)
+    srv, _ = _server()
+    assert "$6.79" in _call(srv, "list_runs")[0]
+    assert "Cost so far: $6.7900" in _call(srv, "run_status", job_id=job.id)[0]

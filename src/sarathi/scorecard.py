@@ -16,10 +16,10 @@ import json
 from pathlib import Path
 from typing import Any
 
-from . import config
+from . import config, retro
 from .store import Node, Store
 
-VERSION = 1
+VERSION = 2  # 2: the learning section
 FILE = "scorecard.json"
 
 NUM = (int, float)
@@ -28,7 +28,7 @@ SCHEMA: dict[str, Any] = {
     "version": int,
     "run_id": str,
     "status": str,
-    "stop_reason": (str, type(None)),  # set when money stopped the run
+    "stop_reason": (str, type(None)),  # set when money stopped the run, or the worker said it needs a person
     "checks": {
         "blocking_passed": int,
         "blocking_total": int,
@@ -52,6 +52,8 @@ SCHEMA: dict[str, Any] = {
     },
     "questions": {"gates_asked": int, "approvals": int, "contract_edits": int},
     "time": {"total_seconds": NUM, "by_stage": dict},  # node kind -> seconds
+    # learning mode (retro.py): what the retro found in this run's record; zeros when no retro ran
+    "learning": {"retro_ran": bool, "incidents": int, "by_detector": dict, "new": int, "repeats": int, "model_cost_usd": NUM},
 }
 STAGE: dict[str, Any] = {
     "stage": str,
@@ -85,6 +87,7 @@ def build(store: Store, run_id: str) -> dict[str, Any]:
         "cost": _cost(run, nodes),
         "questions": _questions(nodes, events),
         "time": _time(run, nodes),
+        "learning": retro.learning_section(store, run_id),
     }
 
 

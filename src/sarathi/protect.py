@@ -4,6 +4,7 @@ A protected path may name a single function or test instead of a whole file:
 
     tests/test_slugify.py::test_basic           pytest node id
     tests/test_api.py::TestCart::test_add        class::method
+    src/app/gate.py::Gate._check                 class.method (Python, as learnguard.py names it)
     tests/test_api.py::test_sum[1-2]             parametrised id (params ignored)
     cart/cart_test.go::TestAddItem               Go test
     web/cart.spec.js::adds an item               JS it()/test() by its title
@@ -30,6 +31,8 @@ def split(entry: str) -> tuple[str, list[str]] | None:
         return None
     path, *names = entry.split(SEP)
     names = [re.sub(r"\[.*\]$", "", n).strip() for n in names]
+    if path.endswith(".py"):  # `Class.method`, as learnguard names it, is `Class::method`
+        names = [part for n in names for part in n.split(".")]
     names = [n for n in names if n]
     if not path or not names:
         return None

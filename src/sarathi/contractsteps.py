@@ -16,6 +16,10 @@ if TYPE_CHECKING:
     pass
 
 
+class ProtectedMissing(ContractError):
+    """A protected entry names a function that is not there: it would guard nothing, so the run stops."""
+
+
 class ContractSteps:
     """The goal contract: derive it, send it back once for unchecked callers, add the automatic checks.
 
@@ -80,8 +84,12 @@ class ContractSteps:
 
     @staticmethod
     def _add_auto_checks(contract: GoalContract, repo: Path, have_graph: bool) -> list[str]:
-        """Checks Sarathi adds itself: protected functions stay unchanged; changes stay in scope."""
-        warnings = []
+        """Checks Sarathi adds itself: protected functions stay unchanged; changes stay in scope.
+
+        A protected function that cannot be found before work raises ProtectedMissing: left as a warning,
+        it went unguarded (the Dec 14 Mac run logged GateSteps._security as not found and carried on)."""
+        warnings: list[str] = []
+        missing: list[str] = []
         ids = {c.id for c in contract.criteria}
 
         def uid(base: str) -> str:
@@ -98,7 +106,7 @@ class ContractSteps:
                 continue
             fp = protect.snapshot(repo, entry)
             if fp is None:
-                warnings.append(f"protected {entry} was not found before work; not checked")
+                missing.append(entry)
                 continue
             path, names = parts
             contract.criteria.append(
@@ -110,6 +118,14 @@ class ContractSteps:
                     pattern="::".join(names),
                     expect=fp,
                 )
+            )
+        if missing:
+            raise ProtectedMissing(
+                "protected "
+                + ", ".join(missing)
+                + " not found before work, so "
+                + ("it would be" if len(missing) == 1 else "they would be")
+                + " unguarded; fix the name or remove the entry, then run again"
             )
         if have_graph:
             contract.criteria.append(

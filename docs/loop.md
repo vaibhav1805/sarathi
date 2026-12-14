@@ -41,7 +41,7 @@ the details.
 | Stage | What it does | Picked when (rules planner) |
 | --- | --- | --- |
 | `explore` | The discovery agent: read-only lookups in MCP servers you set up, local tools, other workspace repos | A ticket, a business request, or a request that names no file, route or service |
-| `research` | Turns a business request into requirements and the points it leaves open; with `--research-web`, also looks for existing tools first (prior art) | A business request, or a request to build a new tool when `--research-web` is on |
+| `research` | Turns a business request into requirements and the points it leaves open, asking one expert per angle it names (repeats dropped; at most 30 requirements and 20 open points reach the contract, the rest stay in the run record); with `--research-web`, also looks for existing tools first (prior art) | A business request, or a request to build a new tool when `--research-web` is on |
 | `design` | How this repo should make the change: where the code goes, which conventions, rejected alternatives, risks | A business request, a new feature, a ticket that leaves two or more points open |
 | `contract` (floor) | The checkable definition of done | Always, for a code change |
 | `plan_council` | Reviewers check the contract before you approve it | Anything but a trivial change (a typo, a comment, a version bump) |

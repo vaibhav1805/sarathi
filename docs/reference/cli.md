@@ -47,6 +47,8 @@ approval only if it grew. See [the loop](../loop.md).
 | `--security-budget` | 5% of `--budget`, at least $0.10 | A hard cost cap per security review round, in USD ($10 of $200 without the flag). One round's cap is kept back as the reserve, for the security review and delivery |
 | `--security-rounds` | `2` | Times high or critical security findings may send the work back, within `--max-attempts`, before the run stops as `stuck` |
 | `--no-scanners` | off | Don't run bandit, gitleaks or semgrep on the changed files, even when installed |
+| `--no-retro` | off | Skip the retro after the run (learning mode's free checks of the run's record) |
+| `--no-lessons` | off | Don't give the run the lessons you accepted for this repo (`sarathi lessons`) |
 
 **Discovery** (runs when the loop planner picks `explore`)
 
@@ -233,15 +235,22 @@ All take `--repo` (default: the current folder).
 
 | Command | Does |
 | --- | --- |
-| `here begin [--prompt TEXT]` | Puts the task on record before its contract exists, so the status line and the audit panel show it from the start |
+| `here begin [--prompt TEXT]` | Puts the task on record before its contract exists, so the status line and the audit panel show it from the start. Prints the lessons you accepted for this repo, for Claude Code to weigh before planning |
 | `here note <step> <text>` | Records one step Claude Code took (research, design, contract, work, review). It decides nothing, and the panel marks it as a note |
 | `here schema` | Prints the contract's JSON format and an example, so a session never reads Sarathi's source to write one |
 | `here propose <contract.json> [--prompt TEXT]` | Refused until a research note of 80 characters or more is on record for the task (`here note research ...`). Then checks the contract, adds the automatic checks and keeps it for your approval |
 | `here approve` / `here reject` | Yours to run (`! sarathi here approve` in Claude Code); refused when Claude Code tries |
-| `here record` | The plugin's PostToolUse hook: logs each file Claude Code changes and each reviewer's verdict. Refused when Claude Code runs it itself |
+| `here record` | The plugin's PostToolUse hook: logs each file Claude Code changes and each reviewer's verdict, and puts a `retro-reviewer` verdict on the learning queue. Refused when Claude Code runs it itself |
 | `here gate` | The plugin's Stop hook: runs the checks and sends Claude Code back while they fail |
 | `here status [--json]` | The contract and where it stands |
+| `here retro [--json] [--evidence FP]` | The retro of the repo's task, run again on its record; with `--evidence`, what one finding rests on, as JSON (reads only) |
 | `here stop` | Ends assisted mode for the repo |
+
+Each task in assisted mode is also recorded as a run in `$SARATHI_HOME/sarathi.db` (research experts,
+the contract, each Stop-hook check, each reviewer's verdict, how it ended), so `sarathi show` lists it
+and the retro reads it. Its status is the task's (`started`, `approved`, `passed`, `stuck`, `stopped`).
+The retro runs by itself when the task passes, gets stuck, is stopped or rejected. Recording never fails
+the session: a write that fails is noted in the task's state (`record_error`).
 
 ## `sarathi status` and `sarathi statusline`
 
@@ -277,3 +286,108 @@ All three run offline with scripted models unless you pass `--real`.
 | `examples/demo.py` | A bug fix on a small repo: the loop, the contract, the worker sent back, the security review, `done (cost $0.0600)` (scripted costs), then the run's scorecard | `--real` (use Claude Code), `--budget` (default 1), `--stop-blocks` (default 3; 0 shows the replan path), `--out DIR` (also write `scorecard.json` there; use a folder outside the repo) |
 | `examples/business_demo.py` | A business request ("Let returning customers get 10% off their cart") gets research, design and assumptions. About a second; its $0.020 stage costs are made up | `--loop {auto,rules,full}` (default `auto`) |
 | `examples/robot_shop_demo.py` | A cross-service rename on robot-shop; callers are checked and a security finding is sent back. Needs network access (it fetches robot-shop at a pinned commit) and crossdep | `--real`, `--contract-only`, `--contract FILE`, `--budget` (default 3), `--model`, `--robot-shop PATH`, `--crossdep PATH`, `--out DIR`, `--issue FILE` (start from a ticket, for example `examples/issues/robot-shop-pay-to-checkout.json`), `--council {auto,off,1,2,3}` (default `auto` offline, `off` with `--real`), `--no-council`, `--no-explore`, `--loop {auto,rules,full}` (default `auto`) |
+
+## `sarathi retro <run-id>`
+
+Learning mode, pass 1, on a run already recorded. Every run ends with a retro
+unless `--no-retro`; this command runs one again, for example on a run from an
+older version. It calls no model and costs nothing. Twelve rule-based detectors
+read the run's record (plan graph, event log, job record, stage effects) and
+list what went wrong, each with its evidence:
+
+| Detector | Fires when |
+| --- | --- |
+| `policy_refusal` | the check policy refused a contract check or a reviewer's check |
+| `check_cannot_run` | a check errored for an environment reason (missing command, network, port, timeout) |
+| `late_check_failure` | a check got through the contract step and the gate, then could not run in the work |
+| `crash` | the run crashed; a usage or rate limit is its own class |
+| `stage_bloat` | research gave more than 30 requirements or 20 open points, or the contract has more than 45 checks |
+| `cost_mismatch` | the job record, the run, its nodes and its cost log disagree on spend |
+| `promise_not_kept` | a reviewer said checks were needed and none reached the contract, with no reason given |
+| `flag_ignored` | `--research-web` was on and research recorded no prior-art search |
+| `stall_or_repeat` | the stall guard fired, the same checks failed twice, or check refinement ran |
+| `stage_no_effect` | an optional stage cost $0.10 or more and changed nothing (a hint for this project, not a bug) |
+| `over_cap` | the run spent more than its cap and its buffer |
+| `check_unpaid` | a check never ran because its review reached its own cap before it answered (advisory ones fail quietly) |
+
+The retro adds a `retro` node to the plan graph, writes `retro.json` beside
+`scorecard.json`, fills the scorecard's `learning` section, and adds each
+incident to the local learning queue (`$SARATHI_HOME/learning/queue.jsonl`).
+The same incident seen in another run adds a sighting, not a new entry.
+
+| Flag | Meaning |
+| --- | --- |
+| `--json` | Print the retro as JSON |
+| `--no-queue` | Only print: don't queue what it finds, and don't record the retro on the run or write `retro.json` |
+| `--evidence FP` | Print what one finding rests on, as JSON: the finding, the records it names, the contract's checks and their last results. For the `retro-reviewer` subagent; reads only |
+
+A finding marked `needs_judgment` (today: `promise_not_kept`) is a candidate the rules flag but can't
+settle. The plugin's `/sarathi:retro` asks the read-only `retro-reviewer` subagent about it, and its
+verdict lands on the learning queue as `confirmed` or `unconfirmed`.
+
+## `sarathi learn list`
+
+The learning queue: every incident the retros found, most often seen first.
+Nothing in it is filed anywhere. Filing an issue from it is your decision.
+
+| Flag | Meaning |
+| --- | --- |
+| `--all` | Also show fixed and dismissed incidents |
+| `--json` | Print the queue as JSON |
+
+## `sarathi learn judge <fingerprint> <verdict>`
+
+Records a reviewer's verdict on one queued incident: `confirmed` or `unconfirmed`, with `--reason` and
+`--by` (default `retro-reviewer`). A unique start of the fingerprint is enough. An incident you dismissed,
+filed or fixed keeps its status; dismissing one is yours to do, never a reviewer's.
+
+## `sarathi lessons [accept|retire <id>]`
+
+What runs in one repo taught about running Sarathi there. The retro proposes a
+lesson when an incident says something about the repo rather than about
+Sarathi: a check pattern the check policy refuses, a tool that is missing, a
+stage that keeps costing money and changing nothing. A proposed lesson is
+never used. Once you accept it, later runs in the repo get it as a quoted note
+for the contract writer and the worker; it never changes a plan, a contract or
+a check on its own. A lesson not seen again for 30 days stops being used, and
+a run uses at most 20.
+
+Lessons live in `$SARATHI_HOME/projects/<repo>/lessons.jsonl`, outside the repo.
+
+| Argument or flag | Meaning |
+| --- | --- |
+| `accept <id>` | Use this lesson in later runs (a unique start of the id is enough) |
+| `retire <id>` | Stop using it; the retro won't propose it again |
+| `--repo PATH` | The repo (default: the current folder) |
+| `--all` | Also show retired lessons |
+| `--json` | Print the lessons as JSON |
+
+## `sarathi learn fix --test PATH --clone DIR`
+
+Gets a self-build run ready for one Sarathi bug. It calls no model and starts
+nothing. It checks that:
+
+- `--clone` is a separate clone of the sarathi repo, not the Sarathi that is
+  running (the commander never edits itself);
+- the repro test is under `tests/learned/` and fails on the clone now, on an
+  assertion (a test that errors while importing reproduces nothing);
+- the repro test does not call protected code itself. If it does, no self-fix
+  can pass, so nothing is prepared: it writes the bug up for a person
+  (`needs-person-*.md` in the same folder), says which protected code the test
+  calls, and exits with 3. Protected code the test reaches only through
+  unprotected code does not count.
+
+Then it writes a seeded contract to `$SARATHI_HOME/learning/fixes/`: the repro
+test passes, the whole suite passes, ruff passes, and nothing on the protected
+list changed, checked by the installed `learnguard` so the worker can't edit the
+list it is checked against. The protected code and the repro test are also the
+contract's protected paths. It prints the `sarathi run ... --contract ...
+--budget 20` command that starts the fix. You still approve the contract
+before any work.
+
+| Flag | Meaning |
+| --- | --- |
+| `--test PATH` | The repro test, under `tests/learned/` in the clone |
+| `--clone DIR` | A separate clone of the sarathi repo |
+| `--summary TEXT` | One line on the bug, for the prompt and the contract |
+| `--budget USD` | The fix run's budget (default 20) |

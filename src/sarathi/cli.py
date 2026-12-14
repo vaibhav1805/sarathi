@@ -115,6 +115,8 @@ def _context_cfg(args: argparse.Namespace) -> dict:
         "security_budget_usd": args.security_budget,
         "security_rounds": args.security_rounds,
         "scanners": not args.no_scanners,
+        "retro": not args.no_retro,
+        "lessons": not args.no_lessons,
     }
 
 
@@ -193,6 +195,7 @@ def _run_job(args: argparse.Namespace) -> int:
 
         def approve(contract: GoalContract) -> bool:
             job.run_id = holder["cmd"].run_id
+            job.cost_usd = store.run(job.run_id)["cost_usd"]  # what the contract and its reviews cost so far
             jobs.offer_contract(job, contract.to_json(), contract.render())
             print(f"contract ready; waiting up to {int(args.approval_timeout)}s for approval", flush=True)
             return jobs.wait_for_decision(job, timeout=args.approval_timeout)
@@ -336,6 +339,101 @@ def cmd_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_retro(args: argparse.Namespace) -> int:
+    """`sarathi retro RUN`: learning mode, pass 1, on a run already recorded. Free; calls no model."""
+    from . import retro
+
+    store = Store(args.db)
+    try:
+        store.run(args.run_id)
+    except KeyError:
+        print(f"no run {args.run_id} in {args.db}", file=sys.stderr)
+        return 2
+    if args.evidence:
+        try:
+            print(json.dumps(retro.evidence(store, args.run_id, args.evidence), indent=2, default=str))
+        except KeyError:
+            print(f"no single finding of run {args.run_id} matches {args.evidence!r}", file=sys.stderr)
+            return 2
+        return 0
+    result = retro.run_retro(store, args.run_id, queue=not args.no_queue, record=not args.no_queue)
+    print(json.dumps(result, indent=2) if args.json else retro.render(result))
+    return 0
+
+
+def cmd_learn(args: argparse.Namespace) -> int:
+    """`sarathi learn list`: the local incident queue the retros filled. Nothing here is filed anywhere."""
+    from . import retro
+
+    items = retro.read_queue()
+    if args.json:
+        print(json.dumps(items, indent=2))
+    else:
+        print(retro.render_queue(items, show_all=args.all))
+    return 0
+
+
+def cmd_learn_judge(args: argparse.Namespace) -> int:
+    """`sarathi learn judge FP VERDICT`: a reviewer's verdict on one queued incident (a judgment call)."""
+    from . import retro
+
+    try:
+        item = retro.judge(args.fingerprint, args.verdict, args.reason or "", by=args.by)
+    except ValueError as exc:
+        print(f"not recorded: {exc}", file=sys.stderr)
+        return 2
+    except KeyError:
+        print(f"no single incident in the learning queue matches {args.fingerprint!r}", file=sys.stderr)
+        return 2
+    print(f"{item['fingerprint']} {item['status']}: {item.get('summary', '')}")
+    return 0
+
+
+def cmd_lessons(args: argparse.Namespace) -> int:
+    """`sarathi lessons [accept|retire ID]`: what runs in this repo taught. Only accepted lessons are used."""
+    from . import lessons
+
+    repo = Path(args.repo)
+    if args.action:
+        if not args.lesson_id:
+            print(f"give the lesson id: sarathi lessons {args.action} <id>", file=sys.stderr)
+            return 2
+        status = {"accept": "accepted", "retire": "retired"}[args.action]
+        try:
+            item = lessons.set_status(repo, args.lesson_id, status)
+        except KeyError:
+            print(f"no single lesson matches {args.lesson_id!r} for {repo.resolve()}", file=sys.stderr)
+            return 2
+        print(f"{item['id']} {status}: {item['text']}")
+        return 0
+    items = lessons.read(repo)
+    print(json.dumps(items, indent=2) if args.json else lessons.render(items, show_all=args.all))
+    return 0
+
+
+def cmd_learn_fix(args: argparse.Namespace) -> int:
+    """`sarathi learn fix`: get a self-build run ready for one Sarathi bug. Calls no model; starts nothing."""
+    from . import retro, selffix
+
+    try:
+        got = selffix.prepare(
+            Path(args.clone), args.test, retro.home() / "learning" / "fixes", summary=args.summary or "", budget=args.budget
+        )
+    except selffix.NeedsPerson as exc:
+        print(f"needs a person, not prepared: {exc}", file=sys.stderr)
+        print(f"The proposal is at {exc.proposal_path}. Nothing was spent.", file=sys.stderr)
+        return 3
+    except selffix.SelfFixError as exc:
+        print(f"not prepared: {exc}", file=sys.stderr)
+        return 2
+    print(f"The repro test fails on the clone as it should ({got['test']}, at {got['base'][:8]}).")
+    print(f"Seeded contract: {got['contract_path']}")
+    print("Start the fix with this command. You approve the contract before any work, and it stops at the budget:")
+    print(f"\n  {got['command']}\n")
+    print("Add --pr to open a draft pull request when it passes; label it `learned` so CI checks the protected list.")
+    return 0
+
+
 def _confirm(question: str) -> bool:
     if not sys.stdin.isatty():
         return False
@@ -423,7 +521,7 @@ def cmd_jobs(args: argparse.Namespace) -> int:
             print("\nlog (last lines):\n" + tail)
         return 0
     for j in jobs.all_jobs():
-        print(f"{j.id}  {j.status:<17} ${j.cost_usd:.4f}  {Path(j.repo).name:<16} {j.prompt[:60]}")
+        print(f"{j.id}  {j.status:<17} ${jobs.spent(j):.4f}  {Path(j.repo).name:<16} {j.prompt[:60]}")
     return 0
 
 
@@ -480,8 +578,17 @@ def cmd_here(args: argparse.Namespace) -> int:
             state = here.approve(repo, yes=args.here_cmd == "approve")
             print(f"contract {state['status']}")
         elif args.here_cmd == "begin":
-            here.begin(repo, prompt=args.prompt or "")
+            state = here.begin(repo, prompt=args.prompt or "", db=args.db)
             print(f'Sarathi ({here.LABEL}): task on record. Log each step with `sarathi here note <step> "<what was decided>"`.')
+            print(here.lessons_text(state))
+        elif args.here_cmd == "retro":
+            from . import retro
+
+            result = here.retro(repo, evidence=args.evidence or "")
+            if args.evidence or args.json:
+                print(json.dumps(result, indent=2, default=str))
+            else:
+                print(retro.render(result))
         elif args.here_cmd == "note":
             here.note(repo, args.step, args.text)
             print("noted")
@@ -635,6 +742,16 @@ def main(argv: list[str] | None = None) -> int:
             help="times high or critical findings may send the work back before the run stops as stuck (default 2)",
         )
         sp.add_argument("--no-scanners", action="store_true", help="don't run bandit, gitleaks or semgrep even when installed")
+        sp.add_argument(
+            "--no-retro",
+            action="store_true",
+            help="learning mode: skip the retro after the run (free checks of the run's record; no model call)",
+        )
+        sp.add_argument(
+            "--no-lessons",
+            action="store_true",
+            help="learning mode: don't give this run the lessons you accepted for this repo (`sarathi lessons`)",
+        )
 
     issue_help = (
         "work on a ticket: a GitHub issue URL or owner/repo#N, a Jira key (needs JIRA_BASE_URL, JIRA_EMAIL, "
@@ -774,6 +891,9 @@ def main(argv: list[str] | None = None) -> int:
     hn = hs.add_parser("note", help="record one step the session took: research, design, contract, work, review")
     hn.add_argument("step")
     hn.add_argument("text")
+    hr = hs.add_parser("retro", help="the retro of this repo's assisted-mode task (free; no model call)")
+    hr.add_argument("--json", action="store_true")
+    hr.add_argument("--evidence", metavar="FINGERPRINT", help="print what one finding rests on, as JSON (reads only)")
     hs.add_parser("schema", help="print the goal contract's JSON format and an example")
     hs.add_parser("approve", help="approve the proposed contract (you, not the agent)")
     hs.add_parser("reject", help="reject the proposed contract")
@@ -782,7 +902,7 @@ def main(argv: list[str] | None = None) -> int:
     hs.add_parser("record", help="Claude Code PostToolUse hook: log each file changed and each reviewer's verdict")
     hst = hs.add_parser("status", help="show the contract and where it stands")
     hst.add_argument("--json", action="store_true")
-    for x in (h, hp, hst, hb, hn):
+    for x in (h, hp, hst, hb, hn, hr):
         x.add_argument("--repo", default=None)
     h.set_defaults(func=cmd_here)
 
@@ -801,6 +921,44 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--events", action="store_true")
     s.add_argument("--dot", action="store_true", help="print the plan graph as Graphviz DOT")
     s.set_defaults(func=cmd_show)
+
+    rt = sub.add_parser("retro", help="learning mode: check a recorded run for what went wrong (free; no model call)")
+    rt.add_argument("run_id")
+    rt.add_argument("--json", action="store_true", help="print the retro as JSON")
+    rt.add_argument(
+        "--no-queue", action="store_true", help="only print: don't queue what it finds or record the retro on the run"
+    )
+    rt.add_argument(
+        "--evidence", metavar="FINGERPRINT", help="print what one finding rests on, as JSON, for the retro-reviewer (reads only)"
+    )
+    rt.set_defaults(func=cmd_retro)
+
+    lp = sub.add_parser("learn", help="learning mode: the incidents the retros found")
+    lsub = lp.add_subparsers(dest="learn_cmd", required=True)
+    ll = lsub.add_parser("list", help="list the learning queue (local; nothing is filed until you say so)")
+    ll.add_argument("--all", action="store_true", help="also fixed and dismissed incidents")
+    ll.add_argument("--json", action="store_true")
+    ll.set_defaults(func=cmd_learn)
+    lf = lsub.add_parser("fix", help="get a self-build run ready for one Sarathi bug (no model call; starts nothing)")
+    lf.add_argument("--test", required=True, help="the repro test, under tests/learned/ in the clone")
+    lf.add_argument("--clone", required=True, help="a separate clone of the sarathi repo (never the running copy)")
+    lf.add_argument("--summary", help="one line on the bug, for the prompt and the contract")
+    lf.add_argument("--budget", type=float, default=20.0, help="the fix run's budget in USD (default 20)")
+    lf.set_defaults(func=cmd_learn_fix)
+    lj = lsub.add_parser("judge", help="record a reviewer's verdict on one incident: confirmed or unconfirmed")
+    lj.add_argument("fingerprint", help="the incident's fingerprint (a unique start is enough)")
+    lj.add_argument("verdict", help="confirmed or unconfirmed (dismissing is yours, in the queue)")
+    lj.add_argument("--reason", help="one line on why")
+    lj.add_argument("--by", default="retro-reviewer", help="who judged it (default: retro-reviewer)")
+    lj.set_defaults(func=cmd_learn_judge)
+
+    le = sub.add_parser("lessons", help="learning mode: what runs in this repo taught (only accepted ones are used)")
+    le.add_argument("action", nargs="?", choices=["accept", "retire"], help="accept or retire one lesson")
+    le.add_argument("lesson_id", nargs="?", help="the lesson's id (a unique start is enough)")
+    le.add_argument("--repo", default=".", help="the repo (default: here)")
+    le.add_argument("--all", action="store_true", help="also retired lessons")
+    le.add_argument("--json", action="store_true")
+    le.set_defaults(func=cmd_lessons)
 
     args = p.parse_args(argv)
     return args.func(args)

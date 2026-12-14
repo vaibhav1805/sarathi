@@ -14,6 +14,7 @@ a key. `FakeBackend` replays scripted behaviour for tests and demos.
 
 from __future__ import annotations
 
+import re
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -38,6 +39,32 @@ HARNESS_ENV = {"SARATHI_HARNESS": "1"}
 # Reviewers (review checks, refinement, council seats, the security review) load no settings at all: the repo's
 # own .claude settings, hooks and CLAUDE.md can't steer a reviewer. They read the repo's files like any other.
 REVIEWER_SETTINGS: list[str] = []
+
+
+# A usage or rate limit on the account (the 5-hour or weekly limit of a subscription, a rate limit the SDK gave
+# up retrying, an API account out of credit). Every later call would hit it too, so the run stops cleanly.
+LIMIT_PATTERN = re.compile(
+    r"usage limit|hit your limit|5-hour limit|weekly limit|rate.?limit|\b429\b|out of extra usage"
+    r"|credit balance is too low",
+    re.I,
+)
+
+
+class UsageLimitError(BaseException):
+    """A model call stopped on a usage or rate limit.
+
+    A BaseException, like KeyboardInterrupt, on purpose: optional stages (the loop planner, reviewer seats)
+    run inside `except Exception` blocks that let a broken call go and carry on, and every later call would
+    hit the same limit. `Commander.run` turns it into a clean stop."""
+
+    def __init__(self, message: str, cost_usd: float = 0.0):
+        super().__init__(message)
+        self.cost_usd = cost_usd  # what the call spent before the limit
+
+
+def limit_hit(text: str | None) -> bool:
+    """Whether an error is a usage or rate limit (not a budget cap, not an overloaded API)."""
+    return bool(text) and bool(LIMIT_PATTERN.search(text))
 
 
 def budget_hit(subtype: str | None, errors: list[str] | str | None = None) -> bool:
@@ -130,6 +157,10 @@ def _read_guard() -> dict[str, Any]:
 class ClaudeBackend:
     """Claude Code via the Agent SDK. Imported lazily so tests need no CLI."""
 
+    # The SDK checks `max_budget_usd` after each turn, so a call's last turn can end past its cap: one turn's
+    # worth, which the run's pool keeps back (budget.py). The Dec 14 gitsplit run went $0.17 over.
+    overshoot_usd = 0.50
+
     def __init__(
         self,
         model: str | None = None,
@@ -188,9 +219,15 @@ class ClaudeBackend:
             anyio.run(go)
         except Exception as exc:  # an ordinary error: the caller reports it. A kill (KeyboardInterrupt,
             _INFLIGHT.usage = None  # SystemExit) keeps the count so the run can record it.
+            said = " ".join([str(exc), *(getattr(exc, "errors", None) or []), result["error"] or ""])
+            if limit_hit(said):
+                cost = result["cost"] or (getattr(exc, "data", None) or {}).get("total_cost_usd") or 0.0
+                raise UsageLimitError(said.strip()[:500], float(cost)) from exc
             if not ClaudeBackend._budget_exit(exc, result):
                 raise
         _INFLIGHT.usage = None  # finished: the ResultMessage gave the dollars
+        if result["error"] and limit_hit(result["error"]):
+            raise UsageLimitError(result["error"][:500], float(result["cost"] or 0.0))
         if result["error"] and budget_hit(result["subtype"], result["error"]):
             result["error"] = f"{BUDGET_ERROR}: {result['error']}" if result["error"] != BUDGET_ERROR else BUDGET_ERROR
         return result, result["cost"], result["text"]
@@ -450,6 +487,7 @@ class FakeBackend:
     feedback: list[str] = field(default_factory=list)
     context: Any = None
     cost_per_call: float = 0.01
+    overshoot_usd: float = 0.0  # scripted calls stop exactly at their cap
     review_verdict: bool = True
     review_budgets: list[float | None] = field(default_factory=list)  # the cap each review check was given
     refine_answer: dict[str, Any] | None = None

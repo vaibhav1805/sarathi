@@ -54,6 +54,7 @@ def test_replan_path(sample_repo, tmp_path):
         "security",  # the floor: every code change gets a security review
         "deliver",
         "loop",  # which stages changed the outcome
+        "retro",  # learning mode: the retro reads the record (no model)
     ]
     assert store.edges(out.run_id)  # graph is connected
     assert fb.calls.count("work") == 2

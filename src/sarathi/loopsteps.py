@@ -57,7 +57,8 @@ class LoopSteps:
             out.warnings.append(w)
             self.store.log(run_id, "warning", w, n)
             self.echo("warning: " + w)
-        self.store.set_node(n, "done", plan.to_dict())
+        # the flags whose effect the retro checks afterwards (the flag_ignored detector in retro.py)
+        self.store.set_node(n, "done", {**plan.to_dict(), "flags": {"research_web": bool(self.cfg.research_web)}})
         self.store.log(run_id, "loop", plan.render(), n, plan.to_dict())
         self._plan_shown = plan.render()
         self.echo(self._plan_shown)
@@ -217,7 +218,7 @@ class LoopSteps:
         self.store.log(run_id, "research", f"research angles: {names}", node)
         self.echo(f"research angles: {names}")
         cap = cap_info.get("cap") if isinstance(cap_info, dict) else None
-        total, experts = 0.0, []
+        total, experts, found_all = 0.0, [], []
         for i, a in enumerate(angles):
             angle, expert = str(a["angle"]).strip(), str(a.get("expert") or "an expert").strip()
             left = None if cap is None else min(float(cap) - spent - total, self._spendable(run_id))
@@ -242,12 +243,36 @@ class LoopSteps:
                 continue
             summary = " ".join(str(found.get("summary", "")).split())[:300]
             experts.append({"angle": angle, "expert": expert, "summary": summary})
-            for key in ("requirements", "open_questions", "evidence"):
-                have = [str(x) for x in answer.get(key) or []]
-                answer[key] = have + [str(x) for x in found.get(key) or [] if str(x).strip() and str(x) not in have]
+            found_all.append(found)
             self.store.log(run_id, "research", f"expert on {angle} ({expert}): {summary}", node, found)
         answer["experts"] = experts
+        self._merge_experts(out, run_id, node, answer, found_all)
         return 0.0  # each expert's cost is already on the node
+
+    def _merge_experts(self, out, run_id: str, node: str, answer: dict, found_all: list[dict]) -> None:
+        """Fold the experts' points into the lead answer: repeats dropped, each list capped with every expert
+        keeping a share. What is left out stays on the research node, not in the contract or the plan gate."""
+        caps = {
+            "requirements": stages.MAX_REQUIREMENTS,
+            "open_questions": stages.MAX_OPEN_POINTS,
+            "evidence": stages.MAX_EVIDENCE,
+        }
+        left = {}
+        for key, cap in caps.items():
+            sources = [list(answer.get(key) or []), *[list(f.get(key) or []) for f in found_all]]
+            answer[key], left[key] = stages.merge_points(sources, cap)
+            if left[key]:
+                answer["more_" + key] = left[key]
+        if left["requirements"] or left["open_questions"]:
+            msg = (
+                f"the research council named {len(answer['requirements']) + len(left['requirements'])} requirement(s) and "
+                f"{len(answer['open_questions']) + len(left['open_questions'])} open point(s); "
+                f"{len(left['requirements'])} and {len(left['open_questions'])} were left out of the contract "
+                "(kept in the research record)"
+            )
+            out.warnings.append(msg)
+            self.store.log(run_id, "warning", msg, node)
+            self.echo("warning: " + msg)
 
     def _design_after_failure(self, out, run_id: str, after: str, prompt: str, ctx, report: Report, attempt: int) -> str:
         """Escalation: an attempt failed and the plan had no design stage; work one out before trying again."""
