@@ -309,7 +309,7 @@ The same incident seen in another run adds a sighting, not a new entry.
 | Flag | Meaning |
 | --- | --- |
 | `--json` | Print the retro as JSON |
-| `--no-queue` | Don't add what it finds to the learning queue |
+| `--no-queue` | Only print: don't queue what it finds, and don't record the retro on the run or write `retro.json` |
 
 ## `sarathi learn list`
 

@@ -87,6 +87,23 @@ def test_check_cannot_run_is_an_environment_error_not_a_failed_assertion(tmp_pat
     assert [f["error_class"] for f in found] == ["missing_command"]  # the plain test failure is not one
 
 
+def test_text_a_test_prints_is_not_a_missing_command(tmp_path):
+    """Mac test, Dec 14: a test's own assertion output quoted "command not found" and "exit 127", and the
+    retro called the check a missing command. Only the check's own exit code, or the shell's own
+    message, says a command is missing."""
+    store, rid = _store(tmp_path, CONTRACT)
+    printed = (
+        "`pytest -q` exit 1 (want 0)\n"
+        "E   AssertionError: assert 'bash: gitsplit: command not found' == ''\n"
+        "E     the hook printed: exit 127\n"
+        "1 failed, 12 passed"
+    )
+    piped = "`gitsplit-smoke | tee out.log` exit 1 (want 0)\nbash: gitsplit-smoke: command not found"
+    _node(store, rid, "verify", "Verify attempt 1", {"results": [_check("unit", False, printed), _check("smoke", False, piped)]})
+    found = [f for f in _found(store, rid) if f["detector"] == "check_cannot_run"]
+    assert [(f["error_class"], f["evidence"][0]) for f in found] == [("missing_command", "check:smoke")]
+
+
 def test_late_check_failure_needs_the_check_to_have_passed_the_gate(tmp_path):
     store, rid = _store(tmp_path, CONTRACT)
     _node(store, rid, "council", "Council review of the plan", {"seats": []})
@@ -147,6 +164,22 @@ def test_cost_mismatch_between_the_job_and_its_run(tmp_path):
     assert f["error_class"] == "job_vs_run" and "$0.00" in f["summary"] and "$6.79" in f["summary"]
 
 
+def test_cost_mismatch_finds_the_job_without_its_run_id_and_beside_the_database(tmp_path, monkeypatch):
+    """Mac test, Dec 14: the real job record was missed. A job stopped before its run id was saved still
+    matches its run by repo, prompt and start time, and jobs beside the run's database are read too."""
+    monkeypatch.setenv("SARATHI_HOME", str(tmp_path / "elsewhere"))
+    store, rid = _store(tmp_path)
+    _node(store, rid, "contract", "Derive the contract", {}, cost=6.79)
+    run = store.run(rid)
+    jobs = tmp_path / "jobs" / "1213-133051-4a99"  # beside state.db, not under SARATHI_HOME
+    jobs.mkdir(parents=True)
+    record = {"id": "1213-133051-4a99", "prompt": run["prompt"], "repo": run["repo"], "status": "cancelled"}
+    record |= {"created": run["created_at"] - 1.0, "cost_usd": 0.0}
+    (jobs / "job.json").write_text(json.dumps(record))
+    [f] = _found(store, rid)
+    assert f["error_class"] == "job_vs_run" and "$6.79" in f["summary"]
+
+
 def test_cost_mismatch_between_nodes_and_the_run_row(tmp_path):
     store, rid = _store(tmp_path)
     _node(store, rid, "contract", "Derive the contract", {}, cost=1.0)
@@ -173,8 +206,28 @@ def test_promise_kept_or_refused_with_a_reason_is_not_an_incident(tmp_path):
     store, rid = _store(tmp_path, {"criteria": [{"id": "unit"}, {"id": "tests-concurrency"}]})
     kept = {"lens": "tests", "reason": "needs a check for concurrency", "findings": [], "added": ["tests-concurrency"]}
     kept["rejected"] = []
-    said_why = {"lens": "security", "reason": "needs a check for secrets", "findings": [], "added": [], "rejected": ["x: dup"]}
+    said_why = {"lens": "security", "reason": "needs a check for secrets", "findings": [], "added": []}
+    said_why["rejected"] = ["secrets: kind=scan is added by Sarathi itself"]
     _node(store, rid, "council", "Council review of the plan", {"seats": [kept, said_why]})
+    assert _found(store, rid) == []
+
+
+def test_a_reviewer_whose_checks_were_all_refused_did_not_get_its_checks(tmp_path):
+    """Mac test, Dec 14: the tests reviewer's 3 refused checks were read as a reason given."""
+    store, rid = _store(tmp_path, CONTRACT)
+    rejected = ["concurrent: can never pass (x)", "conflict: not a valid check (y)", "push: " + REFUSED]
+    seat = {"lens": "tests", "reason": "needs checks for concurrent submits", "findings": [], "added": [], "rejected": rejected}
+    _node(store, rid, "council", "Council review of the plan", {"seats": [seat]})
+    [f] = [f for f in _found(store, rid) if f["detector"] == "promise_not_kept"]
+    assert f["error_class"] == "plan:tests" and "3" in f["summary"] and "refused" in f["summary"]
+
+
+def test_a_reviewer_describing_the_change_promised_nothing(tmp_path):
+    """Mac test, Dec 14: both feature runs flagged a reviewer that only described the diff."""
+    store, rid = _store(tmp_path, CONTRACT)
+    seat = {"lens": "tests", "verdict": "approve", "findings": [], "added": [], "rejected": []}
+    seat["reason"] = "The change adds tests that cover expiry, and added assertions for the edge cases."
+    _node(store, rid, "council", "Council review of the change", {"seats": [seat]})
     assert _found(store, rid) == []
 
 
@@ -197,6 +250,25 @@ def test_flag_ignored_when_research_web_finds_and_says_nothing(tmp_path):
     _node(store2, rid2, "loop", "Pick the stages", {"stages": [{"stage": "research"}], "flags": {"research_web": False}})
     _node(store2, rid2, "research", "Research", {"prior_art": []})
     assert _found(store2, rid2) == []
+
+
+def test_flag_ignored_reads_the_flags_the_run_started_with(tmp_path):
+    """Mac test, Dec 14: the Dec 13 run did not record its flags. A run now logs them as it starts, and
+    --research-web on a run where no research stage ran (a given contract skips it) is caught."""
+    store, rid = _store(tmp_path)
+    store.log(rid, "run", "started", data={"prompt": "x", "flags": {"research_web": True, "contract_given": True}})
+    _node(store, rid, "contract", "Use the given contract", {})
+    [f] = _found(store, rid)
+    assert f["detector"] == "flag_ignored" and f["error_class"] == "research_web_no_stage"
+    assert "given a contract" in f["summary"]
+
+
+def test_a_run_logs_its_flags_as_it_starts(sample_repo, tmp_path):
+    store = Store(tmp_path / "s.db")
+    out = _scripted_run(sample_repo, store, research_web=True)
+    started = [e for e in store.events(out.run_id) if e["kind"] == "run" and e["message"] == "started"]
+    flags = json.loads(started[0]["data_json"])["flags"]
+    assert flags["research_web"] is True and flags["contract_given"] is False and "explore" in flags
 
 
 def test_stall_or_repeat_from_the_loop_warnings_and_refinement(tmp_path):
@@ -323,15 +395,31 @@ def test_the_retro_and_learn_commands(tmp_path, monkeypatch, capsys):
     assert cli.main(["--db", db, "retro", "nope"]) == 2
 
 
+def test_retro_no_queue_only_prints(tmp_path, monkeypatch, capsys):
+    """Mac test, Dec 14: `retro --no-queue` on a real run still wrote a retro node and retro.json."""
+    monkeypatch.setenv("SARATHI_HOME", str(tmp_path / "home"))
+    store, rid = _store(tmp_path)
+    store.stop_run(rid, "failed", "crashed: KeyError: 'criteria'")
+    assert cli.main(["--db", str(tmp_path / "state.db"), "retro", rid, "--no-queue"]) == 0
+    assert "crash (run)" in capsys.readouterr().out
+    after = Store(tmp_path / "state.db")
+    assert [n for n in after.nodes(rid) if n.kind == "retro"] == []
+    assert [e for e in after.events(rid) if e["kind"] == "retro"] == []
+    assert not list((tmp_path / "home").rglob("retro.json")) and retro.read_queue() == []
+
+
 # --------------------------------------------------------------------------- the Dec 13 gitsplit runs
 
 
 def _gitsplit(tmp_path):
     """The two Dec 13 gitsplit runs, rebuilt from what was reported about them, not from their state file
-    (that is on the Mac that ran them). Each value below is one the reports gave."""
+    (that is on the Mac that ran them). Each value below is one the reports gave. Since the Dec 14 Mac
+    test it follows the real record more closely: the tests seat's checks were refused rather than
+    missing, and the job record sits beside the database. One part can't match the Dec 13 record: those
+    runs logged no flags, so the flags here are logged as a run now logs them when it starts."""
     contract = {"criteria": [{"id": f"c{i}"} for i in range(1, 20)] + [{"id": "smoke-team-remote"}]}
     store, a = _store(tmp_path, contract)  # run 20261213-135145-da7e1d, from job 1213-133051-4a99
-    _node(store, a, "loop", "Pick the stages", {"stages": [{"stage": "research"}], "flags": {"research_web": True}})
+    store.log(a, "run", "started", data={"prompt": "build gitsplit", "flags": {"research_web": True}})
     research = {
         "requirements": [f"req {i}" for i in range(123)],  # bug 4: 123 requirements, 68 open points
         "open_questions": [f"open {i}" for i in range(68)],
@@ -346,7 +434,11 @@ def _gitsplit(tmp_path):
         "reason": "Approve; the contract needs checks for concurrent submits and for a rebase conflict handed back.",
         "findings": [],
         "added": [],
-        "rejected": [],
+        "rejected": [  # the Mac record: three checks proposed, all refused, none on the contract
+            "tests-concurrent-submit: can never pass (exits 0 on a fresh repo)",
+            "tests-rebase-conflict: not a valid check (run is empty)",
+            "tests-push-conflict: " + REFUSED,
+        ],
     }
     _node(store, a, "council", "Council review of the plan", {"seats": [tests_seat]}, cost=2.23)
     _node(store, a, "implement", "Do the work", {}, cost=17.0, attempt=1)
@@ -354,9 +446,11 @@ def _gitsplit(tmp_path):
     results.append(_check("smoke-team-remote", False, REFUSED))  # bugs 1 and 2
     _node(store, a, "verify", "Verify attempt 1", {"passed": False, "results": results}, status="failed")
     store.set_run(a, status="stopped")
-    jobs = tmp_path / "jobs" / "1213-133051-4a99"
+    jobs = tmp_path / "jobs" / "1213-133051-4a99"  # beside state.db, not under SARATHI_HOME
     jobs.mkdir(parents=True)  # bug 5: `sarathi jobs` showed $0.00 for the job while its run spent money
-    (jobs / "job.json").write_text(json.dumps({"id": "1213-133051-4a99", "run_id": a, "status": "waiting", "cost_usd": 0.0}))
+    run = store.run(a)
+    job = {"id": "1213-133051-4a99", "prompt": run["prompt"], "repo": run["repo"], "status": "waiting", "cost_usd": 0.0}
+    (jobs / "job.json").write_text(json.dumps(job | {"created": run["created_at"] - 1.0}))  # no run id saved
 
     b = store.create_run("build gitsplit (contract v2)", str(tmp_path / "repo"), 200.0)  # 20261213-144421-6d8a2e
     _node(store, b, "implement", "Do the work", {}, cost=0.79, attempt=1)
@@ -376,9 +470,10 @@ BUGS = {
 }
 
 
-def test_the_retro_finds_the_gitsplit_bugs_at_no_cost(tmp_path):
+def test_the_retro_finds_the_gitsplit_bugs_at_no_cost(tmp_path, monkeypatch):
+    monkeypatch.setenv("SARATHI_HOME", str(tmp_path / "elsewhere"))
     store, runs = _gitsplit(tmp_path)
-    results = [retro.run_retro(store, r, jobs_dir=tmp_path / "jobs") for r in runs]
+    results = [retro.run_retro(store, r) for r in runs]
     found = [f for r in results for f in r["findings"]]
     caught = {bug for bug, hit in BUGS.items() if any(hit(f) for f in found)}
     assert len(caught) >= 6, f"caught {sorted(caught)}"  # the design's done condition

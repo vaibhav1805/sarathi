@@ -349,7 +349,7 @@ def cmd_retro(args: argparse.Namespace) -> int:
     except KeyError:
         print(f"no run {args.run_id} in {args.db}", file=sys.stderr)
         return 2
-    result = retro.run_retro(store, args.run_id, queue=not args.no_queue)
+    result = retro.run_retro(store, args.run_id, queue=not args.no_queue, record=not args.no_queue)
     print(json.dumps(result, indent=2) if args.json else retro.render(result))
     return 0
 
@@ -886,7 +886,9 @@ def main(argv: list[str] | None = None) -> int:
     rt = sub.add_parser("retro", help="learning mode: check a recorded run for what went wrong (free; no model call)")
     rt.add_argument("run_id")
     rt.add_argument("--json", action="store_true", help="print the retro as JSON")
-    rt.add_argument("--no-queue", action="store_true", help="don't add what it finds to the learning queue")
+    rt.add_argument(
+        "--no-queue", action="store_true", help="only print: don't queue what it finds or record the retro on the run"
+    )
     rt.set_defaults(func=cmd_retro)
 
     lp = sub.add_parser("learn", help="learning mode: the incidents the retros found")

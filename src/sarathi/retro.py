@@ -11,8 +11,10 @@ incidents it finds, each with the evidence it rests on (node ids, event numbers,
     crash               a stage or the run ended with an exception, a usage limit or a rate limit
     stage_bloat         a stage's output is past a size limit (research requirements, open points, checks)
     cost_mismatch       spend disagrees between the job record, the run row, the nodes and the cost log
-    promise_not_kept    a reviewer said checks were needed, and none reached the contract, with no reason
-    flag_ignored        a flag was on and its effect is missing (--research-web with no prior-art search)
+    promise_not_kept    a reviewer's checks never reached the contract: asked for and none added with no
+                        reason, added and then dropped, or every one it proposed refused
+    flag_ignored        a flag was on and its effect is missing (--research-web with no prior-art search,
+                        or with no research stage at all); a run logs its flags as it starts
     stall_or_repeat     the stall guard fired, the same checks failed twice, or check refinement ran
     stage_no_effect     a stage cost money and the stage effects record says it changed nothing
 
@@ -63,13 +65,21 @@ ENV_ERRORS: tuple[tuple[str, str], ...] = (
     ("port_in_use", r"address already in use"),
     ("timeout", r"timed out after \d+"),
 )
+EXIT_HEAD = re.compile(r"^`.*`(?: without .+?)? exit (-?\d+)\b")
+# The shell's own word that a command is missing: at the start of a line, never inside a test's output.
+SHELL_NOT_FOUND = re.compile(
+    r"^(?:/bin/|/usr/bin/)?(?:ba|z|da|k)?sh(?::\s*line \d+| \d+|: \d+)?:\s*(?:\S+: )?(?:command not found|not found)\b"
+    r"|^(?:/bin/|/usr/bin/)?(?:ba|z|da|k)?sh: command not found: \S+",
+    re.M,
+)
 LIMIT_ERRORS = re.compile(
     r"usage limit|limit reached|hit your limit|rate.?limit|\b429\b|overloaded|5-hour|five.hour|weekly limit|quota",
     re.I,
 )
-# A reviewer saying checks or tests are needed: "adds a check for ...", "missing test of ...", "needs checks".
+# A reviewer asking for checks or tests: "add a check for ...", "missing test of ...", "needs checks". Words
+# that only describe the change ("adds tests that cover it", "added assertions") are not an ask.
 PROMISE = re.compile(
-    r"\b(add|adds|added|adding|propose|proposes|proposed|need|needs|needed|missing|require|requires|required|lacks?"
+    r"\b(add|propose|need|needs|needed|missing|require|requires|required|lacks?"
     r"|should (also )?(check|test|verify))\b[^.;]{0,60}?\b(checks?|tests?|assertions?)\b",
     re.I,
 )
@@ -133,9 +143,23 @@ class View:
 
 
 def _env_error(text: str) -> str:
-    """The environment reason a check could not run, or '' when it failed on its own terms."""
+    """The environment reason a check could not run, or '' when it failed on its own terms.
+
+    A command check's detail starts with "`cmd` exit N". When it does, a missing or unrunnable command
+    is read from that exit code (127, 126) or from the shell's own message on a line of its own, never
+    from text the check's output quotes: a test that asserts on "command not found" ran fine."""
+    text = text or ""
+    head, _, out = text.partition("\n")
+    m = EXIT_HEAD.match(head)
     for label, pattern in ENV_ERRORS:
-        if re.search(pattern, text or "", re.I):
+        if m and label in ("missing_command", "not_executable"):
+            code = int(m.group(1))
+            if (label == "missing_command" and (code == 127 or SHELL_NOT_FOUND.search(out))) or (
+                label == "not_executable" and code == 126
+            ):
+                return label
+            continue
+        if re.search(pattern, text, re.I):
             return label
     return ""
 
@@ -403,7 +427,8 @@ def cost_mismatch(v: View) -> list[Finding]:
 
 
 def promise_not_kept(v: View) -> list[Finding]:
-    """A reviewer said checks were needed, and none of its checks reached the contract, with no reason given."""
+    """A reviewer's checks never reached the contract: it asked for checks and added none with no reason,
+    a check it added fell off the contract, or every check it proposed was refused."""
     on_contract = {str(c.get("id")) for c in v.criteria()}
     out: dict[str, Finding] = {}
     for n in v.of("council"):
@@ -411,29 +436,49 @@ def promise_not_kept(v: View) -> list[Finding]:
         for seat in n.detail.get("seats") or []:
             lens = str(seat.get("lens", "?"))
             added = [str(a) for a in seat.get("added") or []]
-            rejected = seat.get("rejected") or []
+            rejected = [str(r) for r in seat.get("rejected") or []]
+            # A kind Sarathi adds itself is covered without the reviewer's check: that is a reason, not a loss.
+            refused = [r for r in rejected if "is added by Sarathi itself" not in r]
             text = " ".join([str(seat.get("reason", ""))] + [str(f.get("issue", "")) for f in seat.get("findings") or []])
             lost = [a for a in added if on_contract and a not in on_contract]
             promised = bool(PROMISE.search(text)) and not added and not rejected
-            if not (promised or lost):
+            all_refused = bool(refused) and not added
+            if not (promised or lost or all_refused):
                 continue
             key = f"{gate}:{lens}"
             if key in out:
                 out[key].evidence.append(n.id)
                 continue
-            what = (
-                f"checks {', '.join(lost)} were added by the {lens} reviewer but are not on the contract"
-                if lost
-                else f"the {lens} reviewer at the {gate} gate said checks were needed, and added none, with no reason"
-            )
+            if lost:
+                what = f"checks {', '.join(lost)} were added by the {lens} reviewer but are not on the contract"
+            elif all_refused:
+                what = (
+                    f"the {lens} reviewer at the {gate} gate proposed {len(refused)} check(s) and all were refused, "
+                    f"so none reached the contract: " + _short("; ".join(refused), 160)
+                )
+            else:
+                what = f"the {lens} reviewer at the {gate} gate said checks were needed, and added none, with no reason"
             out[key] = Finding("promise_not_kept", "council", f"{gate}:{lens}", what, [n.id], severity="medium")
     return list(out.values())
 
 
+def _started_flags(v: View) -> dict[str, Any]:
+    """The flags the run logged as it started (runs from before Dec 14 logged none)."""
+    for e in v.logged("run"):
+        if e["message"] == "started" and e.get("data_json"):
+            try:
+                return dict(json.loads(e["data_json"]).get("flags") or {})
+            except (ValueError, TypeError, AttributeError):
+                return {}
+    return {}
+
+
 def flag_ignored(v: View) -> list[Finding]:
-    """A flag was on and its effect is missing (today: --research-web with no prior-art search recorded)."""
+    """A flag was on and its effect is missing (today: --research-web with no prior-art search recorded,
+    or with no research stage at all)."""
     loops = [n for n in v.of("loop") if "stages" in n.detail]  # the stage plan, not the effects record
-    web = any(bool((n.detail.get("flags") or {}).get("research_web")) for n in loops)
+    started = _started_flags(v)
+    web = bool(started.get("research_web")) or any(bool((n.detail.get("flags") or {}).get("research_web")) for n in loops)
     warned = [e for e in v.logged("warning") if "--research-web" in e["message"]]
     if not web and not warned:
         return []
@@ -450,19 +495,27 @@ def flag_ignored(v: View) -> list[Finding]:
                 [n.id for n in empty] + [f"event:{e['seq']}" for e in warned],
             )
         ]
+    if v.of("research"):
+        return []
     planned = any(c.get("stage") == "research" for n in loops for c in n.detail.get("stages") or [])
-    if planned and not ran and not v.of("research"):
-        return [
-            Finding(
-                "flag_ignored",
-                "research",
-                "research_web_no_stage",
-                "--research-web was on and research was planned, but no research stage ran",
-                [loops[0].id],
-                severity="low",
-            )
-        ]
-    return []
+    if planned:
+        why = "research was planned, but no research stage ran"
+    elif started.get("contract_given"):
+        why = "the run was given a contract, which skips research, so the flag did nothing and nothing said so"
+    elif started:
+        why = "no research stage ran, so the flag did nothing and nothing said so"
+    else:
+        return []
+    return [
+        Finding(
+            "flag_ignored",
+            "research",
+            "research_web_no_stage",
+            f"--research-web was on; {why}",
+            [n.id for n in loops[:1]] or [f"run:{v.run['id']}"],
+            severity="low" if planned else "medium",
+        )
+    ]
 
 
 def stall_or_repeat(v: View) -> list[Finding]:
@@ -537,25 +590,54 @@ def home() -> Path:
     return config.home()
 
 
-def find_job(run_id: str, jobs_dir: Path | None = None) -> dict[str, Any] | None:
-    """The job record of a run started from Claude Code, read without changing it."""
-    d = jobs_dir or home() / "jobs"
-    if not d.is_dir():
-        return None
-    for p in sorted(d.iterdir(), reverse=True):
-        f = p / "job.json"
-        try:
-            raw = json.loads(f.read_text()) if f.is_file() else None
-        except (OSError, ValueError):
+JOB_MATCH_SECONDS = 300  # a job with no run id saved still matches a run that started this close to it
+
+
+def find_job(run_id: str, jobs_dir: Path | list[Path] | None = None, run: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """The job record of a run started from Claude Code, read without changing it.
+
+    Matched by run id. A job stopped before its run id was saved matches by repo, prompt and a start
+    within a few minutes of the run's. `jobs_dir` may list several folders: the jobs of $SARATHI_HOME
+    and the jobs beside the run's database are not always the same place."""
+    dirs = jobs_dir if isinstance(jobs_dir, list) else [jobs_dir or home() / "jobs"]
+    loose = None
+    for d in dirs:
+        if not d.is_dir():
             continue
-        if isinstance(raw, dict) and raw.get("run_id") == run_id:
-            return raw
-    return None
+        for p in sorted(d.iterdir(), reverse=True):
+            f = p / "job.json"
+            try:
+                raw = json.loads(f.read_text()) if f.is_file() else None
+            except (OSError, ValueError):
+                continue
+            if not isinstance(raw, dict):
+                continue
+            if raw.get("run_id") == run_id:
+                return raw
+            if loose is None and run and not raw.get("run_id") and _same_start(raw, run):
+                loose = raw
+    return loose
+
+
+def _same_start(job: dict[str, Any], run: dict[str, Any]) -> bool:
+    try:
+        close = abs(float(job.get("created") or 0) - float(run.get("created_at") or 0)) <= JOB_MATCH_SECONDS
+        same_repo = Path(str(job.get("repo") or "")).resolve() == Path(str(run.get("repo") or "")).resolve()
+    except (TypeError, ValueError, OSError):
+        return False
+    prompt = str(job.get("prompt") or "").strip()
+    return close and same_repo and bool(prompt) and prompt in str(run.get("prompt") or "")
 
 
 def view(store: Store, run_id: str, jobs_dir: Path | None = None) -> View:
     nodes = [n for n in store.nodes(run_id) if n.kind != "retro"]  # never read its own output
-    return View(store.run(run_id), nodes, store.events(run_id, costs=True), find_job(run_id, jobs_dir))
+    run = store.run(run_id)
+    dirs = [jobs_dir] if jobs_dir else [home() / "jobs"]
+    if not jobs_dir and store.path != ":memory:":
+        beside = Path(store.path).resolve().parent / "jobs"
+        if beside.resolve() != dirs[0].resolve():
+            dirs.append(beside)
+    return View(run, nodes, store.events(run_id, costs=True), find_job(run_id, dirs, run))
 
 
 def detect(v: View) -> tuple[list[Finding], list[str]]:
@@ -637,13 +719,16 @@ def run_retro(
     jobs_dir: Path | None = None,
     queue_file: Path | None = None,
     write_file: bool = True,
+    record: bool = True,
 ) -> dict[str, Any]:
     """Pass 1 of the retro: run the detectors over one run, record the result, and queue the incidents.
 
     Records a `retro` node on the run's plan graph (replacing an earlier retro's), writes `retro.json`
-    beside the scorecard, and adds the incidents to the local queue. Calls no model."""
+    beside the scorecard, and adds the incidents to the local queue. Calls no model. With `record` off it
+    changes nothing anywhere and only returns the result (`sarathi retro --no-queue`)."""
     v = view(store, run_id, jobs_dir)
     findings, broken = detect(v)
+    queue = queue and record
     new, repeats = enqueue(findings, run_id, queue_file) if queue else (0, 0)
     taught = {"proposed": 0, "seen_again": 0}
     if queue and v.run.get("repo"):
@@ -668,7 +753,10 @@ def run_retro(
         "queue": {"new": new, "repeats": repeats, "queued": queue},
         "lessons": taught,
         "at": time.time(),
+        "recorded": record,
     }
+    if not record:
+        return result
     old = [n for n in store.nodes(run_id) if n.kind == "retro"]
     node = old[-1].id if old else store.add_node(run_id, "retro", "Retro: what this run teaches (no model)")
     store.set_node(node, "done", result)

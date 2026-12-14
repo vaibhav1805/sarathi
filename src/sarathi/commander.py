@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from . import backends, checklint, discover, impact, lessons, refine, retro, scorecard, stages
 from . import council as council_mod
@@ -250,6 +251,23 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
         return Path(self.store.path).resolve().is_relative_to(repo)
 
     # -- main ---------------------------------------------------------------
+    def _flags(self, given: dict | None) -> dict[str, Any]:
+        """The settings that change what a run does, as it starts: the retro checks each one had its effect."""
+        c = self.cfg
+        return {
+            "research_web": bool(c.research_web),
+            "research": c.research,
+            "design": c.design,
+            "security": c.security,
+            "loop": c.loop,
+            "explore": bool(c.explore),
+            "deliver": bool(c.deliver),
+            "open_pr": bool(c.open_pr),
+            "lessons": bool(c.lessons),
+            "contract_given": given is not None,
+            "budget_usd": c.budget_usd,
+        }
+
     def run(self, prompt: str, repo: str | Path, contract: dict | None = None, ticket: Ticket | None = None) -> Outcome:
         """Run one request (see `_run`). A run that is interrupted (Ctrl-C, SIGTERM, a crash) is not left
         showing "running": it is marked stopped or failed, with what is known of the spend in progress."""
@@ -342,7 +360,7 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
         self._requirements, self._research_text = [], ""
         self._security_blocks = 0
         self._plan_shown = ""
-        self.store.log(run_id, "run", "started", data={"prompt": prompt})
+        self.store.log(run_id, "run", "started", data={"prompt": prompt, "flags": self._flags(given)})
         if self._state_inside(repo):
             msg = (
                 "Sarathi's state file is inside the repo, so repo-wide checks (grep -r and the like) also search it "
