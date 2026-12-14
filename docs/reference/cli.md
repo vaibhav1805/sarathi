@@ -235,15 +235,22 @@ All take `--repo` (default: the current folder).
 
 | Command | Does |
 | --- | --- |
-| `here begin [--prompt TEXT]` | Puts the task on record before its contract exists, so the status line and the audit panel show it from the start |
+| `here begin [--prompt TEXT]` | Puts the task on record before its contract exists, so the status line and the audit panel show it from the start. Prints the lessons you accepted for this repo, for Claude Code to weigh before planning |
 | `here note <step> <text>` | Records one step Claude Code took (research, design, contract, work, review). It decides nothing, and the panel marks it as a note |
 | `here schema` | Prints the contract's JSON format and an example, so a session never reads Sarathi's source to write one |
 | `here propose <contract.json> [--prompt TEXT]` | Refused until a research note of 80 characters or more is on record for the task (`here note research ...`). Then checks the contract, adds the automatic checks and keeps it for your approval |
 | `here approve` / `here reject` | Yours to run (`! sarathi here approve` in Claude Code); refused when Claude Code tries |
-| `here record` | The plugin's PostToolUse hook: logs each file Claude Code changes and each reviewer's verdict. Refused when Claude Code runs it itself |
+| `here record` | The plugin's PostToolUse hook: logs each file Claude Code changes and each reviewer's verdict, and puts a `retro-reviewer` verdict on the learning queue. Refused when Claude Code runs it itself |
 | `here gate` | The plugin's Stop hook: runs the checks and sends Claude Code back while they fail |
 | `here status [--json]` | The contract and where it stands |
+| `here retro [--json] [--evidence FP]` | The retro of the repo's task, run again on its record; with `--evidence`, what one finding rests on, as JSON (reads only) |
 | `here stop` | Ends assisted mode for the repo |
+
+Each task in assisted mode is also recorded as a run in `$SARATHI_HOME/sarathi.db` (research experts,
+the contract, each Stop-hook check, each reviewer's verdict, how it ended), so `sarathi show` lists it
+and the retro reads it. Its status is the task's (`started`, `approved`, `passed`, `stuck`, `stopped`).
+The retro runs by itself when the task passes, gets stuck, is stopped or rejected. Recording never fails
+the session: a write that fails is noted in the task's state (`record_error`).
 
 ## `sarathi status` and `sarathi statusline`
 
@@ -310,6 +317,11 @@ The same incident seen in another run adds a sighting, not a new entry.
 | --- | --- |
 | `--json` | Print the retro as JSON |
 | `--no-queue` | Only print: don't queue what it finds, and don't record the retro on the run or write `retro.json` |
+| `--evidence FP` | Print what one finding rests on, as JSON: the finding, the records it names, the contract's checks and their last results. For the `retro-reviewer` subagent; reads only |
+
+A finding marked `needs_judgment` (today: `promise_not_kept`) is a candidate the rules flag but can't
+settle. The plugin's `/sarathi:retro` asks the read-only `retro-reviewer` subagent about it, and its
+verdict lands on the learning queue as `confirmed` or `unconfirmed`.
 
 ## `sarathi learn list`
 
@@ -320,6 +332,12 @@ Nothing in it is filed anywhere. Filing an issue from it is your decision.
 | --- | --- |
 | `--all` | Also show fixed and dismissed incidents |
 | `--json` | Print the queue as JSON |
+
+## `sarathi learn judge <fingerprint> <verdict>`
+
+Records a reviewer's verdict on one queued incident: `confirmed` or `unconfirmed`, with `--reason` and
+`--by` (default `retro-reviewer`). A unique start of the fingerprint is enough. An incident you dismissed,
+filed or fixed keeps its status; dismissing one is yours to do, never a reviewer's.
 
 ## `sarathi lessons [accept|retire <id>]`
 

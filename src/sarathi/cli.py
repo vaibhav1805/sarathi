@@ -349,6 +349,13 @@ def cmd_retro(args: argparse.Namespace) -> int:
     except KeyError:
         print(f"no run {args.run_id} in {args.db}", file=sys.stderr)
         return 2
+    if args.evidence:
+        try:
+            print(json.dumps(retro.evidence(store, args.run_id, args.evidence), indent=2, default=str))
+        except KeyError:
+            print(f"no single finding of run {args.run_id} matches {args.evidence!r}", file=sys.stderr)
+            return 2
+        return 0
     result = retro.run_retro(store, args.run_id, queue=not args.no_queue, record=not args.no_queue)
     print(json.dumps(result, indent=2) if args.json else retro.render(result))
     return 0
@@ -363,6 +370,22 @@ def cmd_learn(args: argparse.Namespace) -> int:
         print(json.dumps(items, indent=2))
     else:
         print(retro.render_queue(items, show_all=args.all))
+    return 0
+
+
+def cmd_learn_judge(args: argparse.Namespace) -> int:
+    """`sarathi learn judge FP VERDICT`: a reviewer's verdict on one queued incident (a judgment call)."""
+    from . import retro
+
+    try:
+        item = retro.judge(args.fingerprint, args.verdict, args.reason or "", by=args.by)
+    except ValueError as exc:
+        print(f"not recorded: {exc}", file=sys.stderr)
+        return 2
+    except KeyError:
+        print(f"no single incident in the learning queue matches {args.fingerprint!r}", file=sys.stderr)
+        return 2
+    print(f"{item['fingerprint']} {item['status']}: {item.get('summary', '')}")
     return 0
 
 
@@ -551,8 +574,17 @@ def cmd_here(args: argparse.Namespace) -> int:
             state = here.approve(repo, yes=args.here_cmd == "approve")
             print(f"contract {state['status']}")
         elif args.here_cmd == "begin":
-            here.begin(repo, prompt=args.prompt or "")
+            state = here.begin(repo, prompt=args.prompt or "", db=args.db)
             print(f'Sarathi ({here.LABEL}): task on record. Log each step with `sarathi here note <step> "<what was decided>"`.')
+            print(here.lessons_text(state))
+        elif args.here_cmd == "retro":
+            from . import retro
+
+            result = here.retro(repo, evidence=args.evidence or "")
+            if args.evidence or args.json:
+                print(json.dumps(result, indent=2, default=str))
+            else:
+                print(retro.render(result))
         elif args.here_cmd == "note":
             here.note(repo, args.step, args.text)
             print("noted")
@@ -855,6 +887,9 @@ def main(argv: list[str] | None = None) -> int:
     hn = hs.add_parser("note", help="record one step the session took: research, design, contract, work, review")
     hn.add_argument("step")
     hn.add_argument("text")
+    hr = hs.add_parser("retro", help="the retro of this repo's assisted-mode task (free; no model call)")
+    hr.add_argument("--json", action="store_true")
+    hr.add_argument("--evidence", metavar="FINGERPRINT", help="print what one finding rests on, as JSON (reads only)")
     hs.add_parser("schema", help="print the goal contract's JSON format and an example")
     hs.add_parser("approve", help="approve the proposed contract (you, not the agent)")
     hs.add_parser("reject", help="reject the proposed contract")
@@ -863,7 +898,7 @@ def main(argv: list[str] | None = None) -> int:
     hs.add_parser("record", help="Claude Code PostToolUse hook: log each file changed and each reviewer's verdict")
     hst = hs.add_parser("status", help="show the contract and where it stands")
     hst.add_argument("--json", action="store_true")
-    for x in (h, hp, hst, hb, hn):
+    for x in (h, hp, hst, hb, hn, hr):
         x.add_argument("--repo", default=None)
     h.set_defaults(func=cmd_here)
 
@@ -889,6 +924,9 @@ def main(argv: list[str] | None = None) -> int:
     rt.add_argument(
         "--no-queue", action="store_true", help="only print: don't queue what it finds or record the retro on the run"
     )
+    rt.add_argument(
+        "--evidence", metavar="FINGERPRINT", help="print what one finding rests on, as JSON, for the retro-reviewer (reads only)"
+    )
     rt.set_defaults(func=cmd_retro)
 
     lp = sub.add_parser("learn", help="learning mode: the incidents the retros found")
@@ -903,6 +941,12 @@ def main(argv: list[str] | None = None) -> int:
     lf.add_argument("--summary", help="one line on the bug, for the prompt and the contract")
     lf.add_argument("--budget", type=float, default=20.0, help="the fix run's budget in USD (default 20)")
     lf.set_defaults(func=cmd_learn_fix)
+    lj = lsub.add_parser("judge", help="record a reviewer's verdict on one incident: confirmed or unconfirmed")
+    lj.add_argument("fingerprint", help="the incident's fingerprint (a unique start is enough)")
+    lj.add_argument("verdict", help="confirmed or unconfirmed (dismissing is yours, in the queue)")
+    lj.add_argument("--reason", help="one line on why")
+    lj.add_argument("--by", default="retro-reviewer", help="who judged it (default: retro-reviewer)")
+    lj.set_defaults(func=cmd_learn_judge)
 
     le = sub.add_parser("lessons", help="learning mode: what runs in this repo taught (only accepted ones are used)")
     le.add_argument("action", nargs="?", choices=["accept", "retire"], help="accept or retire one lesson")

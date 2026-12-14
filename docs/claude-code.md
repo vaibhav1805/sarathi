@@ -67,7 +67,7 @@ afterwards without another model call.
 | Mode | What it changes | Where it works |
 | --- | --- | --- |
 | `project` (default) | Adds the `sarathi` MCP server to `.mcp.json` in the workspace folder | When you open Claude Code in that folder. Claude Code asks you once to allow the server |
-| `plugin` | Installs the Sarathi plugin: the MCP server, `/sarathi:run`, `/sarathi:here`, `/sarathi:status`, the stage skills and reviewer agents, the approval guard below and a status mod | Everywhere. Changes your user settings, so `init` asks first |
+| `plugin` | Installs the Sarathi plugin: the MCP server, `/sarathi:run`, `/sarathi:here`, `/sarathi:status`, `/sarathi:retro`, `/sarathi:lessons`, the stage skills and reviewer agents, the approval guard below and a status mod | Everywhere. Changes your user settings, so `init` asks first |
 | `user` | `claude mcp add --scope user sarathi` | Everywhere. Changes your user settings, so `init` asks first |
 | `none` | Nothing | Use `sarathi run` from a terminal |
 
@@ -189,6 +189,8 @@ not Sarathi, drives the steps; Sarathi only holds the contract and the gate.
 0. Claude Code puts the task on record (`sarathi here begin`) and notes each step it
    takes (`sarathi here note <step> "<what was decided>"`), so the status line and the
    audit panel show the task from its first moment, not only once a contract exists.
+   `begin` also prints the lessons you accepted for this repo, for Claude Code to weigh
+   before it plans.
 1. Research comes first, on every task, and it is a council. Claude Code picks the
    angles worth researching from (users, comparable products, UX, technology, risks),
    runs one `research-expert` subagent per angle and merges what they find into
@@ -211,6 +213,14 @@ not Sarathi, drives the steps; Sarathi only holds the contract and the gate.
    review, sends Claude Code back.
 5. It also asks the council and security reviewers as subagents
    (`council-scope`, `council-tests`, `council-impact`, `security-reviewer`), then reports.
+6. When the task ends (passed, stuck, stopped or rejected), Sarathi runs its retro on the
+   task's record, at no model cost. Each task is recorded as a run in Sarathi's store, the
+   same way a background run is, so the retro reads it. For an incident the rules flag but
+   can't settle, such as whether a reviewer's ask for a test was really ignored, the
+   `retro` skill asks the read-only `retro-reviewer` subagent and its verdict goes on the
+   learning queue. Lessons the retro proposes wait for you: `/sarathi:lessons` lists them,
+   and only you accept one (`! sarathi lessons accept <id>`); the plugin's guard refuses
+   Claude Code's own attempts.
 
 `sarathi here status` shows the contract and where it stands; `sarathi here stop`
 ends it. What assisted mode does not have: the budget pool, the stall guard and the

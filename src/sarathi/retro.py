@@ -84,6 +84,11 @@ PROMISE = re.compile(
     re.I,
 )
 POLICY_PATTERN = re.compile(r"refused by policy \((.+?)\)(?::|$)")
+# Detectors whose rule only flags a candidate: whether a reviewer's words were really an ask for checks, and
+# whether the run answered it, is a judgment call. The retro-reviewer subagent makes it (/sarathi:retro).
+JUDGED = ("promise_not_kept",)
+VERDICTS = ("confirmed", "unconfirmed")  # what a reviewer may say of an incident; dismissing one is the person's
+JUDGEABLE = ("new", "confirmed", "unconfirmed", "regressed")  # statuses a reviewer's verdict may change
 
 
 @dataclass
@@ -108,7 +113,7 @@ class Finding:
         return hashlib.sha256(key.encode()).hexdigest()[:12]
 
     def to_dict(self) -> dict[str, Any]:
-        return {**asdict(self), "fingerprint": self.fingerprint}
+        return {**asdict(self), "fingerprint": self.fingerprint, "needs_judgment": self.detector in JUDGED}
 
 
 @dataclass
@@ -810,6 +815,8 @@ def render(result: dict[str, Any]) -> str:
         lines.append(f"  [{tag}] {f['detector']} ({f['stage']}): {f['summary']}")
         if ev:
             lines.append(f"      evidence: {ev}")
+        if f.get("needs_judgment"):
+            lines.append(f"      a judgment call: /sarathi:retro asks the retro-reviewer about {f.get('fingerprint', '')}")
     for b in result.get("broken_detectors") or []:
         lines.append(f"  detector broke: {b}")
     return "\n".join(lines)
@@ -830,3 +837,65 @@ def render_queue(items: list[dict[str, Any]], show_all: bool = False) -> str:
             f"seen in {n} run{'s' if n != 1 else ''}: {i.get('summary', '')}"
         )
     return "\n".join(out)
+
+
+def judge(
+    fingerprint: str, verdict: str, reason: str = "", by: str = "retro-reviewer", path: Path | None = None
+) -> dict[str, Any]:
+    """Record a reviewer's verdict on one queued incident: confirmed or unconfirmed. A unique start of the
+    fingerprint is enough. An incident the person already dismissed, filed or fixed keeps its status."""
+    if verdict not in VERDICTS:
+        raise ValueError(f"a verdict is one of {', '.join(VERDICTS)}; dismissing an incident is the person's to do")
+    p = path or queue_path()
+    items = read_queue(p)
+    hits = [i for i in items if str(i.get("fingerprint", "")).startswith(fingerprint)] if fingerprint else []
+    if len(hits) != 1:
+        raise KeyError(fingerprint)
+    item = hits[0]
+    item["judged"] = {"verdict": verdict, "reason": " ".join(str(reason).split())[:300], "by": by, "at": time.time()}
+    if item.get("status", "new") in JUDGEABLE:
+        item["status"] = verdict
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text("".join(json.dumps(i) + "\n" for i in items))
+    os.replace(tmp, p)
+    return item
+
+
+JUDGMENT = re.compile(r"INCIDENT:\s*([0-9a-f]{6,12})\b.*?VERDICT:\s*(confirmed|unconfirmed)\b(?:.*?REASON:\s*(.+))?", re.I | re.S)
+
+
+def judge_from_text(text: str, path: Path | None = None) -> dict[str, Any] | None:
+    """The retro-reviewer's answer (INCIDENT / VERDICT / REASON lines) applied to the queue; None when it has none."""
+    m = JUDGMENT.search(text or "")
+    if not m:
+        return None
+    try:
+        return judge(m.group(1).lower(), m.group(2).lower(), (m.group(3) or "").strip(), path=path)
+    except (KeyError, ValueError):
+        return None
+
+
+def evidence(store: Store, run_id: str, fingerprint: str, jobs_dir: Path | None = None) -> dict[str, Any]:
+    """What one finding rests on, for the retro-reviewer: the finding, the nodes it names (with their detail),
+    the contract's checks, and the last results of those checks. Reads only; changes nothing."""
+    v = view(store, run_id, jobs_dir)
+    findings, _ = detect(v)
+    hits = [f for f in findings if fingerprint and f.fingerprint.startswith(fingerprint)]
+    if len(hits) != 1:
+        raise KeyError(fingerprint)
+    f = hits[0]
+    by_id = {n.id: n for n in v.nodes}
+    nodes = [
+        {"id": n.id, "kind": n.kind, "title": n.title, "status": n.status, "detail": n.detail}
+        for n in (by_id.get(e) for e in f.evidence)
+        if n is not None
+    ]
+    last = next((n for n in reversed(v.of("verify")) if _results(n)), None)
+    return {
+        "run_id": run_id,
+        "prompt": v.run.get("prompt", ""),
+        "finding": f.to_dict(),
+        "nodes": nodes,
+        "contract": v.criteria(),
+        "checks": _results(last) if last else [],
+    }

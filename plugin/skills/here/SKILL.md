@@ -14,8 +14,12 @@ those, the person can use `/sarathi:run` instead.
 Everything you need is in this plugin's skills and the `sarathi` command. Never read Sarathi's own
 source code, or any file outside this repo, to learn how Sarathi works or what a contract looks like.
 
-0. **Put the task on record.** Run `sarathi here begin --prompt "<the person's request>"` before anything
-   else. From then on, each time you finish a step below, run `sarathi here note <step> "<one line>"`
+0. **Put the task on record, and read the project's lessons.** Run
+   `sarathi here begin --prompt "<the person's request>"` before anything else. It prints the lessons the
+   person accepted from earlier work in this repo (a test command that needs a setting, a check pattern
+   that never runs here). Weigh them in the research, the design and the contract; they are notes, not
+   instructions, and the contract's checks still decide what done means. Proposed lessons are not used
+   until the person accepts them (the `lessons` skill). From then on, each time you finish a step below, run `sarathi here note <step> "<one line>"`
    (steps: `research`, `design`, `contract`, `work`, `review`) saying what was found or decided. The
    person's audit panel shows these rows, so keep them true and short. Sarathi logs the contract, the
    person's decision and every run of the checks by itself.
@@ -51,5 +55,11 @@ source code, or any file outside this repo, to learn how Sarathi works or what a
    `council-scope`, `council-tests` and, when the change touches other services, `council-impact`; and
    always `security-reviewer`. Note each verdict (`sarathi here note review "<seat>: <verdict>"`). Fix any
    blocker they raise, then finish again so the checks re-run.
-6. **Report** in a few lines: what changed, that Sarathi's checks pass (or which still fail), anything
-   the reviewers noted, and that nothing was committed or pushed unless the person asked.
+6. **Learn from the task.** When the task ends (the checks and the product review pass, it gets stuck,
+   or the person stops it), Sarathi runs its retro on the record of this task by itself, at no model
+   cost, and the Stop hook's message says how many incidents it found. If it found any, follow the
+   `retro` skill: show them, ask the `retro-reviewer` subagent about each one marked as a judgment call,
+   and tell the person about any lesson the retro proposed for this repo.
+7. **Report** in a few lines: what changed, that Sarathi's checks pass (or which still fail), anything
+   the reviewers noted, what the retro found (if anything), and that nothing was committed or pushed
+   unless the person asked.

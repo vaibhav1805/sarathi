@@ -185,7 +185,10 @@ VERDICT_LINES = 8
 MAX_FOUND = 6  # findings listed per stage before "... and N more"
 # Each row carries a tone, which the panel turns into a colour:
 # head (a stage or task starting), ok, bad, warn, money, note (the session's own words), gate, info, dim.
-HERE_GROUP = {"task": "task", "contract": "contract", "gate": "gate", "check": "verify", "file": "work", "review": "review"}
+HERE_GROUP = {
+    "task": "task", "lessons": "task", "contract": "contract", "gate": "gate", "check": "verify", "file": "work",
+    "review": "review", "retro": "retro",
+}  # fmt: skip
 
 
 def _first_line(text: str, limit: int = 200) -> str:
