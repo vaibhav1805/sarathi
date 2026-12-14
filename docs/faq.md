@@ -31,6 +31,8 @@ The difference is who writes the check: with Aider you bring a test command;
 Sarathi writes the checks from your request, shows them to you before any code,
 and covers the callers of the changed code in other services.
 
+<p align="center"><img src="images/before-after.svg" alt="Two loops side by side. A coding agent alone: a vague prompt, 'done' is never written down, the agent writes code and decides it is done (the same model judges its own work), and you notice the tests still fail and push back yourself. With Sarathi: the same vague prompt becomes a goal contract you approve once, the agent writes code, independent checks (commands, files, patterns) decide done instead of the agent's word, a failure sends Sarathi's push-back to the agent, and a pass ends on a branch or draft PR that you review and merge." width="620"></p>
+
 A Claude Code Stop hook can already run a script, so the hook alone isn't the
 point. Sarathi adds what goes around it: deriving the checks from a vague prompt
 and showing them to you, refusing checks that can never pass, protecting the
@@ -56,16 +58,28 @@ models.
 
 ## Does it learn from past runs?
 
-Not yet on its own. Each run is sized to its own request. What carries over is
-the learning queue: every run ends with a free retro (`sarathi retro`) that
-reads the run's record for things that went wrong, such as a check that could
-not run, a crash on a usage limit, or spend the job list got wrong, and queues
-them in `$SARATHI_HOME/learning`. `sarathi learn list` shows the queue. Filing
-issues and fixing them stays with you.
+Yes, with limits. See [learning mode](learning.md).
 
-The retro also proposes lessons about the repo itself, such as "checks here
-must not push" or "the design stage changed nothing here". `sarathi lessons`
-lists them. A lesson reaches later runs, as a note, only after you accept it.
+- **A free retro after every run.** Thirteen fixed detectors read the run's
+  record, with no model call, for things that went wrong: a check that could not
+  run, a crash, a stage that cost money and changed nothing, spend that doesn't
+  add up. `sarathi retro <run>` shows them; `--no-retro` skips it.
+- **A local queue.** Each incident lands in `$SARATHI_HOME/learning/queue.jsonl`;
+  the same incident seen again adds a sighting. `sarathi learn list` shows it.
+  Nothing is filed anywhere; that stays with you.
+- **Lessons about the repo,** such as "checks here must not push" or "the design
+  stage changed nothing here". They start as proposed. `sarathi lessons` lists
+  them, and a lesson reaches later runs, as a quoted note for the contract writer
+  and the worker, only after you accept it.
+- **Self-fix for Sarathi's own bugs.** Given a failing repro test,
+  `sarathi learn fix` prepares a fix run on a separate clone of Sarathi. It calls
+  no model and starts nothing. It refuses when the repro reaches protected code
+  (the budget, approval, check policy, hooks, verifier, reviewers, learning
+  mode), and the contract it seeds checks that none of that changed. You start
+  the run and approve its contract as usual.
+
+The loop planner itself still picks stages without looking at earlier runs.
+Learning mode has run only in scripted tests in CI so far.
 
 ## Does it merge?
 
@@ -98,7 +112,10 @@ clean checkout, and keep unrelated credentials out of the environment. See
 
 Two things stop a run as `stuck`:
 
-- **The same checks failed on two attempts in a row.**
+- **The same checks failed on two attempts in a row.** A council objection
+  counts as a failing check, so the same objection twice stops the run too.
+- **The run stalled:** two attempts in a row failed at least as many checks as
+  the best attempt so far.
 - **The security review still finds high or critical problems** after
   `--security-rounds` rounds of fixes (default 2), within `--max-attempts`
   (default 3). The findings are in the warning.
@@ -162,16 +179,9 @@ Those runs came before the discovery agent, the review council and the
 self-shaping loop, so a default run today makes more model calls. The real
 cost of a default run today hasn't been measured.
 
-`--budget` caps the whole run (default $200), and every model call counts toward
-it. It is one shared pool: discovery, research, design, the council, the worker
-and review checks all spend from it, and none has a share of its own. The loop
-planner (`--loop auto`) is capped at $0.10. A stage flag (`--explore-budget`,
-`--research-budget`, `--design-budget`) is an optional hard cap for that stage.
-5% of the budget ($10 at $200, at least $0.10), or `--security-budget`, is kept
-back as a reserve so a change that passes can still be reviewed and delivered,
-and `--budget-buffer` lets a run go over the cap by a set amount, only to finish
-work it already started. No model call starts with less than $0.10. With
-`--no-budget` nothing is capped, spend is still recorded, and the run still stops
-after `--max-attempts` or after two attempts in a row that make no progress. See
-[budget](concepts.md#budget). Contract derivation, check refinement and the
-relevance review count toward `--budget` too, but are not capped mid-call.
+`--budget` caps the whole run (default $200). It is one shared pool that every
+model call spends from; the loop planner is capped at $0.10. When the plan has a
+security review, one round's cap (5% of `--budget`, at least $0.10, or
+`--security-budget`) is kept back for it, and each call holds back $0.50, or 5%
+of the cap if that is less. The [budget](budget.md) page covers stage caps, the
+buffer, `--no-budget` and the stall guard.

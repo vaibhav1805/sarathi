@@ -7,7 +7,8 @@ From a free scripted demo to a real autonomous run on your own repo.
 ## Install
 
 Needs Python 3.10+ and git. Sarathi is not on PyPI yet (the name will be
-`sarathi-agent`), so install from source:
+`sarathi-agent`), so install from source. Don't run `pip install sarathi`: that
+name on PyPI is an unrelated project.
 
 ```bash
 git clone https://github.com/vaibhav1805/sarathi && cd sarathi
@@ -90,7 +91,7 @@ Its `$0.020` stage costs are fake.
 > **Before the first real run:** use a disposable container with only the repo
 > mounted, and start from a clean checkout. Contract checks are shell commands
 > a model wrote, and delivery commits every non-ignored change in the working
-> tree. See [Safety](../README.md#safety-in-one-screen).
+> tree. See [Safety](../README.md#safety).
 
 Sarathi uses the Claude Code sign-in you already have
 ([other options](model-access.md)). Then:
@@ -124,20 +125,22 @@ What you will see:
    request; Sarathi never merges.
 
 The budget: `--budget` (default $200) caps the whole run, and every stage
-spends from that one pool. 5% of it ($10 at $200), or `--security-budget`, is
-kept back for the security review and delivery. A stage flag
+spends from that one pool. When the plan has a security review, one round's cap
+(5% of `--budget`, at least $0.10, or `--security-budget`) is kept back for it;
+delivery is git only and needs none. Each call also holds back $0.50, or 5% of
+the cap if that is less, for a last turn that runs over. A stage flag
 (`--explore-budget`, `--research-budget`, `--design-budget`) sets a hard cap for
 that stage, and `--budget-buffer` lets the run go over the cap by that much,
 only to finish work it already started. No model call starts with less than
 $0.10. `--no-budget` runs with no cap; spend is still recorded, and the run
 still stops after `--max-attempts` or two attempts in a row with no progress.
-See [budget](concepts.md#budget).
+See [budget](budget.md).
 
 When the run ends, `sarathi show <run>` prints its
-[scorecard](concepts.md#scorecard): checks, reviewer findings, what each stage
+[scorecard](budget.md#scorecard): checks, reviewer findings, what each stage
 cost and changed, questions to you, and time.
 
-The exit code is 0 when the run is `done`, and 1 when it fails or stops. To throw a run away: `git checkout - && git branch -D sarathi/<run>`.
+The exit code is 0 when the run is `done` (or `answered`, for a question), and 1 when it fails or stops. To throw a run away: `git checkout - && git branch -D sarathi/<run>`.
 
 To start from a ticket instead, pass it with `--issue`:
 
@@ -180,7 +183,17 @@ sarathi show <run-id> --dot | dot -Tsvg > plan.svg    # plan graph as a picture 
 The demos use their own temporary database, so their runs don't show up here.
 
 A run ends by printing which stages changed the outcome, and the plan graph's
-last `loop` node keeps that record. Nothing uses it yet.
+last `loop` node keeps that record. Then a free retro (no model call) reads the
+run's record and prints `retro: N incident(s) ...` if it found anything.
+Lessons it proposes wait for you and are used only after you accept them:
+
+```bash
+sarathi retro <run-id>        # what went wrong in this run
+sarathi learn list            # the local queue of incidents across runs
+sarathi lessons               # this repo's lessons; `sarathi lessons accept <id>`
+```
+
+See [learning mode](learning.md).
 
 ## Contract first, code second
 

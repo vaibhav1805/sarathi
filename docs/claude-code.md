@@ -4,7 +4,7 @@
 tasks to Sarathi so you don't type `sarathi run` yourself. You still approve every
 contract before any code changes.
 
-**On this page:** [Set up a workspace](#set-up-a-workspace) · [Start a run from Claude Code](#start-a-run-from-claude-code) · [Who approves](#who-approves) · [Keep the graph fresh](#keep-the-graph-fresh) · [Where things live](#where-things-live)
+**On this page:** [Set up a workspace](#set-up-a-workspace) · [Start a run from Claude Code](#start-a-run-from-claude-code) · [Install the plugin by hand](#install-the-plugin-by-hand) · [Who approves](#who-approves) · [Keep the graph fresh](#keep-the-graph-fresh) · [Assisted mode](#assisted-mode-sarathihere) · [See where it stands](#see-where-it-stands) · [Where things live](#where-things-live)
 
 ## Set up a workspace
 
@@ -15,6 +15,10 @@ Keep your repos under one parent folder, for example `~/code/payments`,
 pip install -e .          # from a clone, until sarathi-agent is on PyPI
 sarathi init --workspace ~/code
 ```
+
+> **Don't `pip install sarathi`.** That name on PyPI is an unrelated project.
+> Sarathi isn't on PyPI yet; install it from source as in the
+> [quickstart](quickstart.md#install).
 
 Example output (your paths and versions will differ):
 
@@ -89,6 +93,17 @@ Then, in Claude Code, ask in your own words:
 
 or, with the plugin, `/sarathi:run rename the payment /pay endpoint to /checkout`.
 
+The plugin's commands:
+
+| Command | Does |
+| --- | --- |
+| `/sarathi:run <task>` | Starts a background run (below) |
+| `/sarathi:status [job id]` | Where a run stands |
+| `/sarathi:here <task>` | [Assisted mode](#assisted-mode-sarathihere): the work stays in your session |
+| `/sarathi:retro [run id]` | The retro of a run (see [learning mode](learning.md)) |
+| `/sarathi:lessons [accept\|retire <id>]` | This repo's lessons; accepting one is yours to type |
+| `/sarathi-status`, `/sarathi-audit` | From the plugin's mod: the status line on demand, and the audit panel ([below](#see-where-it-stands)) |
+
 Claude Code calls the `start_run` tool. Sarathi starts in the background, reads
 the repo and the graph, and writes the goal contract. Claude Code then shows you
 the contract in a dialog: **Approve and start** or **Reject**. On approve, the run
@@ -109,6 +124,27 @@ The MCP tools:
 A run works in one repo. Opened at the workspace folder, Claude Code picks the
 repo the task is about; the graph still covers callers in the other repos.
 
+## Install the plugin by hand
+
+`sarathi init --claude-code plugin` installs the plugin for you. To do it
+yourself, first make sure `sarathi` is on the `PATH` Claude Code starts with
+(`pipx install -e .` from your clone). Then, inside Claude Code:
+
+```
+/plugin install sarathi --marketplace vaibhav1805/sarathi
+```
+
+or from a shell:
+
+```bash
+claude plugin install sarathi --marketplace vaibhav1805/sarathi
+claude plugin uninstall sarathi       # to remove it
+```
+
+With an older Claude Code, add the marketplace first:
+`claude plugin marketplace add vaibhav1805/sarathi`, then
+`claude plugin install sarathi@sarathi`.
+
 ## Who approves
 
 The contract is yours to approve, not the agent's that asked for the run.
@@ -123,7 +159,7 @@ The contract is yours to approve, not the agent's that asked for the run.
   If the contract file changes afterwards, the run does not start.
 - **A guard rail in the plugin.** A `PreToolUse` hook denies the agent running
   `sarathi approve` or writing a job's `approval.json`. It catches mistakes; it is
-  not a sandbox, so keep runs in a container as [Safety](../README.md#safety-in-one-screen)
+  not a sandbox, so keep runs in a container as [Safety](../README.md#safety)
   says.
 
 A contract nobody answers expires after an hour and nothing runs. When the same
@@ -205,22 +241,19 @@ not Sarathi, drives the steps; Sarathi only holds the contract and the gate.
    approval guard refuses those commands from it.
 3. Claude Code works to the contract. Each time it tries to stop, the plugin's
    Stop hook runs the contract's checks (`sarathi here gate`) and sends it back
-   with the failures. After 5 failed stops the contract is marked stuck and the
-   session may stop.
+   with the failures. When it still fails after 5 tries, the contract is marked
+   stuck and the session may stop.
 4. Once the checks pass, the Stop hook still holds the session until a
    `product-reviewer` subagent has judged the latest files against the research
    requirements and answered `VERDICT: approve`. An objection, or a change after the
    review, sends Claude Code back.
 5. It also asks the council and security reviewers as subagents
    (`council-scope`, `council-tests`, `council-impact`, `security-reviewer`), then reports.
-6. When the task ends (passed, stuck, stopped or rejected), Sarathi runs its retro on the
-   task's record, at no model cost. Each task is recorded as a run in Sarathi's store, the
-   same way a background run is, so the retro reads it. For an incident the rules flag but
-   can't settle, such as whether a reviewer's ask for a test was really ignored, the
-   `retro` skill asks the read-only `retro-reviewer` subagent and its verdict goes on the
-   learning queue. Lessons the retro proposes wait for you: `/sarathi:lessons` lists them,
-   and only you accept one (`! sarathi lessons accept <id>`); the plugin's guard refuses
-   Claude Code's own attempts.
+6. When the task ends (passed, stuck, stopped or rejected), Sarathi runs its free retro
+   on the task's record, which is kept as a run like any other. Lessons it proposes wait
+   for you: `/sarathi:lessons` lists them, and only you accept one
+   (`! sarathi lessons accept <id>`); the guard refuses Claude Code's own attempts. See
+   [learning mode](learning.md).
 
 `sarathi here status` shows the contract and where it stands; `sarathi here stop`
 ends it. What assisted mode does not have: the budget pool, the stall guard and the
@@ -282,6 +315,11 @@ Everything is under `$SARATHI_HOME`, by default `~/.local/state/sarathi`:
 | `workspaces/<name>-<hash>/crossdep.db` | The graph of one workspace |
 | `jobs/<job>/` | Runs started from Claude Code: state, contract, approval, log |
 | `sarathi.db` | Every run's plan graph and costs |
+| `runs/<run id>/` | One run's `scorecard.json`, `retro.json` and, after a usage limit, `contract.json` |
+| `here/` | Assisted-mode state for each repo |
+| `learning/queue.jsonl` | The incident queue the retros fill |
+| `learning/fixes/` | Contracts `sarathi learn fix` seeds, and its needs-a-person write-ups |
+| `projects/<repo name>-<hash>/lessons.jsonl` | One repo's lessons |
 
 `.mcp.json` in the workspace folder holds the full path of the `sarathi` command
 (or of the Python that ran `init`), so commit it only if everyone's path matches. When the workspace is a single repo,
@@ -291,7 +329,8 @@ run never commits it, and leaves a `.mcp.json` the repo already tracks alone
 `.mcp.json` that holds Sarathi's entry, for repos set up before this.
 
 To undo `init`: remove the `sarathi` entry from `.mcp.json` (or run
-`claude mcp remove sarathi` for the `user` mode, or uninstall the plugin), and
+`claude mcp remove sarathi` for the `user` mode, or
+`claude plugin uninstall sarathi` for the plugin), and
 delete `$SARATHI_HOME` if you want the graphs and run history gone too.
 
 **Next:** [Concepts](concepts.md)

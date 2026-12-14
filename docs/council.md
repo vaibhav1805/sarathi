@@ -25,6 +25,7 @@ on real repos are not measured.
 | `tests` (tests and safety) | Could a wrong change still pass these checks? | Were tests weakened, a check gamed, or unsafe code added? |
 | `impact` (cross-service impact) | Which dependents does no check cover, including ones the graph misses? | Does the change break anything outside the files it touched? |
 | `security` | Does the contract miss a security property the request needs (who may call it, input validation, limits, secrets, personal data, logging)? | Not a council seat: the [security review](loop.md#security-review) runs as its own stage on every code change and asks whether the change is unsafe |
+| `product` (the `product-reviewer` agent) | Not a plan-gate seat | Does the finished change meet each requirement research listed? |
 
 ## Who sits
 
@@ -38,7 +39,9 @@ chooses from the same four lenses; the rules planner picks them like this:
   plan gate for a ticket;
 - `security` at the plan gate when the request mentions sensitive things (auth,
   tokens, payments, uploads, SQL and the like);
-- `scope` alone at the plan gate when nothing else applies.
+- `scope` alone at the plan gate when nothing else applies;
+- `product` at the change gate when research listed requirements (unless
+  `--council off`).
 
 A trivial change (a typo, a comment, a version bump, with no callers) gets no
 plan gate. A local change (no callers, not a business request, no design) gets
@@ -58,7 +61,7 @@ seats the planner did not pick:
 Seats already picked stay, and risk can add a gate the planner skipped.
 Each addition is printed and recorded with its reason. So a gate seats 0 to 4
 reviewers: the plan gate up to four (`scope`, `tests`, `impact`, `security`),
-the change gate up to three.
+the change gate up to four (`scope`, `tests`, `impact`, `product`).
 
 `--council 1|2|3` instead seats a fixed number at both gates, taken in order
 from `scope`, `tests`, `impact`. `--council off` skips both gates; the security
@@ -106,9 +109,10 @@ findings, added and refused checks, and cost.
 ## Cost
 
 One reviewer is one read-only session of at most 15 turns that gets the
-contract and diff in its prompt. Each seat is capped at what is left of the
-run's budget. `SARATHI_COUNCIL_MODEL` (or `--council-model`) runs the reviewers
-on a cheaper model than the worker.
+contract and diff in its prompt. Each seat spends from the run's one pool and is
+capped at what is left of it after the security reserve and the per-call
+hold-back (see [budget](budget.md)). `SARATHI_COUNCIL_MODEL` (or
+`--council-model`) runs the reviewers on a cheaper model than the worker.
 
 On robot-shop with the rules planner, a run can use up to eight review
 sessions: four at the plan gate, three at the change gate, plus the security

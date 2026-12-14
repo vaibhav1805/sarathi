@@ -35,8 +35,8 @@ The stages, in the order they run. A **council** is a group of read-only
 reviewers at a **gate**, a fixed point in the run: the plan gate checks the
 contract before you approve it, and the change gate checks the finished change
 after every check passes. Each reviewer sits in one **seat** with one lens
-(`scope`, `tests`, `impact` or `security`). [Review council](council.md) has
-the details.
+(`scope`, `tests`, `impact`, `security` or `product`). [Review council](council.md)
+has the details.
 
 | Stage | What it does | Picked when (rules planner) |
 | --- | --- | --- |
@@ -47,8 +47,13 @@ the details.
 | `plan_council` | Reviewers check the contract before you approve it | Anything but a trivial change (a typo, a comment, a version bump) |
 | `work` (floor) | Claude Code makes the change | Always, for a code change |
 | `verify` (floor) | Sarathi runs every check itself | Always, for a code change |
-| `change_council` | Reviewers check the finished change | When a seat applies: `impact` when there are callers, `scope` for business or designed changes |
+| `change_council` | Reviewers check the finished change | When a seat applies: `impact` when there are callers, `scope` for business or designed changes, `product` when research listed requirements |
 | `security` (floor) | One read-only security reviewer checks the finished change | Always, for a code change |
+
+After the stages, delivery commits the change on a branch (or opens a draft PR
+with `--pr`). Then the **retro** reads the run's record for things that went
+wrong. It is free (no model call), runs however the run ends, and `--no-retro`
+skips it. See [learning mode](learning.md).
 
 Your approval comes between the plan gate and the work. The floor for every code
 change is the contract, the work, the independent verifier, the security review
@@ -59,7 +64,9 @@ Seats at the plan gate: `impact` when the services the request touches have
 callers, `scope` for business, designed or ticket work, `security` when the
 request mentions sensitive things (auth, tokens, payments, uploads, SQL and the
 like). At the change gate the security reviewer is not a seat, because the
-security stage reviews every change.
+security stage reviews every change. Instead, `product` joins the change gate
+when research listed requirements: the `product-reviewer` agent checks the
+finished change against them. So the change gate holds up to four seats.
 
 The loop is printed once when it is planned, each stage with `+` (picked) or
 `-` (skipped) and its reason. Every optional stage that does not run has a
@@ -89,7 +96,9 @@ is unusable, the free rules planner decides, and the printed loop says so.
 with every seat, to compare.
 
 The planner sees only the request and the free facts above. It does not read
-the repo, and it learns nothing from earlier runs.
+the repo, and it learns nothing from earlier runs. Lessons you accept from
+[learning mode](learning.md) reach the contract writer and the worker, not the
+planner.
 
 For a code change, the model planner chooses only among the optional stages. It
 cannot drop the floor, and a stage you turned off stays off.
@@ -146,40 +155,15 @@ used up. The loop planner (`--loop auto`) is capped at $0.10.
 | Discovery agent | what is left of the pool | `--explore-budget` |
 | Research | what is left of the pool | `--research-budget` |
 | Design | what is left of the pool | `--design-budget` |
-| Security review | the reserve, per round | `--security-budget` |
+| Security review | what is left, the reserve and the buffer included | `--security-budget` (per round) |
 
-- **Stage flags.** A stage flag is an optional hard cap for that stage. It is
-  never more than what is left of the pool. Each stage's node records its cap
-  and whether a flag or the pool set it.
-- **Reserve.** 5% of `--budget` ($10 at $200, and never less than $0.10), or
-  `--security-budget` when set, is kept back for the security review and
-  delivery, so a change that passes its checks can still be reviewed and
-  delivered. Attempts and optional stages spend only what is left after the
-  reserve. If that can't cover another attempt (judged by what the last one
-  cost), the run stops as `over_budget` before starting it and says why.
-- **Minimum call.** No model call starts with less than $0.10 left for it, since
-  a call cut off mid-answer is paid for and worth nothing. A stage with less is
-  skipped with a warning, an attempt is not started, and a review check is not
-  run. When every check that failed was a review check the budget could not
-  pay for, the run stops as `over_budget` with that reason instead of trying
-  again. A review check that reaches its cap mid-answer counts the same way.
-- **No budget.** `--no-budget` runs with no cap and no reserve: every stage may
-  spend what it needs. Spend is still recorded on every node and in the
-  scorecard, stage flags are still hard caps, and the run still stops after
-  `--max-attempts` or when it stalls. `--budget` and `--no-budget` together are
-  an error.
-- **Stall guard.** When two attempts in a row fail at least as many checks as
-  the best attempt so far, the run stops as `stuck` and says so, whatever the
-  budget. Security review rounds don't count toward it.
-- **Buffer.** `--budget-buffer` (default 0) may be spent on top of `--budget`,
-  only to finish work already started: an attempt in flight, the security
-  review and delivery. Nothing new starts on it. Using it prints a warning and
-  is stored with the run.
-
-Contract derivation, review checks, check refinement and the relevance review
-count toward the budget but are not capped mid-call. `sarathi show <run>`
-prints spend by stage, the cap, the buffer used and the reserve. See
-[Budget](concepts.md#budget).
+A stage flag is never more than what is left, and each stage's node records its
+cap and whether a flag or the pool set it. When the plan has a security review,
+one round's cap (5% of `--budget`, at least $0.10, or `--security-budget`) is
+kept back for it; delivery is git only and needs none. Each call also holds back
+$0.50, or 5% of the cap if that is less, and no call starts with less than
+$0.10. [Budget](budget.md) covers the buffer, `--no-budget`, the stall guard
+and what `sarathi show` prints.
 
 ## What each stage did
 
@@ -188,10 +172,12 @@ a reviewer added a check or objected, verification sent the worker back,
 security sent the work back, research put requirements and open points into the
 contract. Design shows "effect unknown" unless it ran after a failure and a
 later attempt passed. The record is printed (`stage effects:`), stored on the
-plan graph, kept in the run's [scorecard](concepts.md#scorecard), and written
+plan graph, kept in the run's [scorecard](budget.md#scorecard), and written
 to `result.json` (`stage_effects`) by the robot-shop demo's `--out`. A stage that failed (an error, or no answer) is shown as
-`FAILED` with why, and the run warns that it went on without it. Nothing uses
-this record yet.
+`FAILED` with why, and the run warns that it went on without it. The retro
+reads this record: a stage that cost money and changed nothing is flagged, and
+can become a proposed lesson. The loop planner itself still picks stages
+without it.
 
 ## Saved contracts
 
@@ -229,11 +215,13 @@ run-wide budget cap: `--loop rules --no-explore --research off --design off
 | `--security` | `auto` | Part of the floor; `always` behaves like `auto`; `off` only by your choice, with a warning |
 | `--research-web` | off | Let research search and fetch the web, and look for existing tools (prior art) whenever it runs on a change |
 | `--research-budget`, `--design-budget` | none | A hard cost cap for that stage, in USD. Without it the stage spends from the run's shared pool |
-| `--security-budget` | 5% of `--budget`, at least $0.10 | A hard cost cap per security review round. One round's cap is the reserve |
+| `--security-budget` | none | A hard cost cap per security review round, and the size of the reserve. Without it the reserve is 5% of `--budget`, at least $0.10 |
 | `--security-rounds` | `2` | Times high or critical findings may send the work back before the run stops as `stuck` |
 | `--no-scanners` | off | Don't run bandit, gitleaks or semgrep even when installed |
 | `--no-explore` | off | Never run the discovery agent |
 | `--council` | `auto` | `off` drops both council gates (the security review stays); `1`, `2` or `3` picks a fixed number of seats from `scope`, `tests`, `impact` |
+| `--no-retro` | off | Skip the free retro after the run |
+| `--no-lessons` | off | Don't give this run the lessons you accepted for this repo |
 
 [CLI reference](reference/cli.md) lists every flag.
 

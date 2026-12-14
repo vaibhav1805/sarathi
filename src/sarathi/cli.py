@@ -684,7 +684,7 @@ def cmd_statusline(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="sarathi", description="Commander for coding agents.")
+    p = argparse.ArgumentParser(prog="sarathi", description="The control plane for your coding agent.")
     p.add_argument("--version", action="version", version=f"sarathi {__version__}")
     p.add_argument("--db", default=_default_db(), help="SQLite state file (default: $SARATHI_HOME/sarathi.db)")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -770,7 +770,7 @@ def main(argv: list[str] | None = None) -> int:
             type=float,
             default=None,
             help="hard cost cap per security review round in USD, and the reserve kept for it "
-            "(default: 5%% of --budget, kept back from the shared pool for the security review and delivery)",
+            "(default: 5%% of --budget, at least 0.10, kept back from the shared pool when the security review is on the plan)",
         )
         sp.add_argument(
             "--security-rounds",
@@ -804,8 +804,8 @@ def main(argv: list[str] | None = None) -> int:
         "--budget",
         type=float,
         default=None,
-        help="cost cap for the whole run in USD: one shared pool, with 5%% kept for the security review and "
-        "delivery (default 200)",
+        help="cost cap for the whole run in USD: one shared pool, with one security review round (5%%) kept back "
+        "when the security review is on the plan (default 200)",
     )
     money.add_argument(
         "--no-budget",
