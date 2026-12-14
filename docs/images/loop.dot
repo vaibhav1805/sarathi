@@ -3,6 +3,7 @@
 // green = checks, security and delivery, red = stops. Dashed border = optional: the loop
 // planner (stages.py) picks it per request, or evidence during the run adds it.
 // Floor for every code change: contract, the attempt (work + verify), security review, budget.
+// Teal = learning mode (retro.py, lessons.py): accepted lessons join the context; every finished or crashed run gets a retro.
 digraph loop {
   graph [rankdir=TB, fontname="Helvetica", bgcolor="white", pad=0.25, nodesep=0.3, ranksep=0.28, newrank=true];
   node  [fontname="Helvetica", fontsize=12.5, shape=box, style="filled,rounded", color="#3367d6", fillcolor="#e8f0fe", margin="0.12,0.05"];
@@ -10,7 +11,7 @@ digraph loop {
 
   input [fillcolor="#f1f3f4", color="#5f6368",
          label=<<B>Your prompt, or a ticket</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">--issue: a GitHub issue or Jira key<BR/>from a terminal or from Claude Code</FONT>>];
-  context [label=<<B>Repo context</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">files · conventions · test commands<BR/>service map rescanned if the code changed</FONT>>];
+  context [label=<<B>Repo context</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">files · conventions · test commands<BR/>service map rescanned if the code changed<BR/>lessons you accepted for this repo</FONT>>];
   planner [penwidth=1.8,
            label=<<B>Loop planner</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">picks the fewest stages and says why<BR/>rules, or one small model call ($0.10)<BR/>your flags and the floor applied after</FONT>>];
 
@@ -85,4 +86,10 @@ digraph loop {
   {rank=same; approve; budget;}
   {rank=same; refine; changegate; replan;}
   {rank=same; stuck; deliver; maxed;}
+
+  retro [fillcolor="#e0f2f1", color="#00796b", penwidth=1.5,
+         label=<<B>Retro</B> <FONT POINT-SIZE="11" COLOR="#00796b">free · no model call</FONT><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">when the run finishes: incidents to the<BR/>learning queue, lessons proposed for you</FONT>>];
+  stuck -> retro   [style=dashed, color="#00796b", arrowsize=0.6];
+  deliver -> retro [style=dashed, color="#00796b", arrowsize=0.6];
+  maxed -> retro   [style=dashed, color="#00796b", arrowsize=0.6];
 }

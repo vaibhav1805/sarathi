@@ -4,7 +4,7 @@
     "name": "vaibhav1805"
   },
   "metadata": {
-    "description": "Sarathi, a commander for coding agents: goal contracts you approve, independent checks, cross-service impact."
+    "description": "Sarathi, the control plane for your coding agent: goal contracts you approve, independent checks, cross-service impact."
   },
   "plugins": [
     {

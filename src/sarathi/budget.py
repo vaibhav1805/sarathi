@@ -1,6 +1,6 @@
 """The run's budget (issue #38), split out of commander.py (issue #42).
 
-One pool every stage spends from, a reserve only floor work (the security review, delivery) may use,
+One pool every stage spends from, a reserve kept for one security review round (delivery is git only and needs none),
 and the gates that stop a run before a call it cannot pay for.
 """
 
