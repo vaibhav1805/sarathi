@@ -1,6 +1,6 @@
 # FAQ
 
-**On this page:** [Is it really autonomous?](#is-it-really-autonomous) · [How is it different from /goal, Ralph loops or Aider?](#how-is-it-different-from-goal-ralph-loops-or-aider) · [Can it take a business request?](#can-it-take-a-business-request) · [Does it learn from past runs?](#does-it-learn-from-past-runs) · [Does it merge?](#does-it-merge) · [What runs on my machine?](#what-runs-on-my-machine) · [Why did my run stop as stuck?](#why-did-my-run-stop-as-stuck) · [Why did the baseline warn me?](#why-did-the-baseline-warn-me) · [Can a weak contract pass?](#can-a-weak-contract-pass) · [Does it work with other coding agents?](#does-it-work-with-other-coding-agents) · [Can I run it in CI?](#can-i-run-it-in-ci) · [What does a run cost?](#what-does-a-run-cost)
+**On this page:** [Is it really autonomous?](#is-it-really-autonomous) · [How is it different from /goal, Ralph loops or Aider?](#how-is-it-different-from-goal-ralph-loops-or-aider) · [Can it take a business request?](#can-it-take-a-business-request) · [Does it learn from past runs?](#does-it-learn-from-past-runs) · [Does it merge?](#does-it-merge) · [What runs on my machine?](#what-runs-on-my-machine) · [Why did my run stop as stuck?](#why-did-my-run-stop-as-stuck) · [What if I hit a usage limit?](#what-if-i-hit-a-usage-limit) · [Why did the baseline warn me?](#why-did-the-baseline-warn-me) · [Can a weak contract pass?](#can-a-weak-contract-pass) · [Does it work with other coding agents?](#does-it-work-with-other-coding-agents) · [Can I run it in CI?](#can-i-run-it-in-ci) · [What does a run cost?](#what-does-a-run-cost)
 
 ## Is it really autonomous?
 
@@ -113,6 +113,16 @@ Keep Sarathi's state file outside the repo (the default). A repo-wide search
 also reads it, and it holds the contract's own text.
 
 If you ran the demo without `pip install -e ".[dev]"`, it's pytest missing.
+
+## What if I hit a usage limit?
+
+The run stops cleanly: it is marked `stopped`, not `failed`, and its stop
+reason says a usage or rate limit was reached. What it spent is kept, the
+work so far stays in the repo uncommitted, and the approved contract is saved
+beside the scorecard (`runs/<run id>/contract.json`). Once the limit resets,
+run again with `--contract` and that file; the stop reason gives the path.
+This covers the 5-hour and weekly limits of a subscription, a rate limit the
+SDK stopped retrying, and an API account out of credit.
 
 ## Why did the baseline warn me?
 

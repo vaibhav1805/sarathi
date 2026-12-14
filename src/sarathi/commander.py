@@ -237,12 +237,48 @@ class Commander(BudgetSteps, LoopSteps, GateSteps, GatherSteps, ContractSteps, R
         self.run_id = None
         try:
             return self._run(prompt, repo, contract, ticket)
+        except backends.UsageLimitError as exc:
+            if self.run_id is None or self.store.run(self.run_id)["status"] != "running":
+                raise
+            return self._limit_stop(self.run_id, exc)
         except BaseException as exc:
             if self.run_id is not None and self.store.run(self.run_id)["status"] == "running":
                 self._interrupted(self.run_id, exc)
                 if not isinstance(exc, (KeyboardInterrupt, SystemExit)):  # a person stopping a run is no defect
                     self._retro(self.run_id)  # a crash is what the retro most needs to see
             raise
+
+    def _limit_stop(self, run_id: str, exc: backends.UsageLimitError) -> Outcome:
+        """A usage or rate limit: stop the run cleanly, not as a crash. The spend so far is kept, the stage
+        that was running is marked stopped, and the approved contract is saved where a rerun can use it."""
+        backends.clear_inflight()
+        running = [n for n in self.store.nodes(run_id) if n.status == "running"]
+        if exc.cost_usd:
+            self.store.add_cost(run_id, running[-1].id if running else None, exc.cost_usd)
+        reason = f"a usage or rate limit was reached ({str(exc)[:160]})"
+        contract_json = self.store.run(run_id)["contract_json"]
+        if contract_json:
+            try:
+                d = scorecard.run_dir(self.store, run_id)
+                d.mkdir(parents=True, exist_ok=True)
+                (d / "contract.json").write_text(contract_json)
+                reason += (
+                    f". Work so far is left in the repo, uncommitted. Once the limit resets, run again with the"
+                    f" approved contract: --contract {d / 'contract.json'}"
+                )
+            except OSError:
+                reason += ". Once the limit resets, run again"
+        else:
+            reason += ". Once the limit resets, run again"
+        self.store.stop_run(run_id, "stopped", reason)
+        self.store.set_run(run_id, stop_reason=reason, budget_usd=self._cap)
+        out = Outcome(run_id=run_id, status="stopped", cost_usd=self._spent(run_id), warnings=[reason])
+        try:
+            out.scorecard, out.scorecard_path = scorecard.write(self.store, run_id)
+        except OSError as e:
+            self.echo(f"warning: scorecard.json was not written: {e}")
+        self.echo(f"run {run_id}: stopped: {reason}")
+        return out
 
     def _interrupted(self, run_id: str, exc: BaseException) -> None:
         killed = isinstance(exc, (KeyboardInterrupt, SystemExit))
