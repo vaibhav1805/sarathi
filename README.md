@@ -2,8 +2,8 @@
 
 # Sarathi
 
-**An autonomous agent harness for Claude Code.**<br>
-One prompt or ticket in. Only the stages it needs. Done when the checks pass, not when the agent says so.
+**The control plane for your coding agent.**<br>
+Your agent says it's done. Sarathi checks.
 
 [![CI](https://github.com/vaibhav1805/sarathi/actions/workflows/ci.yml/badge.svg)](https://github.com/vaibhav1805/sarathi/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -13,77 +13,88 @@ One prompt or ticket in. Only the stages it needs. Done when the checks pass, no
 
 *Sarathi (सारथी) is the charioteer: the one who steers so the warrior can fight.*
 
-Pre-alpha. Not on PyPI yet: install from source.
+Pre-alpha. Works with Claude Code today.
 
 </div>
 
-Give Sarathi a request: a bug, a cross-service change, or a business
-ask like "let returning customers get 10% off their cart". Before any paid step
-it picks the fewest stages that request needs and says why.
-
-- **A bug fix or a named change** gets the fixed floor every code change keeps: a
-  **goal contract** you approve (commands that must pass, files that must exist,
-  tests that must not be touched), Claude Code doing the work, an independent
-  check that Sarathi runs itself each time the agent tries to stop, a security
-  review, and a cost cap.
-- **A cross-service change** adds caller checks: with
-  [crossdep](https://github.com/vaibhav1805/crossdep), every service that calls
-  the changed code must be checked or waived.
-- **A business request** adds discovery, research and design first; the
-  contract states assumptions for what the request left open.
-
-A run ends on a branch or draft PR, or stops and says why. It never
-merges. [How a run picks its stages](docs/loop.md).
-
-> **Real run (v0.2, before the self-shaping loop):** in
-> [robot-shop](https://github.com/instana/robot-shop), renaming a payment route
-> that 3 other services depend on passed all 12 checks on the first attempt, for
-> $0.50 (SDK estimate). It was the fourth robot-shop run with a real model; the
-> four robot-shop runs cost $2.15 in all, failures included.
-> [Evidence](docs/evidence.md), and [what has only run with scripted models](#what-real-runs-show).
+You give Sarathi one request: a bug, a ticket, a change that touches other
+services, or a business ask like "let returning customers get 10% off their
+cart". It turns that into **checks you approve once** and lets Claude Code work.
+Each time the agent tries to stop, **Sarathi runs the checks itself**. It ends
+on a branch or draft PR and never merges.
 
 <p align="center">
-  <img src="docs/images/autonomous-loop.svg" alt="Sarathi's autonomous loop. Your prompt or ticket (GitHub, Jira, or from Claude Code) goes in. Sarathi picks only the stages this request needs. It looks around read-only (code, callers, tools; research and design when needed). It defines done as checks. You approve once. Claude Code works with guarded edits and a budget cap. On every stop, Sarathi runs every check itself and sends failures back, then a security review checks the change. When all pass it ends on a branch or draft PR, never merging; otherwise it stops and says why." width="960">
+  <img src="docs/images/hero.svg" alt="How Sarathi works, as a loop. Your request goes in: a prompt, a ticket, or a request from Claude Code. Sarathi picks only the stages this request needs. It writes a goal contract, the checks that define done, and you approve it once. Claude Code then works, with guarded edits and a budget cap. Each time the work tries to stop, Sarathi runs the checks itself, not on the agent's word, and sends any failures back. When all checks pass, a security review runs, as it does on every code change, and the run ends on a branch or a draft pull request for you to review. Sarathi never merges. Afterwards a free retro, with no model call, proposes lessons, and only the lessons you accept are used by the next run in this repo." width="800">
 </p>
 
 ## Why
 
-- **You're still the loop.** With a coding agent alone, you read its "done",
-  find what fails and prompt again. Sarathi does that part.
-- **One pipeline doesn't fit every request.** A one-line fix needs no design. A business ask needs requirements before code.
-  Sarathi picks the stages for each request and says why. Code changes always
-  keep the floor: contract, independent verify, security review, cost cap.
-- **"Done" shouldn't be the agent's word.** Claude Code stops when it thinks it's
-  finished, and `/goal` has a small model read the transcript; it
-  [doesn't run commands or read files](https://code.claude.com/docs/en/goal).
-  Other tools, such as Aider, can run your tests. Sarathi writes the checks
-  itself, shows them to you before any code changes, and makes them cover callers.
-- **Your change passes. Do its callers?** With crossdep, every caller up to two
-  hops away must be checked or waived. [How that works](docs/cross-service.md).
-- **Bounded.** One cost cap per run, a stop when the same checks fail twice, high
-  security findings sent back at most twice, and the furthest it goes is a draft PR.
+- **Today, you're the loop.** A coding agent stops when it thinks it's
+  finished. You read its "done", find what fails, and prompt again. Sarathi
+  takes that job.
+- **"Done" should be a fact, not the agent's word.** The checks are written
+  and shown to you before any code changes. The agent can't talk its way past
+  a failing check.
+- **One pipeline doesn't fit every request.** A one-line fix needs no design. A
+  business ask needs requirements first. Sarathi picks the steps each request
+  needs and tells you why.
+- **It should get better at your repo.** Every finished run ends with a free look back.
+  What it learns is used only once you accept it.
 
-## Try it in 5 minutes (no API key)
+## What you get
 
-Needs Python 3.10+ and git. The demo uses a scripted model, so it costs nothing.
+- **Checks you approve before any code changes.** A goal contract: commands
+  that must pass, files that must exist, tests that must not be touched.
+  [Concepts](docs/concepts.md#goal-contract)
+- **Independent verification.** Every time Claude Code tries to stop, Sarathi
+  runs every check and sends back what failed.
+  [How it works](docs/how-it-works.md)
+- **Only the steps a request needs.** Research, design and discovery run only
+  when the request calls for them. Contract, verification, security review and
+  a cost cap run on every code change unless you turn one off. [The loop](docs/loop.md)
+- **Callers count too.** With [crossdep](https://github.com/vaibhav1805/crossdep),
+  every service that calls the code you change must be checked or waived.
+  [Cross-service changes](docs/cross-service.md)
+- **Reviewers and a security review.** Read-only reviewers can add checks or
+  object, never wave a failing check through. High security findings send the
+  work back. [Review council](docs/council.md)
+- **Learning mode, with your say.** A free retro after every run. Lessons for
+  your repo apply only after you accept them, and guarded self-fixes never touch
+  protected code. [Learning mode](docs/learning.md)
+- **Bounded.** One budget per run (default $200), a stop when attempts stop
+  improving, and the furthest it goes is a draft PR. [Budget](docs/budget.md)
+
+## Install
+
+Needs Python 3.10+ and git. Sarathi isn't on PyPI yet, so install from source.
+(Don't run `pip install sarathi`: that name on PyPI is an unrelated project.)
 
 ```bash
 git clone https://github.com/vaibhav1805/sarathi && cd sarathi
 python3 -m venv .venv && . .venv/bin/activate
-pip install -e ".[dev]"        # [dev] brings pytest, which the demo's checks run
+pip install -e ".[dev]"     # [dev] adds pytest, which the demo's checks run
+sarathi --version
+```
+
+For a real run you need Claude Code signed in, or an API key, gateway, Bedrock
+or Vertex credentials. [Model access](docs/model-access.md).
+
+## Try it in a minute (no API key)
+
+The demo uses a scripted model, so it costs nothing and takes a few seconds.
+
+```bash
 python examples/demo.py
 ```
 
-It fixes an accent bug in a tiny library, in a few seconds. The first thing it
-prints is the loop it picked; the worker then stops too early once, and Sarathi
-sends it back (trimmed output; the cost is the scripted model's fake figure,
-nothing is billed):
+It fixes an accent bug in a tiny library. It prints the steps it picked, the
+checks that define done, and then the work: the agent tries to stop too early,
+and Sarathi sends it back (trimmed; the cost is the scripted model's fake
+figure):
 
 ```
 Loop for this code change (rules planner):
-  + explore: the request names no file, route or service, so what is set up around the repo may matter (rules)
   + contract: every code change needs a checkable definition of done (floor)
-  + work: the worker makes the change (floor)
   + verify: Sarathi, not the worker, decides done (floor)
   + security: every code change gets a security review before delivery (floor)
   - design: a change this specific needs no separate design (rules)
@@ -92,129 +103,144 @@ Goal: slugify transliterates accented Latin letters to ASCII instead of dropping
 Done means:
 - [accents-fixed] 'Crème Brûlée' becomes 'creme-brulee' -- checked by: `python -c "..."` exits 0
 - [full-suite] Whole suite incl. the new test passes -- checked by: `python -m pytest -q` exits 0
-...
+Do not edit:
+- tests/test_slugify.py
+
 [stop-check] worker sent back: accents-fixed, full-suite
 [stop-check] checks pass, worker may stop
 security review (change gate, 1 seat):
   security: approves. nothing in this lens blocks
-run 20261212-123820-554758: done (cost $0.0600)
-delivery: committed 2 file(s) on sarathi/20261212-123820-554758
+run 20261214-063808-c2b68c: done (cost $0.0600)
+delivery: committed 2 file(s) on sarathi/20261214-063808-c2b68c
 ```
 
-`python examples/business_demo.py` (offline, about a second): a business request
-gets research, design and a contract with assumptions for what it left open (its
-$0.020 stage costs are fake too). The [quickstart](docs/quickstart.md)
-goes from here to a real model on your own repo.
-
-## Start it from Claude Code
+Then try a business request, also offline:
 
 ```bash
-sarathi init --workspace ~/code    # one cross-service graph of every repo in ~/code
+python examples/business_demo.py
 ```
 
-Open Claude Code in `~/code` and ask it to have Sarathi do a task. You approve
-each contract in a dialog, and the run carries on in the background. `--claude-code plugin` installs
-the Sarathi plugin instead, with `/sarathi:run`, `/sarathi:here` (assisted, in your own session) and a status line in every folder; it needs
-`sarathi` on your `PATH` (`pipx install -e .` from your clone).
+Sarathi notices what the request left open, sends back a contract that
+ignores it, and asks for stated assumptions:
+
+```
+Left open by the request:
+- Who counts as returning: one past order, or more?
+- Does the discount stack with coupons?
+contract sent back: the request leaves these open and the contract states no assumptions about them ...
+Assumptions:
+- A returning customer is anyone with at least one order in shop.orders
+- The discount does not stack with coupons; this shop has no coupons yet
+```
+
+## Use it on your repo
+
+Start from a clean checkout, ideally in a container with only the repo
+mounted ([why](#safety)).
+
+```bash
+cd ~/code/my-repo
+sarathi run "slugify drops accented letters; transliterate them instead"
+```
+
+Sarathi shows the steps and the contract, waits for your yes, then works until
+the checks pass or it stops and says why. Some common commands:
+
+| Command | What it does |
+| --- | --- |
+| `sarathi run "<request>"` | Plan, write the contract, ask you, work, verify, review, deliver |
+| `sarathi run --issue <url or key>` | Start from a GitHub or Jira ticket |
+| `sarathi run "<request>" --pr` | End on a draft PR instead of a branch |
+| `sarathi contract "<request>" --out c.json` | Only write the contract. Edit it, then `sarathi run --contract c.json` |
+| `sarathi verify c.json` | Run a contract's checks yourself, no model |
+| `sarathi show [run-id]` | List runs, or show one run's plan graph and scorecard |
+| `sarathi retro <run-id>` | What went wrong in a run (free, no model) |
+| `sarathi lessons` | This repo's proposed lessons; `sarathi lessons accept <id>` to use one |
+
+Every command and flag: [CLI reference](docs/reference/cli.md). A guided first
+real run: [quickstart](docs/quickstart.md).
+
+## Use it from Claude Code
+
+Set up a folder of repos once. This builds one cross-service map of every repo
+in it and lets Claude Code hand tasks to Sarathi:
+
+```bash
+sarathi init --workspace ~/code
+```
+
+Then open Claude Code in `~/code` and ask it to have Sarathi do a task. You
+approve each contract in a dialog, and the run carries on in the background.
+
+For slash commands in every folder, install the plugin. It needs `sarathi` on
+your `PATH` (`pipx install -e .` from your clone). Inside Claude Code:
+
+```
+/plugin install sarathi --marketplace vaibhav1805/sarathi
+```
+
+With Claude Code older than 2.1.275, from a shell:
+`claude plugin marketplace add vaibhav1805/sarathi`, then
+`claude plugin install sarathi@sarathi`.
+
+| Command | What it does |
+| --- | --- |
+| `/sarathi:run <task>` | A full Sarathi run in the background |
+| `/sarathi:here <task>` | Assisted mode: your own session does the work, held to a contract you approve |
+| `/sarathi:status [job]` | Where a run stands |
+| `/sarathi:retro [run]` | The retro of a run |
+| `/sarathi:lessons` | This repo's lessons (accepting one stays yours) |
+
 [Setup, modes and who approves](docs/claude-code.md).
-
-## How it works
-
-<p align="center">
-  <img src="docs/images/loop-shapes.svg" alt="The loop planner picks the fewest stages each request needs. A code change, 'Rename payment's /pay/&lt;id&gt; route to /checkout/&lt;id&gt;', names the route, so it skips explore, research and design. It runs a contract checking the 3 callers crossdep found, a plan council with the impact seat, your approval, work, verify, a change council with the impact seat and a security review, ending on a branch or draft PR. A business request, 'Let returning customers get 10% off their cart', runs explore, research, design, a contract with assumptions for the open points, then the same path with scope seats instead of impact seats. Contract, work, verify and security are the floor for every code change, with a cost cap. During a run, callers found add the impact seat, a failed attempt adds design once, and high security findings send the work back, at most 2 rounds, then the run stops as stuck." width="760">
-</p>
-
-Before any paid step, the loop planner prints each stage with its reason.
-`--loop auto` (default) makes one small model call, capped at $0.10, and falls
-back to free keyword rules (`--loop rules`); `--loop full` runs every stage.
-
-**Always, for a code change:**
-
-| Part | What it does |
-| --- | --- |
-| Goal contract | A model drafts it from your request and what was found. At least one blocking check must be a command, a file or a pattern, not a model's opinion. |
-| Your approval | You approve the contract once. Save it with `sarathi contract --out`, edit it, and run from the file; `--yes` skips this for unattended runs. |
-| Work, then independent verify | Claude Code works with a guard hook that blocks edits outside the repo or to protected files, `git push`, PR merges and `sudo`. When it tries to stop, Sarathi runs every check in its own subprocess and sends it back with what failed. A fresh attempt carries the failures; the same checks failing twice stops the run as `stuck`. |
-| Security review | Reads the change, with bandit, gitleaks or semgrep output when already installed. High or critical findings send the work back, at most twice; the rest go in the PR description. |
-| Budget cap | One shared pool per run (`--budget`, default $200; `--no-budget` for none). Every stage spends from it, and a stage flag sets an optional hard cap. A 5% reserve keeps the security review and delivery affordable, no model call starts on less than $0.10, a run that makes no progress twice in a row stops, and `--budget-buffer` lets a run finish work it already started. Each run keeps a [scorecard](docs/concepts.md#scorecard). |
-| Delivery | Ends on `sarathi/<run>` or a draft PR. Never merges. |
-
-**Only when the request needs it:**
-
-| Part | When |
-| --- | --- |
-| Discovery | A ticket, a business request, or a request that names no code: read-only lookups in your MCP servers, local tools like `kubectl` and `gh`, and the other repos in the workspace. |
-| Research, design | Business requests and new features: requirements and open points, then how this repo should make the change. |
-| Review council | Seats chosen by the planner, plus any the contract's risk adds; a trivial change skips the plan gate and a local one the change gate. Read-only reviewers before you approve and again before delivery can add checks or object, never override a failing check. [Review council](docs/council.md). |
-
-Evidence during a run can add a stage: callers found add the impact reviewer,
-and a failed attempt adds design once. Flags and the full rules are in
-[the loop](docs/loop.md); every part in detail is in [concepts](docs/concepts.md).
 
 ## What real runs show
 
-Honest numbers, including the runs that failed. Full write-up: [evidence](docs/evidence.md).
+Honest numbers, including the runs that failed.
 
-| Run | Model | Result | Cost |
-| --- | --- | --- | --- |
-| `textkit` accent bug | Real model, through a gateway | Model-written contract with 5 blocking checks. Passed on the first attempt. | $0.27 |
-| robot-shop: rename payment's `/pay/<id>` to `/checkout/<id>` | Scripted | A payment-only contract is sent back; the worker is sent back until web and the load generator are updated. Runs in CI. | none |
-| Same robot-shop task | Real model, through a gateway | **Passed on the first attempt** on the fourth run: the contract checked all 3 callers crossdep found, and the worker passed all 12 checks. The three runs before it failed on Sarathi's own mistakes; check lint, the stuck stop and check refinement came out of them. | $0.50 for the run that passed; $2.15 over all 4 |
+| Run | Result | Cost |
+| --- | --- | --- |
+| `textkit` accent bug, real model | Model-written contract with 5 blocking checks. Passed on the first attempt | $0.27 |
+| robot-shop: rename a payment route 3 other services call, real model | Passed all 12 checks on attempt 1, on the 4th real run. The first 3 failed on Sarathi's own bugs, since fixed | $0.50 ($2.15 for all 4) |
 
-All real runs came before ticket input, discovery, the review council and the
-self-shaping loop (planner, research, design, security review, scanners); those,
-and check refinement, are tested with scripted models only. A default run today
-makes more model calls, and their real cost hasn't been measured (the per-stage
-figures are caps). Costs are SDK estimates.
+These runs came before the loop planner, discovery, the review council,
+research, design, the security review and learning mode. Those are tested with
+scripted models only, and a default run today makes more model calls, so its
+real cost hasn't been measured. Costs are SDK estimates.
+[Evidence](docs/evidence.md).
 
-## Safety in one screen
+## Safety
 
 - **Run it in a container** with only the repo mounted. Contract checks are
-  model-written shell commands, and Claude Code's sandbox does not cover hooks
+  model-written shell commands, and Claude Code's sandbox doesn't cover hooks
   or MCP servers.
 - **Start from a clean checkout.** Delivery commits every non-ignored change in
-  the working tree onto `sarathi/<run>`.
-- **The guard hook is a guard rail, not a sandbox.** It checks file-editing tools
-  by path and shell commands by pattern.
-- **Secret-looking files stay away from models.** Reads of files such as `.env`
-  or `*.pem` are refused for the worker's tools and shell, the reviewers,
-  discovery, research, design and the security reviewer.
-- **Discovery only reads, with your credentials.** It uses lookup tools of MCP
-  servers you already set up and a read-only allowlist of local commands, and
-  masks credential-looking lines before the model sees them. `--no-explore`
-  turns it off. Research reaches the web only with `--research-web`.
-- **Never merges.** The furthest it goes is a draft PR with `--pr`.
+  the working tree.
+- **The guard hook is a guard rail, not a sandbox.** It checks edits by path
+  and shell commands by pattern.
+- **Secret-looking files stay away from models**, such as `.env` or `*.pem`.
+  Discovery only reads, and research reaches the web only with
+  `--research-web`.
+- **It never merges.** The furthest it goes is a draft PR with `--pr`.
 
 More in [SECURITY.md](SECURITY.md) and the [FAQ](docs/faq.md).
 
-## Model access
-
-Locally, Sarathi uses your Claude Code sign-in through the Claude Agent SDK. A
-product built on Sarathi needs its users' own API key, gateway, Amazon Bedrock or
-Google Vertex AI credentials. [Model access](docs/model-access.md).
-
 ## Documentation
 
-| Page | For |
-| --- | --- |
-| [Quickstart](docs/quickstart.md) | From the demo to a real run on your repo, tickets, and reading a run afterwards |
-| [Start from Claude Code](docs/claude-code.md) | `sarathi init` for a folder of repos, the plugin and MCP tools, who approves, keeping the graph fresh |
-| [The loop](docs/loop.md) | How a run picks its stages, the floor, research, design and the security review |
-| [Concepts](docs/concepts.md) | The contract, discovery, checks, hooks, replanning, budget, plan graph |
-| [Review council](docs/council.md) | Reviewers at the plan and change gates |
-| [Cross-service changes](docs/cross-service.md) | Caller checks with crossdep, and protecting single test functions |
-| [Evidence](docs/evidence.md) | Real runs, their costs, and what failed |
-| [Model access](docs/model-access.md) | Sign-in, API keys, gateways, Bedrock, Vertex |
-| [CLI reference](docs/reference/cli.md) | Every command, flag and default |
-| [FAQ](docs/faq.md) | Including how Sarathi differs from `/goal`, Ralph loops and Aider |
-| [Design](docs/design.md) | Decisions, known limits, what comes next |
+Start at the [docs home](docs/README.md). The most-read pages:
+
+- [Quickstart](docs/quickstart.md): from the demo to a real run on your repo
+- [How it works](docs/how-it-works.md): the steps, the floor, the pieces
+- [Start from Claude Code](docs/claude-code.md): `init`, the plugin, assisted mode
+- [Learning mode](docs/learning.md): retro, lessons, guarded self-fixes
+- [FAQ](docs/faq.md): including how Sarathi differs from `/goal`, Ralph loops and Aider
+- [CLI reference](docs/reference/cli.md): every command, flag and default
 
 ## Status
 
-v0.2, pre-alpha. CI runs about 310 offline tests on Python 3.10 to 3.13, the
-scripted robot-shop demo with real crossdep, the business demo, and a setup job
-(`init` downloads crossdep, then `refresh` and an MCP handshake). Not yet on PyPI
-(the name will be `sarathi-agent`); install from source. Expect breaking changes.
+v0.2, pre-alpha. Expect breaking changes. CI runs about 530 offline tests on
+Python 3.10 to 3.13, the scripted robot-shop demo with real crossdep, the
+business demo, and a setup job. Not on PyPI yet (the name will be
+`sarathi-agent`).
 
 ## Contributing and license
 

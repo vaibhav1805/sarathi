@@ -45,14 +45,18 @@ noted. A run makes only the calls its [loop](loop.md) picks.
 | Council reviewers | When the planner picks a gate; `--council-model` | Read-only file tools | the shared pool |
 | Worker | Every code change | Claude Code's edit and shell tools, guarded | the shared pool |
 | Review checks, check refinement | When the contract has review checks; when the same checks fail twice | Read-only file tools | not capped mid-call |
-| Security review | Every code change, once the checks pass; `--council-model` | Read-only file tools | the reserve (5% of `--budget`) a round, or `--security-budget`; it may use `--budget-buffer` |
+| Security review | Every code change, once the checks pass; `--council-model` | Read-only file tools | what is left, the reserve and `--budget-buffer` included; `--security-budget` caps a round |
 
 All of them count toward `--budget` (default $200), one pool they all spend
-from; the shared pool means what is left of it after the reserve. A flag sets a
-hard cap for its stage. 5% of the budget, or `--security-budget`, is kept back
-as a reserve for the security review and delivery. No call starts with less
-than $0.10. `--no-budget` removes the cap. See [budget](concepts.md#budget), and
+from; "the shared pool" means what is left of it after the reserve and the
+per-call hold-back. When the plan has a security review, the reserve is one
+round's cap (5% of `--budget`, at least $0.10, or `--security-budget`); each
+call holds back $0.50, or 5% of the cap if less. See [budget](budget.md), and
 [evidence](evidence.md) for what real runs cost.
+
+The retro after a run, `sarathi learn fix` and `sarathi discover` call no model.
+In assisted mode (`/sarathi:here`), the research subagents run in your own
+Claude Code session, not through Sarathi.
 
 ## Building on Sarathi for others
 

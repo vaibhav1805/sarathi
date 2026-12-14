@@ -1,0 +1,57 @@
+// README hero, shown at width=800. Five-second read, as a loop: a request goes in, Sarathi picks
+// the stages, you approve the goal contract once, Claude Code works under guards and a budget cap,
+// Sarathi runs the contract's checks itself and sends failures back, a security review runs, and the
+// run ends on a branch or draft PR (never merged). Every run then gets a free retro whose lessons,
+// once you accept them, reach the next run in that repo. loop.dot and learning.dot have the details.
+// Palette (shared by every diagram): grey = input, blue = Sarathi's steps, amber = you,
+// green = checks, security and delivery, red = failure, teal = learning mode.
+digraph hero {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=17, labelloc=t, bgcolor="white", pad=0.3,
+         nodesep=0.4, ranksep=0.5, newrank=true, splines=true,
+         label=<<B>One request in. One approval. Checked work out.</B><BR/><FONT POINT-SIZE="13" COLOR="#5f6368">and every run teaches the next one</FONT><BR/> >];
+  node  [fontname="Helvetica", fontsize=15, shape=box, style="filled,rounded", color="#3367d6",
+         fillcolor="#e8f0fe", margin="0.16,0.10", penwidth=1.3, width=2.1];
+  edge  [fontname="Helvetica", fontsize=12.5, color="#5f6368", fontcolor="#5f6368", arrowsize=0.85, penwidth=1.2];
+
+  // top row, left to right: plan
+  req      [group=left, fillcolor="#f1f3f4", color="#5f6368",
+            label=<<B>Your request</B><BR/><FONT POINT-SIZE="12.5" COLOR="#5f6368">a prompt, a ticket,<BR/>or Claude Code</FONT>>];
+  stages   [label=<<B>Sarathi picks<BR/>the stages</B><BR/><FONT POINT-SIZE="12.5" COLOR="#5f6368">only what this<BR/>request needs</FONT>>];
+  contract [fillcolor="#fef7e0", color="#b06000", penwidth=2,
+            label=<<B>Goal contract</B><BR/><FONT POINT-SIZE="12.5" COLOR="#5f6368">checks that define done<BR/><B>you approve once</B></FONT>>];
+
+  // bottom row, right to left: run and deliver
+  work     [group=right, label=<<B>Claude Code<BR/>works</B><BR/><FONT POINT-SIZE="12.5" COLOR="#5f6368">guarded edits,<BR/>budget cap</FONT>>];
+  checks   [group=right, fillcolor="#e6f4ea", color="#137333", penwidth=2,
+            label=<<B>Sarathi runs<BR/>the checks</B><BR/><FONT POINT-SIZE="12.5" COLOR="#5f6368">itself, not the<BR/>agent's word</FONT>>];
+  security [fillcolor="#e6f4ea", color="#137333", penwidth=2,
+            label=<<B>Security<BR/>review</B><BR/><FONT POINT-SIZE="12.5" COLOR="#5f6368">on every<BR/>code change</FONT>>];
+  pr       [fillcolor="#e6f4ea", color="#137333", penwidth=2,
+            label=<<B>Branch or<BR/>draft PR</B><BR/><FONT POINT-SIZE="12.5" COLOR="#5f6368">you review;<BR/>never merges</FONT>>];
+
+  // learning arc, up the left side
+  retro    [group=left, fillcolor="#e0f2f1", color="#00796b", width=1.7,
+            label=<<B>Retro</B><BR/><FONT POINT-SIZE="12.5" COLOR="#5f6368">free, no model call</FONT>>];
+  lessons  [group=left, fillcolor="#e0f2f1", color="#00796b", width=1.7,
+            label=<<B>Lessons</B><BR/><FONT POINT-SIZE="12.5" COLOR="#5f6368">only the ones<BR/>you accept</FONT>>];
+
+  // three ranks: plan (top, left to right), learning (middle, left), run and deliver (bottom, right to left)
+  {rank=same; req; stages; contract; work;}
+  {rank=same; retro; pr; security; checks;}
+
+  req -> stages -> contract;
+  contract -> work [label="approved", color="#b06000", fontcolor="#b06000", penwidth=1.5];
+  work -> checks   [label="tries to stop  "];
+  checks -> work   [label="  fail: back with\n  the failures", color="#c5221f", fontcolor="#c5221f"];
+  // bottom row runs right to left: dir=back keeps the pair in page order and turns the arrow round
+  security -> checks [dir=back, label="all pass", color="#137333", fontcolor="#137333", penwidth=1.6];
+  pr -> security   [dir=back, color="#137333", penwidth=1.6];
+  // learning arc, up the left side: drawn top to bottom with dir=back so the column stays straight
+  retro -> pr      [dir=back, color="#00796b", style=dashed, penwidth=1.4];
+  lessons -> retro [dir=back, color="#00796b", style=dashed, penwidth=1.4];
+  req -> lessons   [dir=back, color="#00796b", style=dashed, penwidth=1.4, fontcolor="#00796b", label="  next run\n  in this repo"];
+
+  // column alignment
+  stages -> pr [style=invis];
+  contract -> security [style=invis];
+}

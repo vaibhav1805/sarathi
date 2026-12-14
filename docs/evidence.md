@@ -23,7 +23,7 @@ loop planner, the research, design and security stages, the scanners and
 today makes more model calls than these runs did: one planner call (capped at
 $0.10), a security review, and, when the planner picks them, discovery,
 research, design and council reviewers. All of them spend from one pool
-(`--budget`, default $200); see [budget](concepts.md#budget). So a re-run won't
+(`--budget`, default $200); see [budget](budget.md). So a re-run won't
 reproduce these figures, and the real cost of a default run today hasn't been
 measured.
 
@@ -138,7 +138,9 @@ two, $0.62 for the third, $0.50 for the one that passed).
 `robot_shop_demo.py` with its default `--loop auto` in both of its steps (the
 contract, then the work). Each step makes a planner call (capped at $0.10), the
 demo doesn't pass `--no-explore`, so discovery runs whenever the planner picks
-it, and step 2 ends with the floor's security review ($0.25 a round by default).
+it, and step 2 ends with the floor's security review (the run keeps back 5% of
+its cap, at least $0.10, for one round: $0.10 to $0.15 within the workflow's $3
+limit).
 The workflow turns the review council off for real runs. A re-run won't
 reproduce $0.50.
 
@@ -146,8 +148,7 @@ reproduce $0.50.
 
 Every push to `main` and every pull request runs:
 
-- **Tests:** ruff and about 370 offline tests (374 today) on Python 3.10 to
-  3.13, the textkit demo on both paths (send-back and replan), and
+- **Tests:** ruff and about 530 offline tests on Python 3.10 to 3.13, the textkit demo on both paths (send-back and replan), and
   `sarathi discover` on a vague ticket.
 - **Cross-service:** crossdep v0.2.4 (installed with `go install`), then the
   scripted robot-shop demo from a prompt and from a ticket (with a scripted
@@ -157,9 +158,15 @@ Every push to `main` and every pull request runs:
   (it downloads crossdep from its releases and checks the checksum), a second
   `init`, `sarathi refresh`, and an MCP handshake with `sarathi mcp`.
 
-The textkit and robot-shop demos write their run [scorecards](concepts.md#scorecard)
+The textkit and robot-shop demos write their run [scorecards](budget.md#scorecard)
 to a folder under the runner's temp directory, outside the repo they change,
 and CI uploads them as artifacts.
+
+Another workflow, **learned-guard**, runs on pull requests labelled `learned`
+(fixes Sarathi made to itself with `sarathi learn fix`). It runs the base
+branch's copy of `learnguard.py` against the change, so such a pull request
+cannot touch protected code (budget, approval, check policy, hooks, verifier,
+reviewers, security review, learning mode) or loosen its own check.
 
 Tests and these demos never call a model. Real-model runs are a manual workflow
 that only maintainers can start.
@@ -179,11 +186,16 @@ that only maintainers can start.
   - the security review stage;
   - the local scanners (bandit, gitleaks, semgrep);
   - `--research-web`;
-  - check refinement (it existed for the run that passed, but wasn't needed).
+  - check refinement (it existed for the run that passed, but wasn't needed);
+  - assisted mode (`/sarathi:here`);
+  - learning mode: the retro, lessons and `sarathi learn fix`. These have run
+    only in scripted tests in CI.
 - A real-model business request. `examples/business_demo.py` shows one with
   scripted models only; its $0.020 stage costs are made up.
-- Learning from past runs: not built. Each run records which stages changed its
-  outcome (`stage_effects` in the robot-shop demo's `result.json`), and nothing
-  uses that record yet (see [design](design.md#next)).
+- A loop planner that learns from past runs. Each run records which stages
+  changed its outcome (`stage_effects` in the robot-shop demo's `result.json`).
+  The retro and lessons now read that record (see [learning mode](learning.md)),
+  but the planner itself still picks stages without it (see
+  [design](design.md#next)).
 
 **Next:** [Model access](model-access.md)

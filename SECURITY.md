@@ -22,6 +22,16 @@ machine. These are the promises it makes:
 5. **It installs nothing but crossdep.** `sarathi init` downloads crossdep only
    when none is found, and checks its checksum. bandit, gitleaks and semgrep run
    only if they are already installed.
+6. **Learning mode can't loosen its own checks.** The retro calls no model and
+   changes no run. Only you accept a lesson: the plugin's guard refuses
+   `sarathi lessons accept|retire` from the agent, and edits to the lessons and
+   learning-queue files. An accepted lesson reaches a run as a quoted note, never
+   as an instruction or a change to a check. `sarathi learn fix` prepares a fix
+   only on a separate clone of Sarathi, and refuses a bug whose repro reaches
+   protected code (the budget, approval, check policy, hooks, verifier,
+   reviewers, security review and learning mode itself). A pull request
+   labelled `learned` is checked in CI by the base branch's copy of that list,
+   so it can't edit the list it is checked against.
 
 A way around any of these is a security bug, and we want to hear about it.
 

@@ -1,0 +1,101 @@
+// Sarathi's parts and how a run moves through them. Shown at width=760 in docs (design.md).
+// Three ways in. `sarathi run` and the Claude Code plugin's MCP server both start the commander
+// (commander.py): it gathers context, plans the stages (stages.py), writes the goal contract, waits
+// for the person's approval, drives a Claude Code worker through the Claude Agent SDK with a guard
+// hook and a Stop hook (backends.py, hooks.py), runs every check itself (verifier.py), puts the
+// change through the councils (council.py) and the security review (gatesteps.py, scan.py) and
+// delivers a branch or draft PR (delivery.py). Assisted mode (/sarathi:here, here.py) skips the
+// commander: the person's own session works, and the plugin's hooks add the guard and the checks.
+// The state along the bottom lives outside the repo.
+// Layout: the commander is two rows, the first left to right, the second right to left.
+// Palette: grey = ways in, blue = Sarathi's steps, purple = review councils, amber = you,
+// green = checks, security and delivery, red = failure, teal = learning mode, white = state.
+digraph architecture {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=16, labelloc=t, bgcolor="white", pad=0.3,
+         nodesep=0.3, ranksep=0.45, newrank=true, compound=true,
+         label=<<B>How Sarathi is put together</B><BR/><FONT POINT-SIZE="12" COLOR="#5f6368">module names in grey · all state lives outside your repo</FONT><BR/> >];
+  node  [fontname="Helvetica", fontsize=12.5, shape=box, style="filled,rounded", color="#3367d6",
+         fillcolor="#e8f0fe", margin="0.11,0.06", penwidth=1.2];
+  edge  [fontname="Helvetica", fontsize=10.5, color="#5f6368", fontcolor="#5f6368", arrowsize=0.7, penwidth=1.1];
+
+  // ---------------- ways in
+  cli  [fillcolor="#f1f3f4", color="#5f6368",
+        label=<<B>CLI</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">sarathi run "&lt;prompt&gt;"<BR/>or --issue (GitHub, Jira)<BR/>cli.py</FONT>>];
+  mcp  [fillcolor="#f1f3f4", color="#5f6368",
+        label=<<B>Claude Code plugin</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">/sarathi:run via the MCP server:<BR/>a background job<BR/>mcp_server.py · jobs.py</FONT>>];
+  here [fillcolor="#f1f3f4", color="#5f6368",
+        label=<<B>/sarathi:here</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">assisted mode: your own<BR/>session works; plugin hooks<BR/>add the contract and checks<BR/>here.py</FONT>>];
+
+  // ---------------- the commander
+  subgraph cluster_cmd {
+    label=<<B>Commander</B> <FONT POINT-SIZE="11" COLOR="#5f6368">commander.py · one run, start to end</FONT>>; labeljust=l;
+    style="rounded"; color="#3367d6"; penwidth=1.4; fontname="Helvetica"; fontsize=12.5; fontcolor="#3367d6"; margin=10;
+
+    // row A, left to right: plan
+    context  [label=<<B>Context</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">repo facts, ticket,<BR/>MCP tools, callers<BR/>context.py<BR/>explore.py · impact.py</FONT>>];
+    planner  [penwidth=1.8,
+              label=<<B>Loop planner</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">fewest stages;<BR/>the floor stays<BR/>stages.py</FONT>>];
+    contract [label=<<B>Goal<BR/>contract</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">checks, protected<BR/>paths; linted,<BR/>policy-checked<BR/>contract.py</FONT>>];
+    plangate [fillcolor="#f3e8ff", color="#7c3aed", style="filled,rounded,dashed",
+              label=<<B>Plan<BR/>council</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">may add checks<BR/>council.py</FONT>>];
+    approve  [fillcolor="#fef7e0", color="#b06000", penwidth=1.8,
+              label=<<B>You approve</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">in a terminal or<BR/>Claude Code's<BR/>dialog</FONT>>];
+
+    // row B, right to left: work, check, review, deliver
+    worker   [label=<<B>Claude Code<BR/>works</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">Claude Agent SDK;<BR/>guard hook on<BR/>every tool call<BR/>backends.py<BR/>hooks.py</FONT>>];
+    verify   [fillcolor="#e6f4ea", color="#137333", penwidth=1.8,
+              label=<<B>Verifier</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">when the work<BR/>tries to stop: every<BR/>check, each in a<BR/>fresh subprocess;<BR/>failures go back<BR/>verifier.py</FONT>>];
+    change   [fillcolor="#f3e8ff", color="#7c3aed", style="filled,rounded,dashed",
+              label=<<B>Change<BR/>council</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">reads the diff<BR/>council.py</FONT>>];
+    security [fillcolor="#e6f4ea", color="#137333", penwidth=1.8,
+              label=<<B>Security<BR/>review</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">a reviewer, plus<BR/>local scanners<BR/>gatesteps.py<BR/>scan.py</FONT>>];
+    deliver  [fillcolor="#e6f4ea", color="#137333", penwidth=1.8,
+              label=<<B>Delivery</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">branch, or draft<BR/>PR with --pr<BR/>never merges<BR/>delivery.py</FONT>>];
+  }
+
+  // ---------------- state, outside the repo
+  node [shape=cylinder, style=filled, fillcolor="white", color="#5f6368", margin="0.10,0.05"];
+  graph_db [label=<<B>crossdep graph</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">who calls what<BR/>sarathi init · refresh</FONT>>];
+  store    [label=<<B>Run store</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">plan graph, events,<BR/>scorecards (SQLite)<BR/>store.py · scorecard.py</FONT>>];
+  learn    [color="#00796b", fillcolor="#e0f2f1",
+            label=<<B>Learning queue,<BR/>lessons</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">filled by the free retro<BR/>retro.py · lessons.py</FONT>>];
+  budget   [label=<<B>Budget pool</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">one per run,<BR/>default $200<BR/>budget.py</FONT>>];
+
+  {rank=same; cli; mcp; here;}
+  {rank=same; context; planner; contract; plangate; approve;}
+  {rank=same; deliver; security; change; verify; worker;}
+  {rank=same; graph_db; store; learn; budget;}
+
+  // ways in
+  cli -> context [lhead=cluster_cmd];
+  mcp -> context [lhead=cluster_cmd];
+
+  // row A
+  context -> planner -> contract -> plangate -> approve;
+  approve -> worker [color="#b06000"];
+
+  // row B, drawn right to left (dir=back turns each arrow round)
+  // the work/check loop: the Stop hook hands each stop to the verifier, failures go back (red)
+  verify -> worker [dir=back];
+  verify -> worker [color="#c5221f"];
+  change -> verify [dir=back, color="#137333", penwidth=1.5];
+  security -> change [dir=back, color="#137333", penwidth=1.5];
+  deliver -> security [dir=back, color="#137333", penwidth=1.5];
+
+  // assisted mode skips the commander: the same guard and Stop-hook checks, in your session
+  here -> worker [style=dashed, color="#5f6368", lhead=cluster_cmd, label=" same guard\n and checks"];
+
+  // state
+  edge [style=dotted, color="#9aa0a6", arrowsize=0.6];
+  context -> graph_db [dir=back, label=" callers"];
+  deliver -> store [ltail=cluster_cmd, label=" every step\n recorded"];
+  store -> learn [xlabel="retro "];
+  worker -> budget [dir=back, label=" caps every\n model call"];
+  learn -> context [color="#00796b", fontcolor="#00796b", label=" accepted\n lessons", constraint=false];
+
+  // order within rows, and columns
+  cli -> mcp -> here [style=invis];
+  graph_db -> store [style=invis];
+  learn -> budget [style=invis];
+  context -> deliver [style=invis];
+}

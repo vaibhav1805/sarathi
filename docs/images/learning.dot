@@ -1,0 +1,68 @@
+// Learning mode (retro.py, lessons.py, selffix.py, learnguard.py). Shown at width=760 in docs.
+// Every run ends with a retro: fixed detectors read the run's record, at no model cost. Its findings
+// go two ways. Hints for this repo become proposed lessons, used by later runs only once the person
+// accepts them. Every incident goes to the local learning queue; a Sarathi bug there can become a
+// self-build run from a failing repro test, on a separate clone, with a seeded contract that keeps
+// the protected code off-limits. The person approves that contract and merges the result.
+// Palette: grey = input, blue = Sarathi's steps, amber = you, green = checks and delivery,
+// red = stops, teal = learning mode.
+digraph learning {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=16, labelloc=t, bgcolor="white", pad=0.3,
+         nodesep=0.4, ranksep=0.32, newrank=true,
+         label=<<B>Every run teaches the next one, and you decide what sticks</B><BR/><FONT POINT-SIZE="12" COLOR="#5f6368">the retro is free · nothing is used, filed or merged without you</FONT><BR/> >];
+  node  [fontname="Helvetica", fontsize=13, shape=box, style="filled,rounded", color="#3367d6",
+         fillcolor="#e8f0fe", margin="0.14,0.07", penwidth=1.3, width=2.9];
+  edge  [fontname="Helvetica", fontsize=11, color="#5f6368", fontcolor="#5f6368", arrowsize=0.75, penwidth=1.2];
+
+  run   [fillcolor="#f1f3f4", color="#5f6368",
+         label=<<B>A run ends</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">passed, failed, stuck, or a crash<BR/>sarathi run or /sarathi:here</FONT>>];
+  retro [fillcolor="#e0f2f1", color="#00796b", penwidth=1.8,
+         label=<<B>Retro</B> <FONT POINT-SIZE="11" COLOR="#00796b">free · no model call</FONT><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">fixed detectors read the run's record:<BR/>refused checks, crashes, cost mismatches,<BR/>stalls, stages that changed nothing ...<BR/>never changes the run's outcome</FONT>>];
+
+  // ---------------- the project loop: lessons for this repo
+  subgraph cluster_project {
+    label=<<B>Lessons for this repo</B>>; labeljust=l; style="rounded,dashed"; color="#00796b"; penwidth=1.3;
+    fontname="Helvetica"; fontsize=12.5; fontcolor="#00796b"; margin=10;
+    proposed [fillcolor="#e0f2f1", color="#00796b",
+              label=<<B>Lessons proposed</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">e.g. a check pattern refused here,<BR/>a tool missing here, a stage that<BR/>costs and changes nothing<BR/>kept outside the repo</FONT>>];
+    accept   [fillcolor="#fef7e0", color="#b06000", penwidth=1.8,
+              label=<<B>You accept</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">sarathi lessons accept &lt;id&gt;<BR/>the agent can't; retire one any time</FONT>>];
+    next     [label=<<B>Next runs in this repo</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">accepted lessons reach the contract<BR/>writer and the worker as notes;<BR/>never change a check · at most 20 ·<BR/>unused after 30 days unseen</FONT>>];
+  }
+
+  // ---------------- the self-improvement loop: a Sarathi bug
+  subgraph cluster_self {
+    label=<<B>Fixes for Sarathi itself</B>>; labeljust=l; style="rounded,dashed"; color="#00796b"; penwidth=1.3;
+    fontname="Helvetica"; fontsize=12.5; fontcolor="#00796b"; margin=10;
+    queue    [fillcolor="#e0f2f1", color="#00796b",
+              label=<<B>Learning queue</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">sarathi learn list · local<BR/>a repeat adds a sighting, not an entry<BR/>nothing is filed unless you file it</FONT>>];
+    repro    [fillcolor="#f1f3f4", color="#5f6368",
+              label=<<B>A repro test</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">a pytest test in tests/learned/<BR/>that fails on the bug,<BR/>on an assertion</FONT>>];
+    fix      [fillcolor="#e0f2f1", color="#00796b",
+              label=<<B>sarathi learn fix</B> <FONT POINT-SIZE="11" COLOR="#00796b">no model call</FONT><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">on a separate clone, never the running copy<BR/>seeds the contract: repro and whole suite<BR/>pass, ruff passes, protected list unchanged</FONT>>];
+    approve  [fillcolor="#fef7e0", color="#b06000", penwidth=1.8,
+              label=<<B>You approve the contract</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">the sarathi run command it prints<BR/>no --yes · $20 budget cap by default</FONT>>];
+    self     [label=<<B>Self-build run on the clone</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">the guard refuses edits to protected<BR/>code and to the repro test</FONT>>];
+    pr       [fillcolor="#e6f4ea", color="#137333", penwidth=1.8,
+              label=<<B>Branch or draft PR</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">label it learned: CI reruns the base<BR/>branch's protected-code check<BR/>you review and merge</FONT>>];
+  }
+
+  person [fillcolor="#fce8e6", color="#c5221f", width=2.2,
+          label=<<B>Needs a person</B><BR/><FONT POINT-SIZE="11" COLOR="#5f6368">the repro tests protected<BR/>code: a write-up for you,<BR/>nothing spent</FONT>>];
+  protected [shape=note, style=filled, fillcolor="#fef7e0", color="#b06000", width=2.2, fontsize=11,
+             label=<<B>Protected: no self-fix may touch</B><BR ALIGN="LEFT"/>· the budget<BR ALIGN="LEFT"/>· the approval gate<BR ALIGN="LEFT"/>· the check policy, hooks, guard<BR ALIGN="LEFT"/>· the verifier and the reviewers<BR ALIGN="LEFT"/>· the security review and scanners<BR ALIGN="LEFT"/>· secret and tool allowlists<BR ALIGN="LEFT"/>· learning mode itself<BR ALIGN="LEFT"/>>];
+
+  run -> retro;
+  retro -> proposed [label="  hints for\n  this repo", color="#00796b", fontcolor="#00796b"];
+  retro -> queue    [label="  every\n  incident", color="#00796b", fontcolor="#00796b"];
+  proposed -> accept -> next;
+  queue -> repro    [label="  a Sarathi bug"];
+  repro -> fix;
+  fix -> person     [label="  tests protected\n  code", color="#c5221f", fontcolor="#c5221f", style=dashed];
+  fix -> approve    [label="  ready"];
+  approve -> self -> pr;
+  self -> protected [style=dotted, color="#b06000", arrowhead=none];
+
+  {rank=same; fix; person;}
+  {rank=same; self; protected;}
+}

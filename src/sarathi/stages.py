@@ -27,8 +27,8 @@ The planner starts small, and the run adds a stage when evidence shows a gap
 a failed attempt brings the design stage, a large change brings more
 reviewers. Every choice, with its reason and source, is a node in the plan
 graph and is shown with the contract. At the end the run records which stages
-changed its outcome, so a later version can learn which ones pay off; nothing
-is learned automatically yet.
+changed its outcome. The retro reads that record and can propose a lesson
+(see ``retro`` and ``lessons``); the planner itself learns nothing from earlier runs.
 
 Two planners: ``rules`` (deterministic, free) and ``model`` (one small model
 call, falling back to rules when it fails). Either way, the per-stage flags
