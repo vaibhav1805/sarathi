@@ -6,6 +6,7 @@ Retro does. It runs a fixed set of detectors over the record, at no model cost, 
 incidents it finds, each with the evidence it rests on (node ids, event numbers, check ids):
 
     policy_refusal      the check policy refused a contract check or a council-added check
+    contract_rejected   the run failed at the contract step, or its contract was sent back again and again
     check_cannot_run    a check errored for an environment reason instead of failing its assertion
     late_check_failure  a check got through the contract step and the gate, then could not run in the work
     crash               a stage or the run ended with an exception, a usage limit or a rate limit
@@ -86,6 +87,18 @@ PROMISE = re.compile(
     re.I,
 )
 POLICY_PATTERN = re.compile(r"refused by policy \((.+?)\)(?::|$)")
+SENT_BACK = "contract sent back"  # how the contract step logs a send-back (contractsteps.py)
+REPEATED_SEND_BACKS = 2  # a contract accepted only after this many send-backs is worth a look
+# Why the contract step turned a contract down, read from its message: the first that matches names it.
+CONTRACT_REASONS: tuple[tuple[str, str], ...] = (
+    ("policy", r"refused by policy|check policy will refuse"),
+    ("never_pass", r"can never pass|not a valid check"),
+    ("unchecked_callers", r"callers unchecked|no blocking check with protects set"),
+    ("unknown_service", r"not in the dependency graph"),
+    ("open_gaps", r"states no assumptions"),
+    ("protected_missing", r"protected .+ not found before work"),
+    ("malformed", r"malformed contract"),
+)
 # Detectors whose rule only flags a candidate: whether a reviewer's words were really an ask for checks, and
 # whether the run answered it, is a judgment call. The retro-reviewer subagent makes it (/sarathi:retro).
 JUDGED = ("promise_not_kept",)
@@ -226,7 +239,62 @@ def policy_refusal(v: View) -> list[Finding]:
     for e in v.logged("warning"):
         if "refused by policy" in e["message"]:
             hit(_policy_rule(e["message"]), "contract", f"event:{e['seq']}", "a check")
+    for e in v.logged("contract"):  # a contract sent back because the policy would refuse one of its checks
+        if "refused by policy" in e["message"]:
+            hit(_policy_rule(e["message"]), "contract", f"event:{e['seq']}", "a check at the contract step")
     return list(by_rule.values())
+
+
+def _contract_reason(text: str) -> str:
+    for label, pattern in CONTRACT_REASONS:
+        if re.search(pattern, text or "", re.I | re.S):
+            return label
+    return "rejected"
+
+
+def contract_rejected(v: View) -> list[Finding]:
+    """The run failed at the contract step, or its contract was sent back again and again before it got through.
+
+    A contract that fails here ends the run before any work, with its money spent on contracts nobody can use
+    (the Dec 14 gitsplit v2 try 1 spent $7.22 this way: a refused `git push` check, then a fix the policy
+    refused too). Each send-back is logged as a `contract` event; the failure is the contract node's error."""
+    sends = [e for e in v.logged("contract") if e["message"].startswith(SENT_BACK)]
+    evidence = [f"event:{e['seq']}" for e in sends]
+    failed = [n for n in v.of("contract") if n.status == "failed"]
+    if failed:
+        n = failed[-1]
+        err = str(n.detail.get("error", ""))
+        if LIMIT_ERRORS.search(err):  # a usage or rate limit is the crash detector's
+            return []
+        after = f" after {len(sends)} send-back(s)" if sends else ""
+        return [
+            Finding(
+                "contract_rejected",
+                "contract",
+                f"failed:{_contract_reason(err)}",
+                f"the run failed at the contract step{after}, before any work: {_short(err, 140)}",
+                [n.id, *evidence],
+                severity="high",
+            )
+        ]
+    if len(sends) < REPEATED_SEND_BACKS:
+        return []
+    reasons: dict[str, int] = {}
+    for e in sends:
+        r = _contract_reason(e["message"])
+        reasons[r] = reasons.get(r, 0) + 1
+    main = max(reasons, key=lambda r: reasons[r])
+    return [
+        Finding(
+            "contract_rejected",
+            "contract",
+            f"sent_back:{main}",
+            f"the contract was sent back {len(sends)} times before it got through ("
+            + ", ".join(f"{r} x{k}" for r, k in sorted(reasons.items()))
+            + ")",
+            evidence,
+        )
+    ]
 
 
 def check_cannot_run(v: View) -> list[Finding]:
@@ -626,6 +694,7 @@ def check_unpaid(v: View) -> list[Finding]:
 
 DETECTORS = {
     "policy_refusal": policy_refusal,
+    "contract_rejected": contract_rejected,
     "check_cannot_run": check_cannot_run,
     "late_check_failure": late_check_failure,
     "crash": crash,

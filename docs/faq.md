@@ -60,7 +60,7 @@ models.
 
 Yes, with limits. See [learning mode](learning.md).
 
-- **A free retro after every run.** Twelve fixed detectors read the run's
+- **A free retro after every run.** Thirteen fixed detectors read the run's
   record, with no model call, for things that went wrong: a check that could not
   run, a crash, a stage that cost money and changed nothing, spend that doesn't
   add up. `sarathi retro <run>` shows them; `--no-retro` skips it.

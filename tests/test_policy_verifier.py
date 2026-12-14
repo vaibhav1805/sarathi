@@ -122,3 +122,17 @@ def test_review_criteria(tmp_path):
     assert Verifier(tmp_path, reviewer=rev).verify(c, include_reviews=False).passed
     # No reviewer: blocking review fails, advisory one passes.
     assert not Verifier(tmp_path).verify(c).passed
+
+
+def test_policy_has_no_length_limit():
+    # a long end-to-end check (the Dec 14 gitsplit v2 contract needed one past 2,000 characters) is allowed
+    long_check = "set -e; " + "; ".join(f"test -f build/out{i}.txt" for i in range(400))
+    assert len(long_check) > 5000
+    CommandPolicy().check(long_check)
+
+
+def test_policy_still_denies_inside_a_long_command():
+    # the deny patterns search the whole command, so a refused command cannot hide at the end of a long one
+    long_check = "; ".join(f"test -f build/out{i}.txt" for i in range(400)) + "; git push origin main"
+    with pytest.raises(PolicyError, match="refused by policy"):
+        CommandPolicy().check(long_check)

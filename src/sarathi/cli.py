@@ -124,6 +124,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     _exit_on_sigterm()
     if args.job:
         return _run_job(args)
+    if args.resumes and not args.contract:
+        print("--resumes continues a run with the contract it saved: give that file with --contract", file=sys.stderr)
+        return 2
     from .commander import Commander, RunConfig
 
     ticket = _ticket(args)
@@ -152,7 +155,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         council=_council(args, backend),
     )
     given = json.loads(Path(args.contract).read_text()) if args.contract else None
-    out = cmd.run(args.prompt or "", args.repo, contract=given, ticket=ticket)
+    out = cmd.run(args.prompt or "", args.repo, contract=given, ticket=ticket, resumes=_resumes(args, store))
     print()
     print(store.render(out.run_id))
     for w in out.warnings:
@@ -164,6 +167,25 @@ def cmd_run(args: argparse.Namespace) -> int:
     if out.delivery:
         print(f"delivery: {out.delivery.note}" + (f" {out.delivery.pr_url}" if out.delivery.pr_url else ""))
     return 0 if out.status in ("done", "answered") else 1
+
+
+def _resumes(args: argparse.Namespace, store: Store) -> str | None:
+    """The run this one continues: `--resumes`, or the run whose saved contract `--contract` names.
+
+    A usage-limit stop saves the approved contract as `<runs>/<run id>/contract.json` and says to rerun with
+    it, so a contract file in a run's own folder means the rerun continues that run."""
+    if getattr(args, "resumes", None):
+        return args.resumes
+    if not args.contract:
+        return None
+    p = Path(args.contract).expanduser().resolve()
+    if p.name != "contract.json" or p.parent.parent.name != "runs":
+        return None
+    try:
+        store.run(p.parent.name)
+    except KeyError:
+        return None
+    return p.parent.name
 
 
 def _run_job(args: argparse.Namespace) -> int:
@@ -319,7 +341,8 @@ def cmd_show(args: argparse.Namespace) -> int:
         print(f"note: run {rid} still said running, but its process is gone; it is now marked stopped", file=sys.stderr)
     if not args.run_id:
         for r in store.runs():
-            print(f"{r['id']}  {r['status']:<11} ${r['cost_usd']:.4f}  {r['prompt'][:70]}")
+            cont = f"  (continues {r['resumed_from']})" if r.get("resumed_from") else ""
+            print(f"{r['id']}  {r['status']:<11} ${r['cost_usd']:.4f}  {r['prompt'][:70]}{cont}")
         return 0
     if args.dot:
         print(store.to_dot(args.run_id), end="")
@@ -327,6 +350,9 @@ def cmd_show(args: argparse.Namespace) -> int:
     from . import scorecard
 
     print(store.render(args.run_id))
+    build = store.build(args.run_id)
+    if len(build) > 1:
+        print("\n" + _render_build(build, args.run_id))
     if args.events:
         for e in store.events(args.run_id):
             print(f"  [{e['kind']}] {e['message']}")
@@ -337,6 +363,17 @@ def cmd_show(args: argparse.Namespace) -> int:
     if card["stop_reason"]:
         print(f"\nstopped: {card['stop_reason']}")
     return 0
+
+
+def _render_build(build: list[dict], current: str) -> str:
+    """One build that ran as several runs (a usage limit stopped it and a rerun continued it), added up."""
+    cost = sum(float(r["cost_usd"] or 0.0) for r in build)
+    secs = sum(max(0.0, float(r["updated_at"]) - float(r["created_at"])) for r in build)
+    lines = [f"build: {len(build)} runs, ${cost:.4f} in all, {secs / 60:.1f} min running (waits between runs left out)"]
+    for r in build:
+        mark = "  <- this run" if r["id"] == current else ""
+        lines.append(f"  {r['id']}  {r['status']:<11} ${float(r['cost_usd'] or 0.0):.4f}{mark}")
+    return "\n".join(lines)
 
 
 def cmd_retro(args: argparse.Namespace) -> int:
@@ -798,6 +835,12 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--pr", action="store_true", help="push the branch and open a DRAFT pull request")
     r.add_argument("--no-deliver", action="store_true", help="leave changes uncommitted")
     r.add_argument("--contract", help="use this contract JSON (from `sarathi contract --out`) instead of deriving one")
+    r.add_argument(
+        "--resumes",
+        metavar="RUN_ID",
+        help="this run continues RUN_ID (with --contract): `sarathi show` adds up the whole build. Found on its own "
+        "when --contract is the contract.json a stopped run saved in its own folder",
+    )
     r.add_argument("--job", help=argparse.SUPPRESS)  # background run started by `sarathi mcp`
     r.add_argument("--approval-timeout", type=float, default=3600, help=argparse.SUPPRESS)
     r.set_defaults(func=cmd_run)

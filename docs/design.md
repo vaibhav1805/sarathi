@@ -96,7 +96,7 @@ See [learning mode](learning.md). It has run only in scripted tests in CI.
 
 | Part | What it does | Where |
 | --- | --- | --- |
-| Retro | After every run, twelve fixed detectors read the run's record with no model call and queue what went wrong in a local incident queue. | `retro.py` |
+| Retro | After every run, thirteen fixed detectors read the run's record with no model call and queue what went wrong in a local incident queue. | `retro.py` |
 | Lessons | Some incidents propose a lesson about the repo. Only lessons the person accepts reach later runs, as quoted notes for the contract writer and the worker. | `lessons.py` |
 | Self-fix | `sarathi learn fix` prepares a fix run on a separate clone from a failing repro test, with a seeded contract. Protected code (budget, approval, policy, hooks, verifier, reviewers, learning mode) may not change, and a `learned` pull request is checked by the base branch's guard in CI. | `selffix.py`, `learnguard.py` |
 
