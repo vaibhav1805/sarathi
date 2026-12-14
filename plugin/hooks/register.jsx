@@ -81,6 +81,117 @@ let drawn = ''
 let isBusy = false
 let isOpened = false
 
+// ---- fitting text to the panel's width: long entries wrap onto more lines, none is cut off ----
+
+// Escape sequences (colours, cursor moves) and other control characters take no columns, and a stray
+// one would upset the panel's own drawing, so they are taken out before the text is measured.
+const ESCAPES = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]|[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
+
+export function plain(text) {
+  return String(text ?? '')
+    .replace(ESCAPES, '')
+    .replace(/[\t\n\r]+/g, ' ')
+}
+
+// Columns a character takes in a terminal: 0 for joiners and combining marks, 2 for wide (East Asian,
+// emoji) characters, 1 for the rest.
+function columnsOf(ch) {
+  const code = ch.codePointAt(0)
+  if (code === 0x200b || code === 0x200c || code === 0x200d || code === 0xfeff || (code >= 0xfe00 && code <= 0xfe0f)) {
+    return 0
+  }
+  if (/\p{Mn}|\p{Me}/u.test(ch)) {
+    return 0
+  }
+  if (
+    (code >= 0x1100 && code <= 0x115f) ||
+    (code >= 0x2e80 && code <= 0xa4cf && code !== 0x303f) ||
+    (code >= 0xac00 && code <= 0xd7a3) ||
+    (code >= 0xf900 && code <= 0xfaff) ||
+    (code >= 0xfe30 && code <= 0xfe4f) ||
+    (code >= 0xff00 && code <= 0xff60) ||
+    (code >= 0xffe0 && code <= 0xffe6) ||
+    (code >= 0x1f300 && code <= 0x1f64f) ||
+    (code >= 0x1f900 && code <= 0x1f9ff) ||
+    (code >= 0x20000 && code <= 0x3fffd)
+  ) {
+    return 2
+  }
+  return 1
+}
+
+export function columns(text) {
+  let n = 0
+  for (const ch of text) {
+    n += columnsOf(ch)
+  }
+  return n
+}
+
+// Breaks `text` into lines that fit, at spaces where it can and inside a word only when the word alone is
+// wider than a line. The first line may be `wide` columns and the rest `then` (the same unless given).
+// Every character but the spaces at a break is kept.
+export function wrap(text, wide, then = wide) {
+  const roomOf = i => Math.max(1, Math.floor(i === 0 ? wide : then))
+  const out = []
+  let line = ''
+  let used = 0
+  const push = () => {
+    out.push(line.replace(/ +$/, ''))
+    line = ''
+    used = 0
+  }
+  for (const word of plain(text).split(/( +)/)) {
+    if (word === '') {
+      continue
+    }
+    const size = columns(word)
+    if (word[0] === ' ') {
+      if (used > 0 && used + size < roomOf(out.length)) {
+        line += word
+        used += size
+      } else if (used > 0) {
+        push()
+      }
+      continue
+    }
+    if (used + size <= roomOf(out.length)) {
+      line += word
+      used += size
+      continue
+    }
+    if (used > 0 && size <= roomOf(out.length + 1)) {
+      push()
+      line = word
+      used = size
+      continue
+    }
+    for (const ch of word) {
+      const w = columnsOf(ch)
+      if (used > 0 && used + w > roomOf(out.length)) {
+        push()
+      }
+      line += ch
+      used += w
+    }
+  }
+  if (line !== '' || out.length === 0) {
+    push()
+  }
+  return out
+}
+
+// One entry as the panel's lines: the first starts with `lead` (the time and the mark), and the rest are
+// indented to start under the entry's text, so the time column stays clear. On a panel too narrow for
+// that, the rest are indented by two columns instead.
+export function entryLines(lead, text, wide) {
+  const room = Math.max(1, Math.floor(wide))
+  const leadSize = columns(lead)
+  const indent = room - leadSize >= 12 ? leadSize : Math.max(0, Math.min(2, room - 1))
+  const parts = wrap(text, Math.max(1, room - leadSize), Math.max(1, room - indent))
+  return parts.map((part, i) => (i === 0 ? lead + part : ' '.repeat(indent) + part))
+}
+
 function clock(ts) {
   return ts ? new Date(ts * 1000).toTimeString().slice(0, 8) : '        '
 }
@@ -176,22 +287,47 @@ export function register(on) {
     if (e.props.placement === 'widget') {
       return <Text>{now.line || 'sarathi: no run'}</Text>
     }
-    const cut = text => (text.length > wide ? text.slice(0, wide - 1) + '…' : text)
+    const fit = text => wrap(text, wide)
     const room = Math.max(4, ((e.props.scroll && e.props.scroll.bodyRows) || 24) - 4)
-    const all = lines(now.rows)
-    const shown = all.slice(-room)
     const count = tally(now.rows)
     const budget =
       now.budgetUsd === null
         ? 'no cost cap (assisted mode)'
         : `spent ${money(now.spentUsd)} of ${money(now.budgetUsd)} · ${money(now.leftUsd)} left`
-    const rule = name => cut(`── ${name} ${'─'.repeat(Math.max(0, wide - name.length - 4))}`)
+    const rule = name => {
+      const label = plain(name)
+      const bar = `── ${label} ${'─'.repeat(Math.max(0, wide - columns(label) - 4))}`
+      return columns(bar) <= wide ? bar : wrap(bar, wide)[0]
+    }
+    // Every entry is drawn in full, wrapped onto as many lines as it needs; when they do not all fit,
+    // the newest lines stay and a note counts the lines above them.
+    const all = []
+    for (const line of lines(now.rows)) {
+      if (line.header) {
+        all.push({ header: true, text: rule(line.header), start: true })
+      } else {
+        const look = lookOf(line.row)
+        entryLines(`${clock(line.row.ts)} ${look.mark} `, line.row.text, wide).forEach((text, i) =>
+          all.push({ look, text, start: i === 0 }),
+        )
+      }
+    }
+    let shown = all.slice(-room)
+    // Start the shown lines at the top of an entry where that leaves something to show.
+    const top = shown.findIndex(line => line.start)
+    if (top > 0) {
+      shown = shown.slice(top)
+    }
     return (
       <Box flexDirection="column">
-        <Text bold color="claude">
-          {cut(now.line || 'No Sarathi run for this repo yet.')}
-        </Text>
-        <Text color="inactive">{cut(budget)}</Text>
+        {fit(now.line || 'No Sarathi run for this repo yet.').map(text => (
+          <Text bold color="claude">
+            {text}
+          </Text>
+        ))}
+        {fit(budget).map(text => (
+          <Text color="inactive">{text}</Text>
+        ))}
         {now.rows.length > 0 && (
           <Box flexDirection="row">
             <Text color="success">{`✓ ${count.pass} pass  `}</Text>
@@ -204,11 +340,11 @@ export function register(on) {
         {shown.map(line =>
           line.header ? (
             <Text bold color="claude">
-              {rule(line.header)}
+              {line.text}
             </Text>
           ) : (
-            <Text color={lookOf(line.row).color} bold={Boolean(lookOf(line.row).bold)}>
-              {cut(`${clock(line.row.ts)} ${lookOf(line.row).mark} ${line.row.text}`)}
+            <Text color={line.look.color} bold={Boolean(line.look.bold)}>
+              {line.text}
             </Text>
           ),
         )}
