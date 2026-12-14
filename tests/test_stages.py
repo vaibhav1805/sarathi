@@ -557,3 +557,40 @@ def test_a_product_objection_sends_the_work_back(repo, tmp_path):
     assert out.status == "done", out.warnings
     assert out.attempts == 2  # the objection failed the report, so the worker went again
     assert [a["key"] for a in fc.asked].count("change:product") == 2
+
+
+def test_the_research_council_merge_drops_repeats_and_caps_what_reaches_the_contract(repo, tmp_path):
+    # the Dec 13 gitsplit build: four experts' answers merged into 123 requirements and 68 open points, all of
+    # which went into the contract and the plan gate. Repeats are dropped and each list is capped, every
+    # expert keeping a fair share; the rest stays in the research record.
+    angles = [{"angle": f"a{i}", "expert": f"expert {i}", "question": "?"} for i in range(4)]
+    lead = {"summary": "s", "requirements": ["Agents work in parallel", "a submit never loses work"],
+            "open_questions": ["which git versions?"], "answer": "", "evidence": [], "angles": angles}  # fmt: skip
+    experts = [
+        {
+            "summary": f"expert {i}",
+            "requirements": ["agents  work in parallel.", *[f"requirement {i}-{j}" for j in range(15)]],
+            "open_questions": ["Which git versions?", *[f"question {i}-{j}" for j in range(10)]],
+            "answer": "",
+            "evidence": [],
+        }
+        for i in range(4)
+    ]
+    fb = FakeBackend(CONTRACT, steps=[rename], stage_answers={"research": [lead, *experts]})
+    out, store, _ = _run(repo, tmp_path, "Build gitsplit, git for concurrent agents", fb, research="always", design="off")
+    assert out.status == "done", out.warnings
+    seen = fb.context.render()
+    reqs = [line for line in fb.context.research.splitlines() if line.startswith("- requirement ")]
+    assert len(reqs) == stages.MAX_REQUIREMENTS - 2  # the lead's two first, then the experts in turn
+    assert all(f"requirement {i}-0" in seen for i in range(4))  # every expert is heard
+    assert fb.context.research.lower().count("agents work in parallel") == 1  # a repeat in other words is dropped
+    assert len(fb.context.gaps) <= stages.MAX_OPEN_POINTS
+    assert sum("git versions" in g.lower() for g in fb.context.gaps) == 1
+    assert any("left out of the contract" in w for w in out.warnings)
+    detail = next(n for n in store.nodes(out.run_id) if n.kind == "research").detail
+    assert len(detail["requirements"]) + len(detail["more_requirements"]) == 2 + 4 * 15  # nothing is lost
+
+
+def test_merge_points_takes_sources_in_turn_and_drops_repeats():
+    kept, left = stages.merge_points([["A", "b"], ["a.", "c", "d"], ["e"]], cap=3)
+    assert kept == ["A", "c", "e"] and left == ["b", "d"]

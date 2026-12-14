@@ -548,6 +548,34 @@ RESEARCH_SCHEMA: dict[str, Any] = {
 PRIOR_ART_ASK = prompts.skill_file("research", "prior-art.md")
 EXPERT_ASK = prompts.skill_file("research", "expert.md")
 MAX_ANGLES = 4
+# what of the research council's merged answer reaches the contract and the plan gate; the rest stays in the record
+MAX_REQUIREMENTS = 30
+MAX_OPEN_POINTS = 20
+MAX_EVIDENCE = 40
+
+
+def _same(text: str) -> str:
+    """A key that two wordings of one point share: case, spacing and closing punctuation dropped."""
+    return " ".join(str(text).casefold().split()).rstrip(" .;:!")
+
+
+def merge_points(sources: list[list[str]], cap: int) -> tuple[list[str], list[str]]:
+    """Merge lists of points from several sources: repeats dropped, sources taken in turn so each keeps a
+    fair share, at most `cap` kept. Returns (kept, left out); the first source leads each turn."""
+    seen: set[str] = set()
+    lists = [[str(x).strip() for x in src if str(x).strip()] for src in sources]
+    merged: list[str] = []
+    at = [0] * len(lists)
+    while any(at[k] < len(src) for k, src in enumerate(lists)):
+        for k, src in enumerate(lists):  # one new point from each source per turn; a repeat costs it no turn
+            while at[k] < len(src) and _same(src[at[k]]) in seen:
+                at[k] += 1
+            if at[k] < len(src):
+                seen.add(_same(src[at[k]]))
+                merged.append(src[at[k]])
+                at[k] += 1
+    return merged[:cap], merged[cap:]
+
 
 RESEARCH_SYSTEM = prompts.skill("research").body
 
@@ -593,6 +621,9 @@ def render_research(answer: dict[str, Any]) -> str:
         parts += ["Requirements:", *[f"- {r}" for r in answer["requirements"]]]
     if answer.get("open_questions"):
         parts += ["Left open by the request:", *[f"- {q}" for q in answer["open_questions"]]]
+    more = len(answer.get("more_requirements") or []), len(answer.get("more_open_questions") or [])
+    if any(more):
+        parts += [f"({more[0]} more requirement(s) and {more[1]} more open point(s) are in the research record only.)"]
     art = [a for a in answer.get("prior_art") or [] if isinstance(a, dict) and a.get("name")]
     if art:
         parts += ["Prior art (existing tools):", *[f"- {a['name']}: {a.get('what', '')} ({a.get('fit', '')})" for a in art]]
