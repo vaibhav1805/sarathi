@@ -79,3 +79,37 @@ test('with no run the panel says so', async ($, on) => {
   expect((await ui.find({ type: 'Text', text: /No Sarathi run/ }))?.text).toBe('No Sarathi run for this repo yet.')
   await ui.unmount()
 })
+
+const LONG_TEXT =
+  "research: For casual players on desktop+phone. Novelty can't be proven: claim only 'no prior art found' and " +
+  'list the mechanics that were checked against the ten most played browser fighting games.'
+
+test('a long entry wraps onto more lines in the panel instead of being cut off', async ($, on) => {
+  const said = []
+  engine(on, said)
+  on('process.run', () => ({
+    value: {
+      exitCode: 0,
+      stdout: JSON.stringify({
+        ...STATUS,
+        audit: { left_usd: 7.5, rows: [{ ts: 1, kind: 'note', stage: 'research', text: LONG_TEXT, tone: 'note' }] },
+      }),
+      stderr: '',
+    },
+  }))
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  // the first line holds the time, the mark and the start of the entry
+  const first = await ui.find({ type: 'Text', text: /✎ research: For casual/ })
+  expect(first).toBeTruthy()
+  expect(first?.text.length).toBeLessThanOrEqual(60)
+  // the end of the entry is on a later line, indented under the text after the time and the mark
+  const last = await ui.find({ type: 'Text', text: /fighting games\.$/ })
+  expect(last).toBeTruthy()
+  expect(last?.text.startsWith(' '.repeat(11))).toBe(true)
+  expect(last?.text.length).toBeLessThanOrEqual(60)
+  // and no line is cut off with an ellipsis
+  expect(await ui.find({ type: 'Text', text: /…$/ })).toBeFalsy()
+  await ui.unmount()
+})
