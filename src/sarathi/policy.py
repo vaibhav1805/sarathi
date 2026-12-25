@@ -32,12 +32,13 @@ class PolicyError(PermissionError):
 
 @dataclass
 class CommandPolicy:
+    """The deny list for check commands. There is no length limit: a real end-to-end check can be a long
+    script (the Dec 14 gitsplit v2 run needed one past 2,000 characters), and the patterns below search the
+    whole command however long it is."""
+
     deny: list[str] = field(default_factory=lambda: list(_DENY_PATTERNS))
-    max_len: int = 2000
 
     def check(self, command: str) -> None:
-        if len(command) > self.max_len:
-            raise PolicyError("check command is too long")
         for pat in self.deny:
             if re.search(pat, command):
                 raise PolicyError(f"check command refused by policy ({pat}): {command}")

@@ -78,6 +78,98 @@ def test_policy_refusal_when_a_reviewer_check_is_refused_at_the_gate(tmp_path):
     assert "policy_refusal" in _detectors(_found(store, rid))
 
 
+def _v2_try1(tmp_path):
+    """Run 20261214-102456-393ef8, the first gitsplit v2 try on the Mac (Dec 14), rebuilt from its report:
+    the contract had a `git push` check, the policy refused it, the writer's fix went past the old 2,000-
+    character limit and was refused too, and the run failed at the contract step for $7.22."""
+    store, rid = _store(tmp_path)
+    store.log(rid, "run", "started", data={"prompt": "build gitsplit v2", "flags": {"research_web": True}})
+    _node(store, rid, "research", "Research", {"requirements": ["r1"], "open_questions": []}, cost=1.10)
+    con = store.add_node(rid, "contract", "Derive the goal contract")
+    store.add_cost(rid, con, 6.12)
+    round1 = (
+        "contract sent back (round 1): these checks can never pass: e2e-push: the check policy will refuse to run it"
+        " (check command refused by policy (\\bgit\\s+push\\b): git push origin agent/a), so it can never pass;"
+        " test the same thing without that command"
+    )
+    round2 = (
+        "contract sent back (round 2): these checks can never pass: e2e-push: the check policy will refuse to run it"
+        " (check command is too long), so it can never pass; test the same thing without that command"
+    )
+    store.log(rid, "contract", round1, con)
+    store.log(rid, "contract", round2, con)
+    error = "the contract was rejected. Fix every point and answer again.\n" + round2.split(": ", 1)[1]
+    store.set_node(con, "failed", {"error": error})
+    store.stop_run(rid, "failed", "finished: failed")
+    return store, rid
+
+
+def test_contract_rejected_when_the_run_fails_at_the_contract_step(tmp_path):
+    store, rid = _v2_try1(tmp_path)
+    found = _found(store, rid)
+    [f] = [f for f in found if f["detector"] == "contract_rejected"]
+    assert f["error_class"] == "failed:policy" and f["severity"] == "high" and f["stage"] == "contract"
+    assert "after 2 send-back(s)" in f["summary"] and "before any work" in f["summary"]
+    assert len([e for e in f["evidence"] if e.startswith("event:")]) == 2  # both send-backs
+    # the round-1 refusal was only in the send-back log; the retro used to miss it and report 0 incidents
+    [p] = [f for f in found if f["detector"] == "policy_refusal"]
+    assert p["error_class"] == "policy:\\bgit\\s+push\\b"
+
+
+def test_contract_rejected_for_a_given_contract_with_no_send_backs(tmp_path):
+    store, rid = _store(tmp_path)
+    _node(store, rid, "contract", "Check the given contract", {"error": "given contract leaves callers unchecked: a"}, "failed")
+    [f] = [f for f in _found(store, rid) if f["detector"] == "contract_rejected"]
+    assert f["error_class"] == "failed:unchecked_callers" and "send-back" not in f["summary"]
+
+
+def test_contract_sent_back_again_and_again_but_accepted(tmp_path):
+    store, rid = _store(tmp_path, CONTRACT)
+    con = _node(store, rid, "contract", "Derive the goal contract", {"criteria": CONTRACT["criteria"]})
+    store.log(rid, "contract", "contract sent back (round 1): malformed contract:\n criteria: missing", con)
+    store.log(rid, "contract", "contract sent back (round 2): these callers ... no blocking check with protects set: a", con)
+    store.log(rid, "contract", "contract sent back (round 1): these callers ... no blocking check with protects set: b", con)
+    [f] = [f for f in _found(store, rid) if f["detector"] == "contract_rejected"]
+    assert f["error_class"] == "sent_back:unchecked_callers" and f["severity"] == "medium"
+    assert "sent back 3 times" in f["summary"] and "malformed x1" in f["summary"]
+
+    store2, rid2 = _store(tmp_path / "b", CONTRACT)  # one send-back is the loop working as designed
+    con2 = _node(store2, rid2, "contract", "Derive the goal contract", {"criteria": CONTRACT["criteria"]})
+    store2.log(rid2, "contract", "contract sent back (round 1): malformed contract", con2)
+    assert "contract_rejected" not in _detectors(_found(store2, rid2))
+
+
+def test_a_usage_limit_at_the_contract_step_is_the_crash_detectors(tmp_path):
+    store, rid = _store(tmp_path)
+    _node(store, rid, "contract", "Derive the goal contract", {"error": "Claude AI usage limit reached"}, "failed")
+    assert "contract_rejected" not in _detectors(_found(store, rid))
+
+
+def test_a_real_run_that_fails_at_the_contract_step_gets_an_incident(sample_repo, tmp_path):
+    # end to end: the commander sends a refused check back, the writer answers with another refused check
+    refused = {
+        **FAKE_CONTRACT,
+        "criteria": [
+            *FAKE_CONTRACT["criteria"],
+            {
+                "id": "e2e-push",
+                "description": "pushes",
+                "kind": "command",
+                "run": "git push origin main",
+                "blocking": True,
+            },
+        ],
+    }
+    store = Store(tmp_path / "state.db")
+    backend = FakeBackend(refused, revisions=[refused])
+    out = Commander(backend, store, RunConfig(budget_usd=1.0, explore=False), approve=lambda c: True).run("x", sample_repo)
+    assert out.status == "failed"
+    result = json.loads((tmp_path / "runs" / out.run_id / "retro.json").read_text())
+    by = {f["detector"]: f for f in result["findings"]}
+    assert by["contract_rejected"]["error_class"] == "failed:policy"
+    assert by["policy_refusal"]["error_class"] == "policy:\\bgit\\s+push\\b"
+
+
 def test_check_cannot_run_is_an_environment_error_not_a_failed_assertion(tmp_path):
     store, rid = _store(tmp_path, CONTRACT)
     missing = "`gitsplit-smoke` exit 127 (want 0)\nbash: gitsplit-smoke: command not found"

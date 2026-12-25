@@ -21,12 +21,13 @@ Nothing here calls a model, files an issue, or changes a plan on its own.
 
 Every finished or crashed run ends with a retro, unless you pass `--no-retro`.
 So does every `/sarathi:here` task in Claude Code. A run you interrupt, or one
-stopped by a usage limit, gets none; run `sarathi retro <run id>` on it. It costs nothing: twelve rule-based
+stopped by a usage limit, gets none; run `sarathi retro <run id>` on it. It costs nothing: thirteen rule-based
 detectors read the run's plan graph, event log, job record and stage effects.
 
 | Detector | Looks for |
 | --- | --- |
 | `policy_refusal` | a contract or reviewer check the check policy refused |
+| `contract_rejected` | a run that failed at the contract step, or a contract sent back two or more times before it got through |
 | `check_cannot_run` | a check that errored for an environment reason (missing command, network, port, timeout) |
 | `late_check_failure` | a check that passed the contract step and the gate, then could not run during the work |
 | `crash` | the run, or one stage, ended with an exception (a usage or rate limit is its own class, not a bug) |
