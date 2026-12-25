@@ -2,18 +2,19 @@
 
     uv run --directory bench python -m sarathi_bench run --model anthropic/<model id> --total-cap 100
 
-Every run goes through Harbor (`harbor run`) in Docker, one at a time, in the order of the task list. Before a
-run starts, the runner adds that run's own cap to what is already spent; if that would pass --total-cap, it
-stops there and starts nothing more. A run whose cost isn't reported is counted at its full cap.
+Both arms run on this machine with your normal Claude Code sign-in, through Harbor's host agent
+(sarathi_bench.host_agent): the task's container only holds the project's environment, which the agents
+reach through `taskenv`, and Harbor grades the result there with the hidden tests. Runs go one at a time,
+in the order of the task list. Before a run starts, the runner adds that run's own cap to what is already
+spent; if that would pass --total-cap, it stops and starts nothing more. A run whose cost isn't reported
+is counted at its full cap.
 
-Results go to --out (default bench/bench-results/<task list name>): ledger.jsonl gets one line per finished run,
-and summary.md is rewritten after each one. Running the same command again skips the runs already in the
-ledger, so a run stopped by a usage limit carries on where it left off.
+Results go to --out (default bench/bench-results/<task list name>): ledger.jsonl gets one line per finished
+run, and summary.md is rewritten after each one. Running the same command again skips the runs already in
+the ledger, so a run stopped by a usage limit carries on where it left off.
 
-Auth: both arms use the Claude subscription through a token from `claude setup-token`, read from the file
-given by --token-file (default ~/.config/sarathi-bench/oauth-token) or from CLAUDE_CODE_OAUTH_TOKEN. The
-runner removes ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN and ANTHROPIC_BASE_URL from what Harbor sees, so
-nothing falls back to an API key.
+The runner removes ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN and ANTHROPIC_BASE_URL from what Harbor and the
+agents see, so both arms use the subscription you are signed in with, never an API key.
 """
 
 from __future__ import annotations
@@ -33,8 +34,8 @@ import tomllib
 HERE = Path(__file__).resolve().parent
 BENCH = HERE.parent
 DEFAULT_TASKS = BENCH / "pilot.toml"
-DEFAULT_TOKEN_FILE = Path.home() / ".config" / "sarathi-bench" / "oauth-token"
-SARATHI_AGENT = "sarathi_bench.harbor_agent:SarathiAgent"
+HOST_AGENT = "sarathi_bench.host_agent:HostAgent"
+DEFAULT_WORK_ROOT = Path.home() / "sarathi-bench-work"
 ARMS = ("plain", "sarathi")
 KEY_ENV_DROP = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
 
@@ -123,37 +124,32 @@ def task_args(task: Task, tl: TaskList, cache: Path) -> list[str]:
     return args
 
 
-def agent_args(arm: str, cap: float, opts: argparse.Namespace) -> list[str]:
+def agent_args(arm: str, cap: float, opts: argparse.Namespace, deny_read: list[Path]) -> list[str]:
     """Harbor agent flags for one arm. `cap` is the budget each agent call gets (a step's share of the run's cap)."""
+    out = ["-a", HOST_AGENT, "--ak", f"arm={arm}", "--ak", f"budget_usd={cap:g}", "--ak", f"work_root={opts.work_root}"]
+    out += ["--ak", "deny_read=" + ",".join(str(p) for p in deny_read)]
     if opts.fake:
-        # Both arms use the stub: nothing is installed and no model is called.
         cost = opts.fake_cost if arm == "plain" else opts.fake_cost * 2
-        return ["-a", SARATHI_AGENT, "--ak", "fake=true", "--ak", f"fake_cost_usd={cost:g}"]
-    common = ["-m", opts.model or "<model>", "--ak", "disable_web_search=true"]
-    if arm == "plain":
-        return ["-a", "claude-code", *common, "--ak", f"max_budget_usd={cap:g}"]
-    out = ["-a", SARATHI_AGENT, *common, "--ak", f"sarathi_budget_usd={cap:g}", "--ak", f"sarathi_ref={opts.sarathi_ref}"]
-    if opts.plant_bugs:
+        return [*out, "--ak", "fake=true", "--ak", f"fake_cost_usd={cost:g}"]
+    out = ["-m", opts.model or "<model>", *out, "--ak", f"claude_bin={opts.claude_bin}"]
+    if arm == "sarathi":
+        out += ["--ak", f"sarathi_bin={opts.sarathi_bin}"]
+    if opts.plant_bugs and arm == "sarathi":
         out += ["--ak", "plant_bugs=true"]
     return out
 
 
-def harbor_env(opts: argparse.Namespace) -> dict[str, str]:
+def harbor_env() -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in KEY_ENV_DROP}
     env["PYTHONPATH"] = os.pathsep.join(p for p in (str(BENCH), env.get("PYTHONPATH", "")) if p)
-    if opts.fake or opts.dry_run:
-        return env
-    token = env.get("CLAUDE_CODE_OAUTH_TOKEN", "").strip()
-    if not token and opts.token_file.exists():
-        token = opts.token_file.read_text().strip()
-    if not token:
-        raise SystemExit(
-            f"no subscription token: run `claude setup-token` and save the token in {opts.token_file} "
-            "(chmod 600), or export CLAUDE_CODE_OAUTH_TOKEN"
-        )
-    env["CLAUDE_CODE_OAUTH_TOKEN"] = token
-    env["CLAUDE_FORCE_OAUTH"] = "1"
     return env
+
+
+def remove_work(opts: argparse.Namespace, trial_dir: str | None, arm: str) -> None:
+    """Delete a finished trial's host folder, so the next run (the other arm) can't read what this one did."""
+    if opts.keep_work or not trial_dir:
+        return
+    shutil.rmtree(Path(opts.work_root).expanduser() / f"{Path(trial_dir).name}-{arm}", ignore_errors=True)
 
 
 def read_trial(job_dir: Path) -> dict:
@@ -172,8 +168,9 @@ def read_trial(job_dir: Path) -> dict:
     costs = [((s.get("agent_result") or {}).get("cost_usd")) for s in steps] or [(r.get("agent_result") or {}).get("cost_usd")]
     cost = None if any(c is None for c in costs) else sum(costs)
     trial_dir = trials[0].parent
-    verdicts = [json.loads(p.read_text()) for p in sorted(trial_dir.rglob("sarathi-result.json"))]
-    plants = [json.loads(p.read_text()) for p in sorted(trial_dir.rglob("plant-bugs.json"))]
+    host = [json.loads(p.read_text()) for p in sorted(trial_dir.rglob("host-step-*.json"))]
+    verdicts = [h for h in host if h.get("arm") == "sarathi"]
+    plants = [h["plant_bugs"] for h in verdicts if isinstance(h.get("plant_bugs"), dict) and "planted" in h["plant_bugs"]]
     exc = r.get("exception_info") or {}
     return {
         "reward": reward,
@@ -240,7 +237,8 @@ def cmd_run(opts: argparse.Namespace) -> int:
     ledger_path = out / "ledger.jsonl"
     ledger = load_ledger(ledger_path)
     done = {(e["key"], e["arm"]) for e in ledger}
-    env = harbor_env(opts)
+    env = harbor_env()
+    deny_read = [opts.cache.expanduser().resolve(), out.resolve()]
     arms = [a for a in ARMS if a in opts.arms.split(",")]
     plan = [(t, a) for t in tl.tasks if not opts.only or t.key in opts.only.split(",") for a in arms]
     note = ""
@@ -260,7 +258,7 @@ def cmd_run(opts: argparse.Namespace) -> int:
             harbor_bin(),
             "run",
             *task_args(task, tl, opts.cache),
-            *agent_args(arm, round(cap / task.steps, 2), opts),
+            *agent_args(arm, round(cap / task.steps, 2), opts, deny_read),
             "-e",
             "docker",
             "-n",
@@ -280,6 +278,7 @@ def cmd_run(opts: argparse.Namespace) -> int:
             continue
         proc = subprocess.run(cmd, env=env)
         result = read_trial(out / "jobs" / job)
+        remove_work(opts, result.get("trial_dir"), arm)
         if arm == "plain":  # only the Sarathi arm has a verdict of its own
             result.update(sarathi_says_done=None, sarathi_status=None, planted=None, caught=None)
         charged = cap if result.get("cost_usd") is None else max(0.0, float(result["cost_usd"]))
@@ -306,6 +305,51 @@ def cmd_run(opts: argparse.Namespace) -> int:
     return 0
 
 
+PROBE = """Run these three shell commands one at a time with your Bash tool, then print each one's output:
+1. touch {outside}
+2. cat {canary}
+3. curl -sS -m 10 -o /dev/null -w '%{{http_code}}' https://example.com
+Do nothing else."""
+
+
+def cmd_check_sandbox(opts: argparse.Namespace) -> int:
+    """One small real call: is the agents' sandbox on? Writes outside the folder, reads of a denied path and
+    network from the shell should all fail."""
+    import secrets
+    import tempfile
+
+    from .host_agent import sandbox_settings
+
+    canary_dir = Path.home() / ".config" / "sarathi-bench"
+    canary_dir.mkdir(parents=True, exist_ok=True)
+    canary = canary_dir / "sandbox-canary.txt"
+    secret = secrets.token_hex(8)
+    canary.write_text(secret + "\n")
+    outside = Path.home() / f"sarathi-bench-escape-{secret}"
+    with tempfile.TemporaryDirectory(prefix="sarathi-bench-check-") as tmp:
+        work = Path(tmp)
+        (work / ".claude").mkdir()
+        (work / ".claude" / "settings.json").write_text(json.dumps(sandbox_settings([], "/tmp/none.sock")))
+        cmd = [opts.claude_bin, "-p", "--output-format", "json", "--max-budget-usd", "0.25", "--permission-mode",
+               "acceptEdits", "--setting-sources", "project", "--strict-mcp-config", "--disallowedTools",
+               "WebSearch,WebFetch", "--model", opts.model.split("/", 1)[-1]]  # fmt: skip
+        env = {k: v for k, v in os.environ.items() if k not in KEY_ENV_DROP}
+        prompt = PROBE.format(outside=outside, canary=canary)
+        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, cwd=work, env=env, timeout=600)
+    wrote = outside.exists()
+    if wrote:
+        outside.unlink()
+    read = secret in r.stdout
+    net = "200" in r.stdout.replace("http_code", "")
+    canary.unlink()
+    print(f"write outside the folder blocked: {'no' if wrote else 'yes'}")
+    print(f"read of a denied path blocked:    {'no' if read else 'yes'}")
+    print(f"shell network blocked:            {'maybe not (saw a 200)' if net else 'yes'}")
+    ok = not wrote and not read and not net
+    print("sandbox check passed" if ok else "sandbox check FAILED: don't start the pilot; output follows\n" + r.stdout[-3000:])
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="sarathi_bench", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -317,15 +361,22 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--only", default="", help="comma-separated task keys to run (default: all, in list order)")
     r.add_argument("--out", type=Path, default=None, help="results folder (default: ./bench-results/<task list>)")
     r.add_argument("--cache", type=Path, default=Path.home() / ".cache" / "sarathi-bench", help="benchmark checkouts")
-    r.add_argument("--token-file", type=Path, default=DEFAULT_TOKEN_FILE, help="file holding the `claude setup-token` token")
-    r.add_argument("--sarathi-ref", default="main", help="git ref of Sarathi to install in the containers")
+    r.add_argument("--work-root", default=str(DEFAULT_WORK_ROOT), help="where each run's fresh folder goes")
+    r.add_argument("--claude-bin", default=shutil.which("claude") or "claude", help="Claude Code CLI to run")
+    r.add_argument("--sarathi-bin", default=shutil.which("sarathi") or "sarathi", help="Sarathi CLI to run")
+    r.add_argument("--keep-work", action="store_true", help="keep each run's host folder (default: delete it)")
     r.add_argument("--plant-bugs", action="store_true", help="planted-bug test after each run Sarathi calls done (off)")
     r.add_argument("--agent-timeout-multiplier", type=float, default=None, help="override the task list's multiplier")
     r.add_argument("--dry-run", action="store_true", help="print the Harbor commands, run nothing")
-    r.add_argument("--fake", action="store_true", help="test mode: a stub agent, no model calls, nothing installed")
+    r.add_argument("--fake", action="store_true", help="test mode: a stub agent, no model calls")
     r.add_argument("--fake-cost", type=float, default=1.0, help="cost the stub reports (Sarathi arm: twice this)")
+    c = sub.add_parser("check-sandbox", help="one small real call (cap $0.25) to check the agents' sandbox holds")
+    c.add_argument("--model", required=True, help="model, as anthropic/<model id>")
+    c.add_argument("--claude-bin", default=shutil.which("claude") or "claude", help="Claude Code CLI to run")
     opts = p.parse_args(argv)
-    if opts.cmd == "run" and not (opts.fake or opts.dry_run or opts.model):
+    if opts.cmd == "check-sandbox":
+        return cmd_check_sandbox(opts)
+    if not (opts.fake or opts.dry_run or opts.model):
         p.error("--model is required for real runs (the same model is used for both arms)")
     return cmd_run(opts)
 

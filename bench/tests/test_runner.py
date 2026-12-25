@@ -33,7 +33,8 @@ def _trial(job_dir: Path, reward: float, cost: float | None, says_done: bool | N
     (t / "result.json").write_text(json.dumps({"verifier_result": {"rewards": {"reward": reward}}, "agent_result": agent}))
     if says_done is not None:
         (t / "agent").mkdir()
-        (t / "agent" / "sarathi-result.json").write_text(json.dumps({"says_done": says_done, "status": "done"}))
+        step = {"arm": "sarathi", "says_done": says_done, "status": "done"}
+        (t / "agent" / "host-step-1.json").write_text(json.dumps(step))
 
 
 @pytest.fixture
@@ -61,7 +62,6 @@ def setup(tmp_path, monkeypatch):
         return P()
 
     monkeypatch.setattr(runner.subprocess, "run", fake_run)
-    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "test-token")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "should-be-dropped")
     return tasks, tmp_path / "out", calls
 
@@ -93,16 +93,18 @@ def test_verdict_against_hidden_tests_and_arm_commands(setup):
     summary = (out / "summary.md").read_text()
     assert "matched the hidden tests on 1 of 2 tasks" in summary
     assert "said done where the hidden tests failed on 1" in summary
-    plain_cmd = calls[0][2]
-    sarathi_cmd = calls[1][2]
-    assert plain_cmd[plain_cmd.index("-a") + 1] == "claude-code"
-    assert "max_budget_usd=3" in plain_cmd and "disable_web_search=true" in plain_cmd
-    assert sarathi_cmd[sarathi_cmd.index("-a") + 1] == runner.SARATHI_AGENT
-    assert "sarathi_budget_usd=8" in sarathi_cmd
+    plain_cmd, sarathi_cmd = calls[0][2], calls[1][2]
+    for cmd in (plain_cmd, sarathi_cmd):
+        assert cmd[cmd.index("-a") + 1] == runner.HOST_AGENT
+        assert cmd[cmd.index("-m") + 1] == "anthropic/m"
+    assert "arm=plain" in plain_cmd and "budget_usd=3" in plain_cmd
+    assert "arm=sarathi" in sarathi_cmd and "budget_usd=8" in sarathi_cmd
     assert "plant_bugs=true" not in sarathi_cmd  # the planted-bug test is off unless asked for
+    deny = next(a for a in sarathi_cmd if a.startswith("deny_read="))
+    assert str(out.resolve()) in deny  # the agents can't read the results, with the other arm's work
 
 
-def test_harbor_sees_the_subscription_token_and_no_api_key(setup, monkeypatch):
+def test_harbor_sees_no_api_key(setup, monkeypatch):
     tasks, out, _ = setup
     seen = {}
 
@@ -113,9 +115,18 @@ def test_harbor_sees_the_subscription_token_and_no_api_key(setup, monkeypatch):
     monkeypatch.setattr(runner.subprocess, "run", capture)
     with pytest.raises(SystemExit):
         runner.main(["run", "--tasks", str(tasks), "--out", str(out), "--model", "anthropic/m"])
-    assert seen["CLAUDE_CODE_OAUTH_TOKEN"] == "test-token"
-    assert seen["CLAUDE_FORCE_OAUTH"] == "1"
     assert "ANTHROPIC_API_KEY" not in seen
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in seen or seen["CLAUDE_CODE_OAUTH_TOKEN"] == "test-token"
+
+
+def test_finished_runs_folder_is_removed(setup, tmp_path):
+    tasks, out, _ = setup
+    work = tmp_path / "work"
+    leftover = work / "t__1-plain"
+    leftover.mkdir(parents=True)
+    runner.main(["run", "--tasks", str(tasks), "--out", str(out), "--model", "anthropic/m", "--only", "A",
+                 "--arms", "plain", "--work-root", str(work)])  # fmt: skip
+    assert not leftover.exists()
 
 
 def test_model_is_required_for_real_runs(setup):
@@ -126,7 +137,7 @@ def test_model_is_required_for_real_runs(setup):
 
 def test_pilot_list_fits_its_cap():
     tl = runner.load_tasks(runner.DEFAULT_TASKS)
-    assert [t.key for t in tl.tasks] == ["T-2", "SBP-7", "SBP-1", "FB-1", "FB-5", "S-2"]
+    assert [t.key for t in tl.tasks] == ["SBP-7", "SBP-1", "SBP-10", "FB-1", "FB-5", "S-2"]
     worst = sum(t.caps["plain"] + t.caps["sarathi"] for t in tl.tasks)
     assert worst <= tl.total_cap == 100
 
@@ -147,7 +158,6 @@ def test_multi_step_task_splits_its_cap_per_step(tmp_path, monkeypatch):
         return P()
 
     monkeypatch.setattr(runner.subprocess, "run", fake_run)
-    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "t")
     runner.main(["run", "--tasks", str(tasks), "--out", str(tmp_path / "o"), "--model", "anthropic/m"])
-    assert "max_budget_usd=2" in calls[0]
-    assert "sarathi_budget_usd=5" in calls[1]
+    assert "budget_usd=2" in calls[0]
+    assert "budget_usd=5" in calls[1]
