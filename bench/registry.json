@@ -1,0 +1,21 @@
+[
+  {
+    "name": "featurebench-lite",
+    "version": "1.0",
+    "description": "FeatureBench lite split: 30 feature-implementation tasks (26 lv1 + 4 lv2) across Python repos. Original benchmark: https://github.com/LiberCoders/FeatureBench. Adapter: https://github.com/harbor-framework/harbor/pull/875.",
+    "tasks": [
+      {
+        "name": "mwaskom__seaborn.7001ebe7.test_algorithms.1f0181c2.lv1",
+        "git_url": "https://github.com/laude-institute/harbor-datasets.git",
+        "git_commit_id": "HEAD",
+        "path": "datasets/featurebench-lite/mwaskom__seaborn.7001ebe7.test_algorithms.1f0181c2.lv1"
+      },
+      {
+        "name": "netflix__metaflow.b390a8d4.test_stub_generator.7bf08c98.lv1",
+        "git_url": "https://github.com/laude-institute/harbor-datasets.git",
+        "git_commit_id": "HEAD",
+        "path": "datasets/featurebench-lite/netflix__metaflow.b390a8d4.test_stub_generator.7bf08c98.lv1"
+      }
+    ]
+  }
+]

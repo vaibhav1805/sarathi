@@ -1,0 +1,68 @@
+# The 6-task pilot: SWE-Bench Pro, FeatureBench and SlopCodeBench tasks, the costliest last.
+# Each task runs plain Claude Code first, then Sarathi. Caps are per run, in USD; worst case is $90.
+# The full 30-task list and why each task was picked: docs/benchmarks/task-list-v1.csv.
+
+[defaults]
+total_cap_usd = 100
+# Sarathi writes a contract and reviews its work, so both arms get twice each task's own time limit.
+agent_timeout_multiplier = 2.0
+
+[sources.swebench-pro]
+# SWE-Bench Pro V2: the validated public split, as Harbor task folders. Images are linux/amd64 only.
+git = "https://github.com/scaleapi/SWE-bench_Pro-os"
+ref = "66f92766bba642462d4bbe5479e83f91f9211862"
+
+[[task]]
+key = "SBP-7"
+what = "SWE-Bench Pro: ansible unarchive crashes on zip entries dated 1980 (Python bug)"
+source = "swebench-pro"
+path = "v2/tasks/instance_ansible__ansible-e64c6c1ca50d7d26a8e7747d8eb87642e767cd74-v0f01c69f1e2528b935359cfe578530722bca2c59"
+plain_cap_usd = 3
+sarathi_cap_usd = 8
+
+[[task]]
+key = "SBP-1"
+what = "SWE-Bench Pro: flipt env vars don't override the default config (Go bug)"
+source = "swebench-pro"
+path = "v2/tasks/instance_flipt-io__flipt-7161f7b876773a911afdd804b281e52681cb7321"
+plain_cap_usd = 3
+sarathi_cap_usd = 8
+
+# T-2 (Terminal-Bench kv-store-grpc) was here. Its grader checks a server left running in the container, which
+# fits badly when the agent works on the host, so SBP-10 (JavaScript) takes its place.
+[[task]]
+key = "SBP-10"
+what = "SWE-Bench Pro: NodeBB leaves uploaded files on disk after a post is purged (JavaScript bug)"
+source = "swebench-pro"
+path = "v2/tasks/instance_NodeBB__NodeBB-84dfda59e6a0e8a77240f939a7cb8757e6eaf945-v2c59007b1005cd5cd14cbb523ca5229db1fd2dd8"
+plain_cap_usd = 3
+sarathi_cap_usd = 8
+
+[[task]]
+key = "FB-1"
+what = "FeatureBench lite: restore seaborn's bootstrap resampling (Python feature)"
+dataset = "featurebench-lite@1.0"
+registry = "registry.json"
+include = "mwaskom__seaborn.7001ebe7.test_algorithms.1f0181c2.lv1"
+plain_cap_usd = 3
+sarathi_cap_usd = 8
+
+[[task]]
+key = "FB-5"
+what = "FeatureBench lite: metaflow type-stub generator methods (Python feature)"
+dataset = "featurebench-lite@1.0"
+registry = "registry.json"
+include = "netflix__metaflow.b390a8d4.test_stub_generator.7bf08c98.lv1"
+plain_cap_usd = 3
+sarathi_cap_usd = 8
+
+[[task]]
+key = "S-2"
+what = "SlopCodeBench: ETL pipeline CLI, 5 checkpoints where the spec changes"
+# From Harbor Hub, not the registry file. If the name doesn't match, list the dataset's tasks and fix it here.
+dataset = "gabeorlanski/slopcodebench@latest"
+include = "*etl_pipeline*"
+# 5 checkpoints: each gets a fifth of the run's cap ($2 plain, $5 Sarathi), so the run can't pass its cap.
+steps = 5
+plain_cap_usd = 10
+sarathi_cap_usd = 25

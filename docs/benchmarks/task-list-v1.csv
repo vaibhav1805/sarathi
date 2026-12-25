@@ -1,0 +1,31 @@
+key,benchmark,task_id,repo,language,type,description,size_signal,grading,mac_notes
+SBP-1,SWE-Bench Pro V2,instance_flipt-io__flipt-7161f7b876773a911afdd804b281e52681cb7321,flipt-io/flipt,Go,bug,Env vars don't override the default config when no config file is given,3 files / 47 lines in reference fix,repo tests in task container,amd64 image from ghcr
+SBP-2,SWE-Bench Pro V2,instance_flipt-io__flipt-b68b8960b8a08540d5198d78c665a7eb0bea4008,flipt-io/flipt,Go,feature,Read-only wrapper for database-backed storage,2 files / 132 lines,repo tests,amd64 image from ghcr
+SBP-3,SWE-Bench Pro V2,instance_future-architect__vuls-abd80417728b16c6502067914d27989ee575f0ee,future-architect/vuls,Go,bug,Wrong package match when several versions or architectures are installed,3 files / 348 lines,repo tests,amd64 image from ghcr
+SBP-4,SWE-Bench Pro V2 (HARD-51),instance_navidrome__navidrome-874b17b8f614056df0ef021b5d4f977341084185,navidrome/navidrome,Go,security fix,Require the current password before a password change,8 files / 113 lines,repo tests,amd64 image from ghcr
+SBP-5,SWE-Bench Pro V2,instance_internetarchive__openlibrary-c12943be1db80cf1114bc267ddf4f9933aca9b28-v2c55207218fb8a0138425cbf7d9675272e240b90,internetarchive/openlibrary,Python,feature,Normalize Library of Congress Control Numbers,3 files / 42 lines,repo tests,amd64 image from ghcr
+SBP-6,SWE-Bench Pro V2 (HARD-51),instance_internetarchive__openlibrary-53d376b148897466bb86d5accb51912bbbe9a8ed-v08d8e8889ec945ab821fb156c04c7d2e2810debb,internetarchive/openlibrary,Python,feature,Match authors on alternate names or surname plus birth and death dates,4 files / 59 lines,repo tests,amd64 image from ghcr
+SBP-7,SWE-Bench Pro V2,instance_ansible__ansible-e64c6c1ca50d7d26a8e7747d8eb87642e767cd74-v0f01c69f1e2528b935359cfe578530722bca2c59,ansible/ansible,Python,bug,unarchive crashes on zip entries dated 1980,2 files / 28 lines,repo tests,amd64 image from ghcr
+SBP-8,SWE-Bench Pro V2,instance_element-hq__element-web-7c63d52500e145d6fff6de41dd717f61ab88d02f-vnan,element-hq/element-web,TypeScript,feature,Placeholder text in the rich-text message composer,7 files / 66 lines,repo tests (jest),amd64 image from ghcr
+SBP-9,SWE-Bench Pro V2,instance_protonmail__webclients-01ea5214d11e0df8b7170d91bafd34f23cb0f2b1,protonmail/webclients,TypeScript,refactor,Decide leaving a conversation view by element IDs instead of labels,4 files / 268 lines,repo tests (jest),amd64 image from ghcr
+SBP-10,SWE-Bench Pro V2,instance_NodeBB__NodeBB-84dfda59e6a0e8a77240f939a7cb8757e6eaf945-v2c59007b1005cd5cd14cbb523ca5229db1fd2dd8,NodeBB/NodeBB,JavaScript,bug,Delete orphaned uploads when a post is purged,3 files / 43 lines,repo tests (mocha),amd64 image from ghcr
+FB-1,FeatureBench lite,mwaskom__seaborn.7001ebe7/test_algorithms.1f0181c2.lv1,mwaskom/seaborn,Python,feature,Restore bootstrap resampling,10k-char spec / 2 interfaces,hidden tests for the feature + existing tests,Docker Hub image (fast split)
+FB-2,FeatureBench lite,sympy__sympy.c1097516/test_nullspace.f14fc970.lv1,sympy/sympy,Python,feature,DomainMatrix nullspace operations,19k / 7,hidden tests,Docker Hub (fast)
+FB-3,FeatureBench lite,pydantic__pydantic.e1dcaf9e/test_deprecated_fields.40a2ec54.lv1,pydantic/pydantic,Python,feature,Property field and computed-field handling,17k / 9,hidden tests,Docker Hub (fast)
+FB-4,FeatureBench lite,sphinx-doc__sphinx.e347e59c/test_domain_c.4068b9e8.lv1,sphinx-doc/sphinx,Python,feature,C-domain declaration parser and symbol registry,12k / 11,hidden tests,Docker Hub (fast)
+FB-5,FeatureBench lite,Netflix__metaflow.b390a8d4/test_stub_generator.7bf08c98.lv1,Netflix/metaflow,Python,feature,Type-stub generator methods,13k / 7,hidden tests,Docker Hub (fast)
+FB-6,FeatureBench lite,pydata__xarray.97f3a746/test_backends_chunks.fa55f68a.lv1,pydata/xarray,Python,feature,Align array chunks with the storage grid and rechunk,13k / 4,hidden tests,Docker Hub (fast)
+FB-7,FeatureBench lite,pandas-dev__pandas.82fa2715/test_concat.ebe5de39.lv1,pandas-dev/pandas,Python,feature,pandas concat for Series and DataFrame,20k / 2 (large surface),hidden tests,Docker Hub (fast)
+FB-8,FeatureBench lite,astropy__astropy.b0db0daa/test_table.48eef659.lv1,astropy/astropy,Python,feature,Unit-aware concatenation and Table/VOTable operations,30k / 13,hidden tests,Docker Hub (fast)
+FB-9,FeatureBench lite,mlflow__mlflow.93dab383/test_span.69efd376.lv1,mlflow/mlflow,Python,feature,Tracing spans with parent-child links,38k / 35,hidden tests,Docker Hub (fast)
+FB-10,FeatureBench lite,pydata__xarray.97f3a746/test_treenode.aa8ba777.lv2,pydata/xarray,Python,feature (from scratch),Tree-node structure with paths and traversal,43k / 29,hidden tests,Docker Hub (not in fast split; no GPU)
+S-1,SlopCodeBench,cfgpipe,(new code),Python,evolving spec,Config resolver CLI with layered sources and watch mode,6 checkpoints / Easy,black-box CLI tests per checkpoint + erosion and verbosity,one local python image
+S-2,SlopCodeBench,etl_pipeline,(new code),Python,evolving spec,ETL pipeline CLI defined in JSON,5 / Easy,same,same
+S-3,SlopCodeBench,execution_server,(new code),Python,evolving spec,HTTP server that runs commands and tracks files,6 / Easy,same,same
+S-4,SlopCodeBench,database_migration,(new code),Python,evolving spec,SQLite migration CLI with rollback and ordering,5 / Medium,same,same
+S-5,SlopCodeBench,log_query,(new code),Python,evolving spec,NDJSON query engine with a SQL-like language,5 / Medium,same,same
+S-6,SlopCodeBench,dag_execution,(new code),Python,evolving spec,Workflow DSL for task DAGs with ordering and caching,3 / Hard,same,same
+T-1,Terminal-Bench 2.0,configure-git-webserver,(environment),shell,ops,Git server over SSH that publishes pushed content to a web server,hard,task test script,small per-task image
+T-2,Terminal-Bench 2.0,kv-store-grpc,(environment),Python,ops/feature,gRPC key-value store server,medium,task test script,small per-task image
+T-3,Terminal-Bench 2.0,cancel-async-tasks,(environment),Python,feature,Async task runner with a concurrency limit and clean cancellation,hard,task test script,small per-task image
+T-4,Terminal-Bench 2.0,fix-code-vulnerability,(environment),varies,security,Find and fix a CWE-class vulnerability,hard,task test script,small per-task image
